@@ -135,6 +135,12 @@ class Knot:
     width_m: float = 0.0
     # Set on the point flown straight on past the named gate `overfly_of` (see build_plan's `overfly_turns_deg`).
     overfly_of: Optional[str] = None
+    # Whether the knot carries a time of its own (a gate with an expected time, the lead-in and the lead-out) or was timed
+    # by distance between such knots (curve points, gates without a time, the point flown on past a sharp turn). Knots
+    # made by hand are timed.
+    timed: bool = True
+    # The time the plan gave the knot before any deviation moved it (None for knots made later or by hand)
+    scheduled_t: Optional[float] = None
 
 
 class Plan:
@@ -242,6 +248,10 @@ class Plan:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+class DeviationError(ValueError):
+    """A deviation that cannot be made, in words for the person who chose it (not a fault of the generator)."""
+
+
 class Deviation:
     """A change to the flight plan. Deviations are applied in `phase` order (stable within a phase)."""
 
@@ -312,17 +322,71 @@ class MissGate(Deviation):
         LateralOffset(self.gate, distance if self.side == "right" else -distance).apply(plan)
 
 
+def _seconds_text(seconds: float) -> str:
+    return f"{seconds:.0f}" if abs(seconds - round(seconds)) < 0.05 else f"{seconds:.1f}"
+
+
 @dataclass
 class TimeOffset(Deviation):
-    """Cross `gate` `seconds` late (negative: early). Only that gate moves; the legs on each side are stretched."""
+    """Cross `gate` `seconds` late (negative: early). Only that gate moves; the legs on each side are stretched.
+
+    A leg runs from one timed gate to the next, and the points on it that have no time of their own (curve points,
+    gates without an expected time, the point flown on past a sharp turn) keep their place on it: they are re-timed in
+    proportion, so they stay in order and the leg is flown at an even speed. The points flown on past the gate itself
+    move with it. A gate that has no time of its own (a hidden gate) just moves, without re-timing its neighbours.
+    The lead-in and the lead-out count as timed: a late start point is reached from the same lead-in, which then takes
+    longer.
+
+    Applied after the deviations that remove or move gates (visit order, skip) and before those that add points.
+    """
 
     gate: str
     seconds: float
     phase = 40
 
     def apply(self, plan: Plan):
-        for knot in [plan.knots[plan.index_of(self.gate)], *plan.overfly_knots(self.gate)]:
-            knot.t += self.seconds
+        knots = plan.knots
+        index = plan.index_of(self.gate)
+        if not knots[index].timed:
+            # A gate without a time of its own (a hidden gate, a declared point) has no legs to stretch: its knot is
+            # late by `seconds` from the time the plan gave it, whatever other offsets re-timed it on their legs
+            knot = knots[index]
+            shift = (knot.scheduled_t if knot.scheduled_t is not None else knot.t) + self.seconds - knot.t
+            for moved in [knot, *plan.overfly_knots(self.gate)]:
+                moved.t += shift
+            plan.validate()
+            return
+        own =[index, *(i for i, knot in enumerate(knots) if knot.overfly_of == self.gate)]
+        end = max(own)
+        previous = max(i for i in range(index) if knots[i].timed and knots[i].overfly_of is None)
+        following = min(i for i in range(end + 1, len(knots)) if knots[i].timed and knots[i].overfly_of is None)
+        before, after = knots[previous], knots[following]
+        old_gate, old_end = knots[index].t, knots[end].t
+        s = self.seconds
+        sign = "late" if s > 0 else "early"
+        amount = _seconds_text(abs(s))
+        if s > 0 and old_end + s >= after.t:
+            room = after.t - old_end
+            raise DeviationError(
+                f"{self.gate} cannot be {amount} s late: the next timed point, {after.name or 'the lead-out'}, is only "
+                f"{_seconds_text(room)} s after it. Choose less than {_seconds_text(room)} s."
+            )
+        if s < 0 and old_gate + s <= before.t:
+            room = old_gate - before.t
+            raise DeviationError(
+                f"{self.gate} cannot be {amount} s {sign}: the previous timed point, {before.name or 'the lead-in'}, "
+                f"is only {_seconds_text(room)} s before it. Choose less than {_seconds_text(room)} s."
+            )
+        # The points between the previous timed gate and this one, and between this one (and what is flown on past it)
+        # and the next timed gate, are re-timed in proportion to the stretch of their leg.
+        left_scale = (old_gate + s - before.t) / (old_gate - before.t)
+        right_scale = (after.t - old_end - s) / (after.t - old_end)
+        for i in range(previous + 1, index):
+            knots[i].t = before.t + (knots[i].t - before.t) * left_scale
+        for i in range(end + 1, following):
+            knots[i].t = after.t - (after.t - knots[i].t) * right_scale
+        for i in own:
+            knots[i].t += s
         plan.validate()
 
 
@@ -565,6 +629,7 @@ def _with_overflights(knots: list[Knot], threshold_deg: float, seconds: float) -
                 knot.y + direction[1] * speed * dt,
                 knot.t + dt,
                 overfly_of=knot.name,
+                timed=False,
             )
         )
     result.append(knots[-1])
@@ -621,8 +686,16 @@ def build_plan(
         else:
             times.append(seconds[after[0]] - (cumulative[after[0]] - cumulative[index]) / average_speed)
     knots = [
-        Knot(point[0], point[1], t, waypoint.name, float(getattr(waypoint, "width", 0) or 0) * NAUTICAL_MILE_IN_M)
-        for waypoint, point, t in zip(waypoints, xy, times)
+        Knot(
+            point[0],
+            point[1],
+            t,
+            waypoint.name,
+            float(getattr(waypoint, "width", 0) or 0) * NAUTICAL_MILE_IN_M,
+            timed=index in seconds and bool(getattr(waypoint, "time_check", True)),
+            scheduled_t=t,
+        )
+        for index, (waypoint, point, t) in enumerate(zip(waypoints, xy, times))
     ]
     for first, second in zip(knots, knots[1:]):
         if second.t <= first.t:

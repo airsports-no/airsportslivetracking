@@ -25,6 +25,7 @@ import gpxpy.gpx
 from display.services.synthetic_flight import (
     KNOT_IN_MS,
     Deviation,
+    DeviationError,
     Knot,
     Plan,
     SimPosition,
@@ -256,6 +257,8 @@ def _track_over(
             projector=context.projector,
             overfly_turns_deg=OVERFLY_TURNS_DEG,
         )
+    except DeviationError as error:
+        raise SyntheticFlightError(str(error)) from error
     except ValueError as error:
         raise SyntheticFlightError(f"The flight cannot be made: {error}") from error
 

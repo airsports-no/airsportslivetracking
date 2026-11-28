@@ -146,6 +146,33 @@ def _route_gate_names(navigation_task) -> tuple[list[str], list[str]]:
     return timed, every
 
 
+DEFAULT_SECONDS_LATE = 30
+KNOT_IN_M_PER_S = 1852.0 / 3600.0
+
+
+def default_seconds_late(navigation_task, gate: Optional[str]) -> int:
+    """30 seconds, or less where the gate is so close to the next gate with a time that 30 seconds would not fit
+    (the route's own distance at the default air speed; half the time to the next gate, at least one second). The
+    last gate has only the lead-out after it, which is longer than that."""
+    if gate is None:
+        return DEFAULT_SECONDS_LATE
+    waypoints = list(navigation_task.route.waypoints)
+    start = next((i for i, waypoint in enumerate(waypoints) if waypoint.name == gate), None)
+    if start is None:
+        return DEFAULT_SECONDS_LATE
+    metres = 0.0
+    for index in range(start, len(waypoints) - 1):
+        distance = getattr(waypoints[index], "distance_next", -1)
+        if distance is None or distance < 0:
+            return DEFAULT_SECONDS_LATE
+        metres += distance
+        following = waypoints[index + 1]
+        if following.time_check and not getattr(following, "on_curved_segment", False):
+            room = metres / (DEFAULT_AIR_SPEED_KT * KNOT_IN_M_PER_S)
+            return DEFAULT_SECONDS_LATE if room > 2 * DEFAULT_SECONDS_LATE else max(1, int(room // 2))
+    return DEFAULT_SECONDS_LATE
+
+
 def _catalogue_names(navigation_task) -> list[str]:
     editable_route = navigation_task.editable_route
     if editable_route is None:
@@ -196,7 +223,15 @@ def available_errors(navigation_task) -> list[dict]:
                 "Crosses the gate this many seconds after its time (a negative number: before it).",
                 [
                     _parameter("gate", "Gate", "gate", names["timed"][0] if names["timed"] else None, names["timed"]),
-                    _parameter("seconds", "Seconds late (negative: early)", "seconds", 30, unit="s"),
+                    _parameter(
+                        "seconds",
+                        "Seconds late (negative: early)",
+                        "seconds",
+                        default_seconds_late(navigation_task, names["timed"][0] if names["timed"] else None)
+                        if family == GATE_TIMED
+                        else DEFAULT_SECONDS_LATE,
+                        unit="s",
+                    ),
                 ],
             ),
             _error(

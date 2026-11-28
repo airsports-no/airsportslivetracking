@@ -1,0 +1,246 @@
+"""A gate crossed late or early on a route whose legs hold points without a time of their own.
+
+The points of a curved leg (and hidden gates without a time) lie between the timed gates. Moving a gate in time must
+move them with the stretch of the legs on each side, in proportion, or the gate ends up after the next point and the
+flight cannot be made. These tests are about the plan (build_plan and TimeOffset) and the track that is sampled from it.
+"""
+
+import datetime
+
+from django.test import SimpleTestCase
+
+from display.calculators.tests.flight_simulator import gate_crossings, local_point, waypoint
+from display.services.synthetic_flight import (
+    DeviationError,
+    LateralOffset,
+    MissGate,
+    SkipGate,
+    TimeOffset,
+    build_plan,
+    generate_track,
+)
+from display.utilities.coordinate_utilities import Projector
+
+START = datetime.datetime(2020, 8, 1, 8, 11, tzinfo=datetime.timezone.utc)
+ORIGIN = (60.0, 11.0)
+# name -> (metres east, metres south of SP, seconds after SP or None for a point without a time of its own)
+ROUTE = {
+    "SP": (0, 0, 0),
+    "Curve 1.1": (1500, 300, None),
+    "Curve 1.2": (3000, 500, None),
+    "Curve 1.3": (4500, 300, None),
+    "TP1": (6000, 0, 300),
+    "Curve 2.1": (8500, 400, None),
+    "TP2": (11000, 0, 560),
+    "Curve 3.1": (13500, -400, None),
+    "FP": (16000, 0, 860),
+}
+CURVE_LEG_1 = ["Curve 1.1", "Curve 1.2", "Curve 1.3"]
+
+
+def route():
+    waypoints = [waypoint(name, *local_point(ORIGIN, east, south)) for name, (east, south, _) in ROUTE.items()]
+    gate_times = {
+        name: START + datetime.timedelta(seconds=seconds)
+        for name, (_, _, seconds) in ROUTE.items()
+        if seconds is not None
+    }
+    return waypoints, gate_times
+
+
+class TimeOffsetOverUntimedPointsTest(SimpleTestCase):
+    def setUp(self):
+        self.waypoints, self.gate_times = route()
+        self.projector = Projector(self.waypoints[0].latitude, self.waypoints[0].longitude)
+
+    def plan(self, *deviations):
+        plan = build_plan(self.waypoints, self.gate_times, self.projector)
+        for deviation in sorted(deviations, key=lambda item: item.phase):
+            deviation.apply(plan)
+        plan.validate()
+        return plan
+
+    @staticmethod
+    def times(plan):
+        return {knot.name: knot.t for knot in plan.knots if knot.name}
+
+    def error_at(self, name, *deviations):
+        track = generate_track(self.waypoints, self.gate_times, deviations=deviations)
+        found = gate_crossings(self.waypoints, self.gate_times, track, self.projector, [name])[name]
+        self.assertEqual(len(found), 1, f"{name} was crossed {len(found)} times")
+        return found[0].error_s
+
+    def assertProportions(self, base, moved, before, after, names):
+        """The points `names` between the gates `before` and `after` keep their place on the leg between them."""
+        for name in names:
+            original = (base[name] - base[before]) / (base[after] - base[before])
+            now = (moved[name] - moved[before]) / (moved[after] - moved[before])
+            self.assertAlmostEqual(now, original, places=9, msg=name)
+
+    def assertInOrder(self, plan):
+        times = [knot.t for knot in plan.knots]
+        self.assertEqual(times, sorted(set(times)))
+
+    # -- a gate with curves on one side or both -----------------------------------------------------------------
+
+    def test_a_late_start_point_moves_the_curve_points_after_it(self):
+        base = self.times(self.plan())
+        plan = self.plan(TimeOffset("SP", 30))
+        moved = self.times(plan)
+        self.assertEqual(moved["SP"], 30)
+        self.assertEqual(moved["TP1"], base["TP1"])
+        self.assertInOrder(plan)
+        self.assertProportions(base, moved, "SP", "TP1", CURVE_LEG_1)
+        self.assertGreater(moved["Curve 1.1"], 30)
+        self.assertAlmostEqual(self.error_at("SP", TimeOffset("SP", 30)), 30, delta=1)
+
+    def test_an_early_start_point_moves_the_curve_points_after_it(self):
+        base = self.times(self.plan())
+        plan = self.plan(TimeOffset("SP", -20))
+        moved = self.times(plan)
+        self.assertEqual(moved["SP"], -20)
+        self.assertInOrder(plan)
+        self.assertProportions(base, moved, "SP", "TP1", CURVE_LEG_1)
+        self.assertAlmostEqual(self.error_at("SP", TimeOffset("SP", -20)), -20, delta=1)
+
+    def test_a_middle_gate_with_curves_on_both_sides(self):
+        for seconds in (30, -20):
+            with self.subTest(seconds=seconds):
+                base = self.times(self.plan())
+                plan = self.plan(TimeOffset("TP1", seconds))
+                moved = self.times(plan)
+                self.assertEqual(moved["TP1"], base["TP1"] + seconds)
+                self.assertEqual((moved["SP"], moved["TP2"], moved["FP"]), (base["SP"], base["TP2"], base["FP"]))
+                self.assertInOrder(plan)
+                self.assertProportions(base, moved, "SP", "TP1", CURVE_LEG_1)
+                self.assertProportions(base, moved, "TP1", "TP2", ["Curve 2.1"])
+                self.assertAlmostEqual(self.error_at("TP1", TimeOffset("TP1", seconds)), seconds, delta=1)
+
+    def test_a_late_and_an_early_finish_point(self):
+        for seconds in (30, -20):
+            with self.subTest(seconds=seconds):
+                base = self.times(self.plan())
+                plan = self.plan(TimeOffset("FP", seconds))
+                moved = self.times(plan)
+                self.assertEqual(moved["FP"], base["FP"] + seconds)
+                self.assertInOrder(plan)
+                self.assertProportions(base, moved, "TP2", "FP", ["Curve 3.1"])
+                self.assertAlmostEqual(self.error_at("FP", TimeOffset("FP", seconds)), seconds, delta=1)
+
+    def test_two_gates_late_at_once(self):
+        base = self.times(self.plan())
+        plan = self.plan(TimeOffset("SP", 30), TimeOffset("TP1", -20), TimeOffset("TP2", 15))
+        moved = self.times(plan)
+        self.assertEqual((moved["SP"], moved["TP1"], moved["TP2"]), (30, base["TP1"] - 20, base["TP2"] + 15))
+        self.assertInOrder(plan)
+
+    def test_the_lead_in_is_not_moved_by_a_late_start_point(self):
+        base = build_plan(self.waypoints, self.gate_times, self.projector)
+        plan = self.plan(TimeOffset("SP", 30))
+        self.assertEqual(plan.knots[0].t, base.knots[0].t)
+        self.assertEqual(plan.knots[-1].t, base.knots[-1].t)
+
+    def test_only_the_gates_with_a_time_are_timed(self):
+        plan = build_plan(self.waypoints, self.gate_times, self.projector)
+        timed = [knot.name for knot in plan.knots if knot.timed and knot.name]
+        self.assertEqual(timed, ["SP", "TP1", "TP2", "FP"])
+
+    # -- as before where there is nothing to re-time ------------------------------------------------------------
+
+    def test_without_untimed_points_only_the_gate_moves(self):
+        waypoints = [w for w in self.waypoints if not w.name.startswith("Curve")]
+        base = build_plan(waypoints, self.gate_times, self.projector)
+        plan = build_plan(waypoints, self.gate_times, self.projector)
+        TimeOffset("TP1", 30).apply(plan)
+        self.assertEqual(
+            [(knot.name, knot.t) for knot in plan.knots],
+            [(knot.name, knot.t + (30 if knot.name == "TP1" else 0)) for knot in base.knots],
+        )
+
+    def test_the_point_flown_on_past_a_sharp_turn_moves_with_its_gate(self):
+        plan = build_plan(self.waypoints, self.gate_times, self.projector, overfly_turns_deg=5.0)
+        overflown = [knot for knot in plan.knots if knot.overfly_of]
+        self.assertTrue(overflown)
+        base_times = {id(knot): knot.t for knot in plan.knots}
+        TimeOffset("TP1", 30).apply(plan)
+        plan.validate()
+        for knot in plan.knots:
+            if knot.overfly_of == "TP1":
+                self.assertEqual(knot.t, base_times[id(knot)] + 30)
+                self.assertFalse(knot.timed)
+
+    # -- an offset that cannot fit ------------------------------------------------------------------------------
+
+    def test_a_late_gate_that_would_pass_the_next_timed_gate_says_so(self):
+        with self.assertRaises(DeviationError) as raised:
+            self.plan(TimeOffset("TP1", 400))
+        self.assertEqual(
+            str(raised.exception),
+            "TP1 cannot be 400 s late: the next timed point, TP2, is only 260 s after it. Choose less than 260 s.",
+        )
+
+    def test_an_early_gate_that_would_pass_the_previous_timed_gate_says_so(self):
+        with self.assertRaises(DeviationError) as raised:
+            self.plan(TimeOffset("TP1", -400))
+        self.assertEqual(
+            str(raised.exception),
+            "TP1 cannot be 400 s early: the previous timed point, SP, is only 300 s before it. Choose less than 300 s.",
+        )
+
+    def test_the_lead_in_and_the_lead_out_limit_the_first_and_the_last_gate(self):
+        with self.assertRaisesRegex(DeviationError, r"SP cannot be 70 s early: the previous timed point, the lead-in"):
+            self.plan(TimeOffset("SP", -70))
+        with self.assertRaisesRegex(DeviationError, r"FP cannot be 70 s late: the next timed point, the lead-out"):
+            self.plan(TimeOffset("FP", 70))
+
+    def test_the_largest_offset_that_fits_is_below_the_distance_to_the_neighbour(self):
+        self.plan(TimeOffset("TP1", 259))
+        with self.assertRaises(DeviationError):
+            self.plan(TimeOffset("TP1", 260))
+
+    # -- the other deviations of a gate on a leg with curve points ----------------------------------------------
+
+    def test_a_missed_gate_next_to_curve_points_is_not_crossed_and_the_flight_is_made(self):
+        for name in ("SP", "TP1"):
+            with self.subTest(gate=name):
+                track = generate_track(self.waypoints, self.gate_times, deviations=[MissGate(name, margin_m=150)])
+                found = gate_crossings(self.waypoints, self.gate_times, track, self.projector, [name])[name]
+                self.assertEqual(found, [])
+
+    def test_a_gate_flown_wide_next_to_curve_points_is_made_and_still_crossed_within_its_width(self):
+        # gates are 1 NM wide: 500 m is inside
+        for name in ("SP", "TP1"):
+            with self.subTest(gate=name):
+                track = generate_track(self.waypoints, self.gate_times, deviations=[LateralOffset(name, 500)])
+                found = gate_crossings(self.waypoints, self.gate_times, track, self.projector, [name])[name]
+                self.assertEqual(len(found), 1)
+                self.assertAlmostEqual(found[0].error_s, 0, delta=1.5)
+
+    def test_a_skipped_gate_next_to_curve_points_is_made(self):
+        # Not "not crossed": the curve points on both sides lie so near the gate that the track still cuts its line.
+        # A skipped point is a catalogue point of a contract or hunt task, never a gate on a curved leg.
+        track = generate_track(self.waypoints, self.gate_times, deviations=[SkipGate("TP1")])
+        self.assertTrue(track)
+
+    def test_a_late_gate_after_a_skipped_one_fits_between_the_gates_that_remain(self):
+        plan = self.plan(SkipGate("TP1"), TimeOffset("TP2", 30))
+        self.assertNotIn("TP1", self.times(plan))
+        self.assertInOrder(plan)
+
+
+class TimeOffsetWhenTheContestantHasTimesForEveryPointTest(TimeOffsetOverUntimedPointsTest):
+    """The gate times of a real contestant hold a time for the curve points too (where the aircraft is expected to be);
+    what makes a gate a time gate is the waypoint's `time_check`."""
+
+    def setUp(self):
+        super().setUp()
+        expected = build_plan(self.waypoints, self.gate_times, self.projector)
+        self.gate_times = {
+            knot.name: START + datetime.timedelta(seconds=knot.t) for knot in expected.knots if knot.name
+        }
+        for item in self.waypoints:
+            item.time_check = ROUTE[item.name][2] is not None
+
+    def test_the_curve_points_are_not_time_gates(self):
+        plan = build_plan(self.waypoints, self.gate_times, self.projector)
+        self.assertEqual([knot.name for knot in plan.knots if knot.timed and knot.name], ["SP", "TP1", "TP2", "FP"])

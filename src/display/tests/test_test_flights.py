@@ -333,6 +333,27 @@ class AvailableErrorsTest(Queued, TestCase):
         self.assertEqual(self.keys(build_duration()), ["short_flight", "landing_outside_area"])
         self.assertEqual(self.keys(build_poker()), ["skipped_gate"])
 
+    def test_the_default_seconds_fit_the_default_gate_and_are_lowered_when_the_first_leg_is_short(self):
+        def default_seconds(task):
+            late = {error["key"]: error for error in test_flights.available_errors(task.navigation_task)}["time_offset"]
+            return late["parameters"][1]["default"]
+
+        self.assertEqual(default_seconds(build_precision()), 30)
+        curved = build_task(precision_route_geojson(curved=["TP1"]), name="Curved task")
+        self.assertEqual(default_seconds(curved), 30)
+        short = build_task(
+            precision_route_geojson(legs=((90.0, 1000.0), (160.0, 5000.0), (90.0, 6000.0))), name="Short first leg"
+        )
+        lowered = default_seconds(short)
+        self.assertLess(lowered, 30)
+        # and what is offered is accepted
+        self.make(
+            short,
+            perfect=False,
+            with_errors=True,
+            errors=[{"key": "time_offset", "gate": "SP", "seconds": lowered}],
+        )
+
     def test_the_parameters_are_plain_data_with_defaults_and_the_valid_gates(self):
         errors = {error["key"]: error for error in test_flights.available_errors(build_precision().navigation_task)}
         late = errors["time_offset"]
@@ -497,13 +518,48 @@ class ValidationTest(Queued, TestCase):
         )
 
     def test_a_flight_that_cannot_be_made_is_a_message_and_changes_nothing(self):
-        # 400 s late at SP does not fit before TP1 (the legs are at most 150 s)
+        # 4000 s late at SP does not fit before TP1 (the legs are at most 150 s): said in words, not as a generator error
+        task = build_precision()
+        before = (Contestant.objects.count(), Person.objects.count(), Team.objects.count(), Aeroplane.objects.count())
+        with self.assertRaises(ValidationError) as raised:
+            self.make(
+                task,
+                perfect=True,
+                with_errors=True,
+                errors=[{"key": "time_offset", "gate": "SP", "seconds": 4000}],
+            )
+        message = str(raised.exception)
+        self.assertRegex(
+            message,
+            r"SP cannot be 4000 s late: the next timed point, TP1, is only \d+ s after it\. Choose less than \d+ s\.",
+        )
+        self.assertNotIn("Deviations do not fit", message)
+        self.assertNotIn("The flight cannot be made", message)
+        # The perfect flight was made before the one with errors failed: nothing of it is left
+        self.assertEqual(
+            before, (Contestant.objects.count(), Person.objects.count(), Team.objects.count(), Aeroplane.objects.count())
+        )
+        self.assertFalse(contestants_of_test_flights(task).exists())
+        self.queue.assert_not_called()
+
+    def test_a_curved_first_leg_takes_a_late_start_point(self):
+        task = build_task(precision_route_geojson(curved=["TP1"]), name="Curved task")
+        created = self.make(
+            task,
+            perfect=False,
+            with_errors=True,
+            errors=[{"key": "time_offset", "gate": "SP", "seconds": 30}],
+        )
+        self.assertEqual([flight["kind"] for flight in created["flights"]], ["errors"])
+        self.assertEqual(contestants_of_test_flights(task).count(), 1)
+
+    def test_an_early_gate_that_does_not_fit_is_a_message(self):
         self.assertRefused(
             build_precision(),
-            "Deviations do not fit",
-            perfect=True,
+            "SP cannot be 500 s early: the previous timed point, the lead-in, is only 60 s before it. Choose less than 60 s.",
+            perfect=False,
             with_errors=True,
-            errors=[{"key": "time_offset", "gate": "SP", "seconds": 4000}],
+            errors=[{"key": "time_offset", "gate": "SP", "seconds": -500}],
         )
 
     def test_bad_air_speed_and_start_time(self):
@@ -886,6 +942,20 @@ class ApiTest(Queued, APITestCase):
         response = self.client.delete(self.url)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json(), {"deleted": 2})
+        self.assertFalse(contestants_of_test_flights(self.task).exists())
+
+    def test_an_offset_that_cannot_fit_is_a_400_in_words_and_leaves_nothing(self):
+        self.client.force_login(self.organiser)
+        response = self.client.post(
+            self.url,
+            {"perfect": True, "with_errors": True, "errors": [{"key": "time_offset", "gate": "TP1", "seconds": 4000}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        detail = response.json()["detail"]
+        self.assertIn("TP1 cannot be 4000 s late: the next timed point, TP2, is only", detail)
+        self.assertIn("Choose less than", detail)
+        self.assertNotIn("Deviations do not fit", detail)
         self.assertFalse(contestants_of_test_flights(self.task).exists())
 
     def test_a_request_that_is_not_valid_is_a_400_with_the_message(self):
