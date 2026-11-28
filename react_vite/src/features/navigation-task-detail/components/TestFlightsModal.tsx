@@ -106,7 +106,11 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
     const waiting = isOpen && anyUnscored(flights);
     useEffect(() => {
       if (!waiting) return undefined;
+      // One poll at a time: a slow answer must not be overtaken by a later one and then overwrite it
+      let inFlight = false;
       const timer = window.setInterval(async () => {
+        if (inFlight) return;
+        inFlight = true;
         try {
           const version = flightsVersion.current;
           const result = await fetchTestFlights(contestId, navigationTaskId);
@@ -115,6 +119,8 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
           if (!anyUnscored(result.flights)) onChangedRef.current();
         } catch {
           // The next refresh tries again
+        } finally {
+          inFlight = false;
         }
       }, REFRESH_INTERVAL_MS);
       return () => window.clearInterval(timer);

@@ -6,6 +6,7 @@ flight cannot be made. These tests are about the plan (build_plan and TimeOffset
 """
 
 import datetime
+import itertools
 
 from django.test import SimpleTestCase
 
@@ -19,7 +20,11 @@ from display.services.synthetic_flight import (
     VisitOrder,
     apply_deviations,
     build_plan,
+    FlightTooLongError,
+    Knot,
+    Plan,
     generate_track,
+    sample_plan,
 )
 from display.utilities.coordinate_utilities import Projector
 
@@ -178,6 +183,76 @@ class TimeOffsetOverUntimedPointsTest(SimpleTestCase):
                 [(p.time, p.latitude, p.longitude) for p in first], [(p.time, p.latitude, p.longitude) for p in second]
             )
 
+    def sharp_plan(self, *deviations):
+        """A route with curve points and a sharp turn (at TP2, which is flown on past), with the offsets applied."""
+        origin = ORIGIN
+        points = {
+            "SP": (0, 0, 0),
+            "Curve 1": (1500, 300, None),
+            "TP1": (3000, 0, 200),
+            "TP2": (6000, 0, 400),
+            "Curve 2": (5500, -700, None),
+            "FP": (4500, -1500, 600),
+        }
+        waypoints = [waypoint(name, *local_point(origin, east, south)) for name, (east, south, _) in points.items()]
+        gate_times = {
+            name: START + datetime.timedelta(seconds=seconds)
+            for name, (_, _, seconds) in points.items()
+            if seconds is not None
+        }
+        plan = build_plan(waypoints, gate_times, Projector(*origin), overfly_turns_deg=90.0)
+        self.assertTrue([knot for knot in plan.knots if knot.overfly_of], "no sharp turn in the route")
+        apply_deviations(plan, deviations)
+        plan.validate()
+        return plan
+
+    def test_the_flight_is_the_same_for_every_order_of_three_offsets(self):
+        offsets = [TimeOffset("SP", 20), TimeOffset("TP2", 40), TimeOffset("FP", -25)]
+        shapes = {}
+        for given in itertools.permutations(offsets):
+            plan = self.sharp_plan(*given)
+            self.assertInOrder(plan)
+            order = tuple(deviation.gate for deviation in given)
+            shapes[order] = [(knot.name, knot.overfly_of, knot.t) for knot in plan.knots]
+        self.assertEqual(len(shapes), 6)
+        reference = next(iter(shapes.values()))
+        for order, shape in shapes.items():
+            self.assertEqual(shape, reference, order)
+        times = {name: t for name, _, t in reference if name}
+        self.assertEqual((times["SP"], times["TP2"], times["FP"]), (20, 440, 575))
+
+    def test_the_point_flown_on_past_a_gate_keeps_its_delay_whatever_the_order(self):
+        base = self.sharp_plan()
+        gate_at = next(k.t for k in base.knots if k.name == "TP2")
+        delay = next(k.t for k in base.knots if k.overfly_of == "TP2") - gate_at
+        for given in itertools.permutations([TimeOffset("TP2", 20), TimeOffset("FP", 50)]):
+            plan = self.sharp_plan(*given)
+            gate = next(k.t for k in plan.knots if k.name == "TP2")
+            flown_on = next(k.t for k in plan.knots if k.overfly_of == "TP2")
+            self.assertAlmostEqual(flown_on - gate, delay, places=9)
+
+    def test_consecutive_gates_can_both_be_late_by_more_than_the_gap_to_the_old_time_of_the_next(self):
+        # SP at 0 s, TP1 at 300 s and TP2 at 560 s: SP 320 s late (past the old time of TP1) and TP1 200 s late is 320 and 500 s
+        for given in itertools.permutations([TimeOffset("SP", 320), TimeOffset("TP1", 200)]):
+            plan = self.plan(*given)
+            self.assertEqual((self.times(plan)["SP"], self.times(plan)["TP1"]), (320, 500))
+            self.assertInOrder(plan)
+
+    def test_a_real_collision_of_two_offsets_is_refused_in_every_order_with_the_gate_and_the_room(self):
+        # TP1 at 300 s, TP2 at 560 s: TP1 260 s late is at TP2's time
+        for given in itertools.permutations([TimeOffset("TP1", 270), TimeOffset("TP2", 10)]):
+            with self.assertRaises(DeviationError) as raised:
+                self.plan(*given)
+            self.assertEqual(
+                str(raised.exception),
+                "TP1 cannot be 270 s late: the next timed point, TP2, is only 270 s after it. Choose less than 270 s.",
+            )
+
+    def test_the_time_offsets_are_applied_to_a_generator_of_deviations_too(self):
+        plan = build_plan(self.waypoints, self.gate_times, self.projector)
+        apply_deviations(plan, (item for item in [TimeOffset("TP1", 20), TimeOffset("SP", 10)]))
+        self.assertEqual((self.times(plan)["SP"], self.times(plan)["TP1"]), (10, 320))
+
     def test_an_offset_that_is_not_a_number_is_refused(self):
         for seconds in (float("nan"), float("inf")):
             with self.subTest(seconds=seconds):
@@ -305,3 +380,19 @@ class TimeOffsetWhenTheContestantHasTimesForEveryPointTest(TimeOffsetOverUntimed
     def test_the_curve_points_are_not_time_gates(self):
         plan = build_plan(self.waypoints, self.gate_times, self.projector)
         self.assertEqual([knot.name for knot in plan.knots if knot.timed and knot.name], ["SP", "TP1", "TP2", "FP"])
+
+
+class SamplePlanLimitTest(SimpleTestCase):
+    """The limit counts the positions that are made, with the boundary rule of the sampling."""
+
+    def plan(self, start, end):
+        return Plan([Knot(0.0, 0.0, start), Knot(1000.0, 0.0, end)], Projector(*ORIGIN), START)
+
+    def test_exactly_the_limit_is_accepted_and_one_more_is_refused(self):
+        # grid points at 0.5, 1.5, ...: from -59.5 to 24940.5 is 25,001 positions, from -59.5 to 24939.5 is 25,000
+        self.assertEqual(len(sample_plan(self.plan(-59.5, 24939.5))), 25000)
+        with self.assertRaises(FlightTooLongError):
+            sample_plan(self.plan(-59.5, 24940.5))
+
+    def test_a_plan_a_fraction_longer_than_the_limit_that_makes_exactly_the_limit_is_accepted(self):
+        self.assertEqual(len(sample_plan(self.plan(0.0, 25000.25))), 25000)

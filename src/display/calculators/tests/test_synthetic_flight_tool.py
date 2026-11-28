@@ -637,6 +637,42 @@ class PokerFlightTest(TestCase):
                 )
                 self.assertEqual(sorted(collected), sorted({"SP", "TP1", "TP2", "FP"} - set(skipped)))
 
+    def test_a_flown_gate_between_the_radius_and_the_radius_and_the_spare_does_not_make_the_detour_impossible(self):
+        from display.services.synthetic_flight_choices import POKER_CLEARANCE_M, _clear_of_gates, _nearest_on_segment
+
+        radius = 926.0
+        # The retained gate is 975 m from the skipped one: more than the radius, less than the radius and 100 m
+        flown_at = (975.0, 0.0)
+        path = [(5000.0, 0.0), flown_at, (-3000.0, 4000.0)]
+        result = _clear_of_gates(path, [("TP1", (0.0, 0.0), radius)], [("SP", flown_at)])
+        for a, b in zip(result, result[1:]):
+            self.assertGreater(_nearest_on_segment((0.0, 0.0), a, b)[0], radius)
+        self.assertIn(flown_at, result)
+        # A gate further away than the spare allows keeps the whole spare
+        far = _clear_of_gates(
+            [(3000.0, 10.0), (-3000.0, 10.0)], [("TP1", (0.0, 0.0), radius)], [("SP", (3000.0, 10.0))]
+        )
+        nearest = min(_nearest_on_segment((0.0, 0.0), a, b)[0] for a, b in zip(far, far[1:]))
+        self.assertGreaterEqual(nearest, radius + POKER_CLEARANCE_M - 1e-6)
+        # and a retained gate inside the radius is still refused
+        with self.assertRaisesMessage(SyntheticFlightError, "TP1 cannot be skipped"):
+            _clear_of_gates(path, [("TP1", (0.0, 0.0), radius)], [("SP", (900.0, 0.0))])
+
+    def test_the_single_gate_that_remains_is_flown_in_a_direction_that_clears_the_skipped_gate(self):
+        from display.services.synthetic_flight_choices import _clear_of_gates, _nearest_on_segment, _single_gate_path
+
+        radius = 926.0
+        gate = (1500.0, 0.0)  # the skipped gate is 1500 m west of it: the old east-west path passed through its middle
+        left_out = [((0.0, 0.0), radius)]
+        path = _single_gate_path(gate, left_out)
+        self.assertIn(gate, path)
+        self.assertEqual(len(path), 3)
+        result = _clear_of_gates(path, [("TP1", (0.0, 0.0), radius)], [("SP", gate)])
+        for a, b in zip(result, result[1:]):
+            self.assertGreater(_nearest_on_segment((0.0, 0.0), a, b)[0], radius)
+        # nothing in the way: as before, east-west
+        self.assertEqual(_single_gate_path(gate, []), [(0.0, 0.0), gate, (3000.0, 0.0)])
+
     def test_a_gate_within_the_radius_of_a_gate_that_is_flown_through_cannot_be_skipped(self):
         task = self.straight_poker(leg_m=500.0)  # the gates are 500 m apart, the radius is 926 m
         with self.assertRaisesMessage(SyntheticFlightError, "TP1 cannot be skipped"):
@@ -839,6 +875,19 @@ class CommandScoreTest(TransactionTestCase):
             )
             self.assertNotIn("score is now 0.0", output)
             self.assertGreater(ContestantTrack.objects.get(contestant=task.contestant).score, 0)
+
+
+class ScoreFlightEmptyTest(TestCase):
+    def test_a_flight_without_positions_is_refused_before_the_track_is_reset(self):
+        from unittest.mock import patch
+
+        from display.services.synthetic_flight_choices import score_flight
+
+        task = build_precision()
+        with patch.object(Contestant, "reset_track_and_score") as reset:
+            with self.assertRaisesMessage(SyntheticFlightError, "no positions to score"):
+                score_flight(task.contestant, [])
+        reset.assert_not_called()
 
 
 class TraccarDownCommandTest(TestCase):

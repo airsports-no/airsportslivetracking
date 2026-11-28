@@ -691,6 +691,9 @@ def remove_test_flights(navigation_task, kinds=KINDS) -> int:
     test pilots and teams go from the contest when no test contestant of it uses them any more. Returns how many
     contestants were removed."""
     with transaction.atomic():
+        # Before anything is read, as creation does (which holds it already: the lock is then not waited for): two
+        # removals in one contest otherwise each still see the other's contestant and both leave the shared team
+        Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
         contestants = [c for c in _test_contestants(navigation_task) if _kind_of(c) in kinds]
         tracker_ids = {c.tracker_device_id for c in contestants}
         removed = _remove_contestants(contestants)

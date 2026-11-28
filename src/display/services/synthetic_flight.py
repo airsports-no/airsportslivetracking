@@ -288,8 +288,16 @@ class Deviation:
 
 def apply_deviations(plan: Plan, deviations: Iterable[Deviation]):
     """Apply `deviations` to the plan: by phase, and within a phase by `order_in_phase` (stable), so that the flight does
-    not depend on the order in which the deviations were given."""
+    not depend on the order in which the deviations were given. The time offsets of the flight are applied together
+    (`apply_time_offsets`), at the place of the first of them."""
+    deviations = list(deviations)
+    offsets_done = False
     for deviation in sorted(deviations, key=lambda item: (item.phase, item.order_in_phase(plan))):
+        if isinstance(deviation, TimeOffset):
+            if not offsets_done:
+                offsets_done = True
+                apply_time_offsets(plan, [item for item in deviations if isinstance(item, TimeOffset)])
+            continue
         deviation.apply(plan)
 
 
@@ -384,11 +392,11 @@ class TimeOffset(Deviation):
 
     Applied after the deviations that remove or move gates (visit order, skip) and before those that add points.
 
-    The offsets of gates with a time of their own are applied first, and then those of points without one, so that the
-    flight does not depend on the order the offsets were given in: an offset of a point without a time is always from
-    the time the plan gave it (its scheduled time), and it keeps that time whatever the timed gates around it do. (A
-    point at 50 s on a leg from 0 s to 100 s that is made 10 s late is at 60 s, with or without the gate at 100 s made
-    20 s late, which would otherwise stretch the leg and take it to 72 s.) `apply_deviations` does the ordering.
+    The offsets of a flight are applied together, whatever the order they were given in (`apply_time_offsets`): an
+    offset of a point without a time is always from the time the plan gave it (its scheduled time), and it keeps that
+    time whatever the timed gates around it do. (A point at 50 s on a leg from 0 s to 100 s that is made 10 s late is at
+    60 s, with or without the gate at 100 s made 20 s late, which would otherwise stretch the leg and take it to 72 s.)
+    `apply_deviations` applies them together; `apply` alone is the offset of this one.
     """
 
     gate: str
@@ -402,51 +410,80 @@ class TimeOffset(Deviation):
             return 0
 
     def apply(self, plan: Plan):
-        if not math.isfinite(self.seconds):
-            raise DeviationError(f"{self.gate} cannot be {self.seconds} s late: that is not a number of seconds.")
-        knots = plan.knots
-        index = plan.index_of(self.gate)
-        if not knots[index].timed:
-            # A gate without a time of its own (a hidden gate, a declared point) has no legs to stretch: its knot is
-            # late by `seconds` from the time the plan gave it, whatever other offsets re-timed it on their legs
-            knot = knots[index]
-            shift = (knot.scheduled_t if knot.scheduled_t is not None else knot.t) + self.seconds - knot.t
-            for moved in [knot, *plan.overfly_knots(self.gate)]:
-                moved.t += shift
-            plan.validate()
-            return
-        own = [index, *(i for i, knot in enumerate(knots) if knot.overfly_of == self.gate)]
-        end = max(own)
-        previous = max(i for i in range(index) if knots[i].timed and knots[i].overfly_of is None)
-        following = min(i for i in range(end + 1, len(knots)) if knots[i].timed and knots[i].overfly_of is None)
-        before, after = knots[previous], knots[following]
-        old_gate, old_end = knots[index].t, knots[end].t
-        s = self.seconds
-        sign = "late" if s > 0 else "early"
-        amount = _seconds_text(abs(s))
-        if s > 0 and old_end + s >= after.t:
-            room = after.t - old_end
+        apply_time_offsets(plan, [self])
+
+
+def apply_time_offsets(plan: Plan, offsets: Sequence["TimeOffset"]):
+    """Apply all the time offsets of a flight together, so that the flight does not depend on their order.
+
+    The final time of every timed gate is its time plus the offsets asked for it, and that schedule is validated once
+    (the times must increase: a gate that does not fit is a DeviationError that names it and the largest offset that
+    does). The points without a time of their own are then placed from the ORIGINAL schedule: those between two timed
+    gates keep their place on the stretch between them (re-timed in proportion), the point flown on past a sharp turn
+    keeps its delay after its gate (shortened only when the next timed gate comes closer than that), and the offsets of
+    points without a time of their own are from the time the plan gave them, whatever the timed gates around them do.
+    """
+    for offset in offsets:
+        if not math.isfinite(offset.seconds):
+            raise DeviationError(f"{offset.gate} cannot be {offset.seconds} s late: that is not a number of seconds.")
+    knots = plan.knots
+    original = [knot.t for knot in knots]
+    timed_shift: dict[int, float] = {}
+    untimed_shift: dict[int, float] = {}
+    for offset in offsets:
+        index = plan.index_of(offset.gate)
+        target = timed_shift if knots[index].timed else untimed_shift
+        target[index] = target.get(index, 0.0) + offset.seconds
+    anchors = [i for i, knot in enumerate(knots) if knot.timed and knot.overfly_of is None]
+    final = {i: original[i] + timed_shift.get(i, 0.0) for i in anchors}
+    flown_on = {
+        i: [j for j, other in enumerate(knots) if knots[i].name is not None and other.overfly_of == knots[i].name]
+        for i in anchors
+    }
+    end_of = {i: max(flown_on[i], default=i) for i in anchors}
+    pairs = list(zip(anchors, anchors[1:]))
+    for first, second in pairs:
+        shift_first, shift_second = timed_shift.get(first, 0.0), timed_shift.get(second, 0.0)
+        # The gate and what is flown on past it must come before the next timed gate; a gate that is early must stay
+        # after the one before it (the point flown on past that one is shortened to fit)
+        if shift_first > 0 and original[end_of[first]] + shift_first >= final[second]:
+            room = final[second] - original[end_of[first]]
             raise DeviationError(
-                f"{self.gate} cannot be {amount} s late: the next timed point, {after.name or 'the lead-out'}, is only "
-                f"{_seconds_text(room)} s after it. Choose less than {_seconds_text(room)} s."
+                f"{knots[first].name} cannot be {_seconds_text(shift_first)} s late: the next timed point, "
+                f"{knots[second].name or 'the lead-out'}, is only {_seconds_text(room)} s after it. "
+                f"Choose less than {_seconds_text(room)} s."
             )
-        if s < 0 and old_gate + s <= before.t:
-            room = old_gate - before.t
+        if shift_second < 0 and final[second] <= final[first]:
+            room = original[second] - final[first]
             raise DeviationError(
-                f"{self.gate} cannot be {amount} s {sign}: the previous timed point, {before.name or 'the lead-in'}, "
-                f"is only {_seconds_text(room)} s before it. Choose less than {_seconds_text(room)} s."
+                f"{knots[second].name} cannot be {_seconds_text(-shift_second)} s early: the previous timed point, "
+                f"{knots[first].name or 'the lead-in'}, is only {_seconds_text(room)} s before it. "
+                f"Choose less than {_seconds_text(room)} s."
             )
-        # The points between the previous timed gate and this one, and between this one (and what is flown on past it)
-        # and the next timed gate, are re-timed in proportion to the stretch of their leg.
-        left_scale = (old_gate + s - before.t) / (old_gate - before.t)
-        right_scale = (after.t - old_end - s) / (after.t - old_end)
-        for i in range(previous + 1, index):
-            knots[i].t = before.t + (knots[i].t - before.t) * left_scale
-        for i in range(end + 1, following):
-            knots[i].t = after.t - (after.t - knots[i].t) * right_scale
-        for i in own:
-            knots[i].t += s
-        plan.validate()
+    for first, second in pairs:
+        start, end = original[first], original[end_of[first]]
+        delay = end - start
+        delay_now = delay
+        if delay > 0 and final[first] + delay >= final[second]:
+            delay_now = 0.5 * (final[second] - final[first])
+        end_now = final[first] + delay_now
+        scale = (final[second] - end_now) / (original[second] - end)
+        for i in range(first + 1, second):
+            if i in flown_on[first]:
+                knots[i].t = final[first] + (original[i] - start) * (delay_now / delay)
+            else:
+                knots[i].t = end_now + (original[i] - end) * scale
+    for i in anchors:
+        knots[i].t = final[i]
+    for index, seconds in untimed_shift.items():
+        # A point without a time of its own is late by `seconds` from the time the plan gave it, whatever the timed
+        # gates around it did to its leg; what is flown on past it moves with it
+        knot = knots[index]
+        base = knot.scheduled_t if knot.scheduled_t is not None else knot.t
+        shift = base + seconds - knot.t
+        for moved in [knot, *plan.overfly_knots(knot.name)]:
+            moved.t += shift
+    plan.validate()
 
 
 def _point_on_leg(plan: Plan, leg: str, fraction: float) -> tuple[int, float]:
@@ -821,13 +858,16 @@ def sample_plan(
     altitude_at = _altitude_function(altitude)
     knots = plan.knots
     times = [knot.t for knot in knots]
-    expected = (times[-1] - times[0]) / interval_s
+    # The samples are those of the loop below: from the first grid point at or after the start to the last at or before
+    # the end (both ends included, with the same tolerance)
+    n = math.ceil((times[0] - sample_offset_s) / interval_s - 1e-9)
+    last_n = math.floor((times[-1] + 1e-9 - sample_offset_s) / interval_s)
+    expected = max(0, last_n - n + 1)
     if expected > maximum_positions:
         raise FlightTooLongError(
-            f"The flight would last {(times[-1] - times[0]) / 3600.0:.1f} hours and have about {expected:,.0f} "
+            f"The flight would last {(times[-1] - times[0]) / 3600.0:.1f} hours and have {expected:,.0f} "
             f"positions, more than the {maximum_positions:,} that a flight may have. Choose a shorter flight."
         )
-    n = math.ceil((times[0] - sample_offset_s) / interval_s - 1e-9)
     positions = []
     while True:
         t = sample_offset_s + n * interval_s

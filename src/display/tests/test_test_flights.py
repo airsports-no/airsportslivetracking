@@ -783,6 +783,22 @@ class QueueingTest(Queued, TestCase):
         self.assertTrue(all(locked < index for index in reads_of_test_contestants))
 
 
+class RemovalLockTest(Queued, TestCase):
+    def test_a_removal_locks_the_contest_before_it_reads_the_test_contestants(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        task = build_precision()
+        self.make(task, perfect=True, with_errors=False)
+        with CaptureQueriesContext(connection) as queries:
+            test_flights.remove_test_flights(task.navigation_task)
+        sql = [query["sql"] for query in queries.captured_queries]
+        locked = next(index for index, text in enumerate(sql) if "FOR UPDATE" in text and "`display_contest`" in text)
+        reads = [index for index, text in enumerate(sql) if "`display_contestant`" in text]
+        self.assertTrue(reads)
+        self.assertTrue(all(locked < index for index in reads))
+
+
 class RemoveTest(Scoring, TransactionTestCase):
     def test_removing_leaves_nothing_of_the_flights_and_the_real_contestants_alone(self):
         from display.services.synthetic_flight_choices import positions_to_gpx, synthetic_flight_for

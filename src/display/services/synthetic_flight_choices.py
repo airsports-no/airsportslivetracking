@@ -1049,18 +1049,23 @@ def _clear_of_gates(
 ) -> list[tuple[float, float]]:
     """`points` (the path, straight between them) with detours round the gates in `left_out` (name, middle, radius) that
     it passes within the radius of, with `POKER_CLEARANCE_M` to spare. A gate that lies within the radius of the middle of
-    a gate that is flown through cannot be left out."""
+    a gate that is flown through cannot be left out. Where a gate that is flown through (its middle is fixed) is closer
+    than the radius and the spare, the spare is only half of what that gate leaves."""
+    clearances = {}
     for name, centre, radius in left_out:
+        spare = POKER_CLEARANCE_M
         for other, middle in flown:
             if _distance(centre, middle) <= radius:
                 raise SyntheticFlightError(
                     f"{name} cannot be skipped: it is {_distance(centre, middle):.0f} m from {other}, which is flown "
                     f"through, and a card is given within {radius:.0f} m of the middle of a gate."
                 )
+            spare = min(spare, (_distance(centre, middle) - radius) / 2.0)
+        clearances[name] = radius + spare
     result = list(points)
     for _ in range(4 * len(left_out) + 4):
         for name, centre, radius in left_out:
-            clearance = radius + POKER_CLEARANCE_M
+            clearance = clearances[name]
             for index in range(len(result) - 1):
                 distance, nearest = _nearest_on_segment(centre, result[index], result[index + 1])
                 if distance >= clearance:
@@ -1080,6 +1085,32 @@ def _clear_of_gates(
     raise SyntheticFlightError(
         "The flight cannot be made round the gates that are skipped without passing within the radius of one of them."
     )
+
+
+def _single_gate_path(
+    gate: tuple[float, float], left_out: Sequence[tuple[tuple[float, float], float]]
+) -> list[tuple[float, float]]:
+    """The lead-in, the gate and the lead-out of a poker flight through one gate. The path is east-west unless that
+    passes a gate that is left out within its radius (and the spare): the lead-in and lead-out cannot be moved by the
+    detours, so the direction is chosen so that they clear it, the middle of the gate being fixed."""
+    best, best_room = None, -math.inf
+    for degrees in (0, 90, 45, 135, 22.5, 67.5, 112.5, 157.5):
+        heading = (math.cos(math.radians(degrees)), math.sin(math.radians(degrees)))
+        points = [_moved(gate, heading, -1500.0), gate, _moved(gate, heading, 1500.0)]
+        room = min(
+            (
+                min(_nearest_on_segment(centre, a, b)[0] for a, b in zip(points, points[1:]))
+                - radius
+                - POKER_CLEARANCE_M
+                for centre, radius in left_out
+            ),
+            default=0.0,
+        )
+        if room >= 0:
+            return points
+        if room > best_room:
+            best, best_room = points, room
+    return best
 
 
 def _poker(contestant, context: _Context) -> SyntheticFlight:
@@ -1106,13 +1137,15 @@ def _poker(contestant, context: _Context) -> SyntheticFlight:
     if not gates:
         raise SyntheticFlightError("At least one gate must be flown through.")
     points = [_xy(context.projector, gate.latitude, gate.longitude) for gate in gates]
+    middle_of = {gate.name: _xy(context.projector, gate.latitude, gate.longitude) for gate in [*gates, *left_out]}
     if len(points) == 1:
-        points = [(points[0][0] - 1500.0, points[0][1]), points[0], (points[0][0] + 1500.0, points[0][1])]
+        points = _single_gate_path(
+            points[0], [(middle_of[gate.name], _gate_radius(gate, context.projector)) for gate in left_out]
+        )
     else:
         points = [_moved(points[0], _unit_vector(points[1], points[0]), 1000.0), *points]
     # A card is given for every gate the aircraft gets within the gate's radius of, so the straight flight between the
     # gates that remain must stay clear of the ones that are left out
-    middle_of = {gate.name: _xy(context.projector, gate.latitude, gate.longitude) for gate in [*gates, *left_out]}
     points = _clear_of_gates(
         points,
         [(gate.name, middle_of[gate.name], _gate_radius(gate, context.projector)) for gate in left_out],
@@ -1338,6 +1371,9 @@ def score_flight(contestant, positions: Sequence[SimPosition]) -> dict:
     contestant = _fresh(contestant)
     if is_calculator_running(contestant.pk):
         raise SyntheticFlightError("The calculator is running for this contestant: terminate it or wait for it to end.")
+    if not positions:
+        # Before the reset: the import of a track without points fails after it has deleted the existing one
+        raise SyntheticFlightError("The flight has no positions to score.")
     gpx = positions_to_gpx(positions)
     validate_gpx_file(gpx)
     contestant.reset_track_and_score()

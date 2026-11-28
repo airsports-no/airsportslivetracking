@@ -197,6 +197,35 @@ describe('TestFlightsModal', () => {
     }
   });
 
+  it('does not start a status poll while the previous one is still waiting for its answer', async () => {
+    vi.useFakeTimers();
+    try {
+      const queued = { ...failedFlight, state: 'queued', failure: null };
+      api.fetchTestFlights.mockResolvedValue(info({ flights: [queued] }));
+      await open();
+      const calls = api.fetchTestFlights.mock.calls.length;
+      let answer: (value: unknown) => void = () => undefined;
+      api.fetchTestFlights.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+      await act(async () => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(api.fetchTestFlights.mock.calls.length).toBe(calls + 1);
+      await act(async () => {
+        vi.advanceTimersByTime(12000);
+      });
+      expect(api.fetchTestFlights.mock.calls.length).toBe(calls + 1);
+      await act(async () => {
+        answer(info({ flights: [queued] }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(api.fetchTestFlights.mock.calls.length).toBe(calls + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the detail of a 503 and reloads the flights that were made', async () => {
     api.createTestFlights.mockRejectedValue(new Error('The flights were made but could not be queued.'));
     await open();
