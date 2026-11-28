@@ -163,7 +163,7 @@ const NavigationTaskCreationFlow: React.FC<NavigationTaskCreationFlowProps> = ({
     };
 
     return (
-        <div className="card bg-base-100 shadow-xl max-w-2xl mx-auto">
+        <div className="card bg-base-100 shadow-xl w-full max-w-2xl lg:max-w-3xl mx-auto">
             <div className="card-body">
                 <h2 className="card-title">Add a navigation task</h2>
                 {!pendingTokenAssignment && !createdResult && (

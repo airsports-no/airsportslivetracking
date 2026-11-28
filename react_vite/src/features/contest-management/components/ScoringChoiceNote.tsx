@@ -19,19 +19,19 @@ export const ScoringChoiceView: React.FC<ScoringChoiceViewProps> = ({ explanatio
     const { qmax } = explanation;
     const chosen = value || qmax.default || '';
     return (
-        <div className="alert alert-info flex-col items-start gap-2 text-sm" data-testid="scoring-choice-note">
-            <div className="flex items-center gap-2 font-semibold">
-                <Calculator size={16} aria-hidden="true" />
+        <div className="flex flex-col items-stretch gap-3 rounded-box border border-info/40 bg-info/10 p-4 text-sm text-base-content w-full" data-testid="scoring-choice-note">
+            <div className="flex items-center gap-2 font-semibold text-info">
+                <Calculator size={16} aria-hidden="true" className="shrink-0" />
                 How this task is scored
             </div>
-            <p>{explanation.headline}</p>
-            {explanation.creation_note && <p className="font-medium">{explanation.creation_note}</p>}
+            <p className="m-0">{explanation.headline}</p>
+            {explanation.creation_note && <p className="m-0 font-medium">{explanation.creation_note}</p>}
             {qmax.offered && (
-                <fieldset className="w-full">
+                <fieldset className="w-full min-w-0 border-0 p-0 m-0">
                     <legend className="font-medium mb-1">How is the best score determined?</legend>
                     <div className="flex flex-col gap-2">
                         {qmax.options.map(option => (
-                            <label key={option.value} className="flex items-start gap-2 cursor-pointer">
+                            <label key={option.value} className="flex w-full items-start gap-3 cursor-pointer rounded-lg border border-base-300 bg-base-100 p-3">
                                 <input
                                     type="radio"
                                     name="qmax_policy"
@@ -40,17 +40,17 @@ export const ScoringChoiceView: React.FC<ScoringChoiceViewProps> = ({ explanatio
                                     checked={chosen === option.value}
                                     onChange={() => onChange(option.value)}
                                 />
-                                <span>
+                                <span className="min-w-0 flex-1">
                                     <span className="font-medium">{option.label}</span>
                                     {option.is_default && <span className="badge badge-ghost badge-sm ml-2">The rules&rsquo; default</span>}
-                                    <span className="block text-xs opacity-80">{option.description}</span>
+                                    <span className="block text-xs text-base-content/70">{option.description}</span>
                                 </span>
                             </label>
                         ))}
                     </div>
                 </fieldset>
             )}
-            <p className="text-xs opacity-80">
+            <p className="m-0 text-xs text-base-content/70">
                 This is also written on the task&rsquo;s page, and you can change it later in the scorecard.
             </p>
         </div>
