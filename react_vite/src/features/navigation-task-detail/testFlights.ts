@@ -18,6 +18,32 @@ export interface TestFlightsForm {
   airSpeed: string;
 }
 
+/** The most errors one request may hold (the backend refuses more). */
+export const MAX_ERRORS = 20;
+export const MIN_AIR_SPEED = 20;
+export const MAX_AIR_SPEED = 400;
+
+/** The allowed range of a numeric parameter in words, e.g. "1 to 285 min", or null when it has no limits. */
+export function rangeText(parameter: TestFlightParameter): string | null {
+  const { min, max, unit } = parameter;
+  const suffix = unit ? ` ${unit}` : '';
+  if (min !== undefined && max !== undefined) return `${min} to ${max}${suffix}`;
+  if (min !== undefined) return `at least ${min}${suffix}`;
+  if (max !== undefined) return `at most ${max}${suffix}`;
+  return null;
+}
+
+/** What is wrong with the text of a numeric parameter (not a number, or outside its range), or null when it is fine. */
+export function parameterProblem(parameter: TestFlightParameter, value: ParameterValue | undefined, errorLabel: string): string | null {
+  const number = parameterNumber(value);
+  if (number === null) return `Enter a number for "${parameter.label}" of "${errorLabel}".`;
+  const range = rangeText(parameter);
+  if ((parameter.min !== undefined && number < parameter.min) || (parameter.max !== undefined && number > parameter.max)) {
+    return `"${parameter.label}" of "${errorLabel}" must be ${range}.`;
+  }
+  return null;
+}
+
 const isFlag = (parameter: TestFlightParameter) => parameter.type === 'flag';
 
 /** What an error's inputs hold when it is chosen: each parameter's default (the first choice for a gate without one). */
@@ -90,6 +116,7 @@ export function validateForm(form: TestFlightsForm, definitions: TestFlightError
   if (form.withErrors) {
     if (definitions.length === 0) return 'This type of task has no errors to choose from.';
     if (form.errors.length === 0) return 'Add at least one error for the flight with errors.';
+    if (form.errors.length > MAX_ERRORS) return `A flight can have at most ${MAX_ERRORS} errors.`;
     for (const row of form.errors) {
       const definition = definitions.find((item) => item.key === row.key);
       if (!definition) return 'Choose the type of every error.';
@@ -98,15 +125,18 @@ export function validateForm(form: TestFlightsForm, definitions: TestFlightError
         const value = row.values[parameter.name];
         if (parameter.choices) {
           if (typeof value !== 'string' || value === '') return `Choose the ${parameter.label.toLowerCase()} of "${definition.label}".`;
-        } else if (parameterNumber(value) === null) {
-          return `Enter a number for "${parameter.label}" of "${definition.label}".`;
+        } else {
+          const problem = parameterProblem(parameter, value, definition.label);
+          if (problem) return problem;
         }
       }
     }
   }
   if (form.startTime && startTimeToIso(form.startTime) === null) return 'The start time is not a valid date and time.';
   const airSpeed = parameterNumber(form.airSpeed);
-  if (airSpeed === null || airSpeed <= 0) return 'The air speed must be a number of knots above zero.';
+  if (airSpeed === null || airSpeed < MIN_AIR_SPEED || airSpeed > MAX_AIR_SPEED) {
+    return `The air speed must be between ${MIN_AIR_SPEED} and ${MAX_AIR_SPEED} knots.`;
+  }
   return null;
 }
 

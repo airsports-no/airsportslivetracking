@@ -16,6 +16,8 @@ from display.services.synthetic_flight import (
     MissGate,
     SkipGate,
     TimeOffset,
+    VisitOrder,
+    apply_deviations,
     build_plan,
     generate_track,
 )
@@ -55,8 +57,7 @@ class TimeOffsetOverUntimedPointsTest(SimpleTestCase):
 
     def plan(self, *deviations):
         plan = build_plan(self.waypoints, self.gate_times, self.projector)
-        for deviation in sorted(deviations, key=lambda item: item.phase):
-            deviation.apply(plan)
+        apply_deviations(plan, deviations)
         plan.validate()
         return plan
 
@@ -145,6 +146,67 @@ class TimeOffsetOverUntimedPointsTest(SimpleTestCase):
         timed = [knot.name for knot in plan.knots if knot.timed and knot.name]
         self.assertEqual(timed, ["SP", "TP1", "TP2", "FP"])
 
+    # -- the offset of a point without a time of its own does not depend on the order of the offsets -------------------
+
+    def test_an_offset_of_a_point_without_a_time_is_from_its_scheduled_time_in_whatever_order_it_is_given(self):
+        base = self.times(self.plan())
+        scheduled = base["Curve 1.2"]
+        offsets = [TimeOffset("Curve 1.2", 10), TimeOffset("TP1", 20)]
+        for given in (offsets, offsets[::-1]):
+            with self.subTest(order=[deviation.gate for deviation in given]):
+                plan = self.plan(*given)
+                moved = self.times(plan)
+                self.assertEqual(moved["Curve 1.2"], scheduled + 10)
+                self.assertEqual(moved["TP1"], base["TP1"] + 20)
+                # the neighbours without an offset of their own are re-timed in proportion to the stretched leg
+                self.assertAlmostEqual(
+                    moved["Curve 1.1"], base["Curve 1.1"] * (base["TP1"] + 20) / base["TP1"], places=9
+                )
+                self.assertInOrder(plan)
+
+    def test_the_same_flight_whatever_the_order_of_the_deviations(self):
+        offsets = [
+            TimeOffset("Curve 1.2", -15),
+            TimeOffset("SP", 25),
+            TimeOffset("Curve 2.1", 12),
+            TimeOffset("TP2", -30),
+        ]
+        first = generate_track(self.waypoints, self.gate_times, deviations=offsets)
+        for given in (offsets[::-1], [offsets[2], offsets[0], offsets[3], offsets[1]]):
+            second = generate_track(self.waypoints, self.gate_times, deviations=given)
+            self.assertEqual(
+                [(p.time, p.latitude, p.longitude) for p in first], [(p.time, p.latitude, p.longitude) for p in second]
+            )
+
+    def test_an_offset_that_is_not_a_number_is_refused(self):
+        for seconds in (float("nan"), float("inf")):
+            with self.subTest(seconds=seconds):
+                with self.assertRaisesRegex(DeviationError, "not a number of seconds"):
+                    self.plan(TimeOffset("TP1", seconds))
+                with self.assertRaisesRegex(DeviationError, "not a number of seconds"):
+                    self.plan(TimeOffset("Curve 1.2", seconds))
+        with self.assertRaisesRegex(DeviationError, "not a number of metres"):
+            self.plan(LateralOffset("TP1", float("nan")))
+
+    def test_a_gate_that_took_another_slot_is_offset_from_that_slot(self):
+        base = self.times(self.plan())
+        plan = self.plan(VisitOrder(["Curve 1.2", "Curve 1.1"]), TimeOffset("Curve 1.2", 5))
+        moved = self.times(plan)
+        # Curve 1.2 now flies in the place of Curve 1.1 and is 5 s late there; Curve 1.1 follows in the other's place
+        self.assertEqual(moved["Curve 1.2"], base["Curve 1.1"] + 5)
+        self.assertEqual(moved["Curve 1.1"], base["Curve 1.2"])
+        self.assertInOrder(plan)
+
+    # -- gate times that cannot be flown --------------------------------------------------------------------------
+
+    def test_two_gates_with_the_same_time_are_a_gate_time_error_and_not_a_division_by_zero(self):
+        gate_times = dict(self.gate_times)
+        gate_times["TP1"] = gate_times["SP"]
+        gate_times["TP2"] = gate_times["SP"]
+        gate_times["FP"] = gate_times["SP"]
+        with self.assertRaisesRegex(ValueError, "Gate times are not increasing between"):
+            build_plan(self.waypoints, gate_times, self.projector)
+
     # -- as before where there is nothing to re-time ------------------------------------------------------------
 
     def test_without_untimed_points_only_the_gate_moves(self):
@@ -159,15 +221,14 @@ class TimeOffsetOverUntimedPointsTest(SimpleTestCase):
 
     def test_the_point_flown_on_past_a_sharp_turn_moves_with_its_gate(self):
         plan = build_plan(self.waypoints, self.gate_times, self.projector, overfly_turns_deg=5.0)
-        overflown = [knot for knot in plan.knots if knot.overfly_of]
-        self.assertTrue(overflown)
+        overflown = [knot for knot in plan.knots if knot.overfly_of == "TP1"]
+        self.assertTrue(overflown, "TP1 has no point flown on past it")
         base_times = {id(knot): knot.t for knot in plan.knots}
         TimeOffset("TP1", 30).apply(plan)
         plan.validate()
-        for knot in plan.knots:
-            if knot.overfly_of == "TP1":
-                self.assertEqual(knot.t, base_times[id(knot)] + 30)
-                self.assertFalse(knot.timed)
+        for knot in overflown:
+            self.assertEqual(knot.t, base_times[id(knot)] + 30)
+            self.assertFalse(knot.timed)
 
     # -- an offset that cannot fit ------------------------------------------------------------------------------
 

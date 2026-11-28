@@ -7,6 +7,7 @@ import {
   initialParameterValues,
   isoToLocalInput,
   newErrorRow,
+  rangeText,
   stateLabel,
   TestFlightsForm,
   validateForm,
@@ -95,12 +96,37 @@ describe('validateForm', () => {
       'Choose the gate of "Late or early at a gate".'
     );
   });
+  it('names the error, parameter and range for a value outside the range', () => {
+    const ranged = {
+      ...timeOffset,
+      parameters: [timeOffset.parameters[0], { ...timeOffset.parameters[1], min: -300, max: 300 }],
+    };
+    const bad = form({ withErrors: true, errors: [row({ gate: 'SP', seconds: '301' })] });
+    expect(validateForm(bad, [ranged])).toBe('"Seconds late" of "Late or early at a gate" must be -300 to 300 s.');
+    const good = form({ withErrors: true, errors: [row({ gate: 'SP', seconds: '300' })] });
+    expect(validateForm(good, [ranged])).toBeNull();
+  });
+  it('refuses more than 20 errors', () => {
+    const rows = Array.from({ length: 21 }, (_, id) => ({ id, key: 'landing_outside_area', values: {} }));
+    expect(validateForm(form({ withErrors: true, errors: rows }), definitions)).toBe('A flight can have at most 20 errors.');
+    expect(validateForm(form({ withErrors: true, errors: rows.slice(0, 20) }), definitions)).toBeNull();
+  });
   it('accepts valid errors', () => {
     expect(validateForm(form({ withErrors: true, errors: [row({ gate: 'SP', seconds: '5' })] }), definitions)).toBeNull();
   });
-  it('wants a positive air speed', () => {
-    expect(validateForm(form({ airSpeed: '0' }), definitions)).toBe('The air speed must be a number of knots above zero.');
-    expect(validateForm(form({ airSpeed: '' }), definitions)).toBe('The air speed must be a number of knots above zero.');
+  it('wants an air speed within the limits', () => {
+    expect(validateForm(form({ airSpeed: '0' }), definitions)).toBe('The air speed must be between 20 and 400 knots.');
+    expect(validateForm(form({ airSpeed: '' }), definitions)).toBe('The air speed must be between 20 and 400 knots.');
+  });
+});
+
+describe('rangeText', () => {
+  const p = { name: 'm', label: 'M', type: 'minutes', default: 5, unit: 'min' };
+  it('words the limits', () => {
+    expect(rangeText({ ...p, min: 1, max: 285 })).toBe('1 to 285 min');
+    expect(rangeText({ ...p, min: 1 })).toBe('at least 1 min');
+    expect(rangeText({ ...p, max: 9 })).toBe('at most 9 min');
+    expect(rangeText(p)).toBeNull();
   });
 });
 

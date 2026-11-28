@@ -761,6 +761,9 @@ export interface TestFlightParameter {
   default: string | number | boolean | null;
   choices?: string[];
   unit?: string;
+  /** Inclusive limits of a numeric parameter */
+  min?: number;
+  max?: number;
   help?: string;
 }
 

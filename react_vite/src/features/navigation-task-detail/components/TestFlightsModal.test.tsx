@@ -22,7 +22,7 @@ const info = (overrides: Record<string, unknown> = {}) => ({
       description: 'Crosses the gate late.',
       parameters: [
         { name: 'gate', label: 'Gate', type: 'gate', default: 'SP', choices: ['SP', 'TP1'] },
-        { name: 'seconds', label: 'Seconds late', type: 'seconds', default: 30, unit: 's' },
+        { name: 'seconds', label: 'Seconds late', type: 'seconds', default: 30, unit: 's', min: -300, max: 300 },
       ],
     },
   ],
@@ -205,5 +205,35 @@ describe('TestFlightsModal', () => {
     expect(container.textContent).toContain('could not be queued');
     expect(container.textContent).toContain('Could not be scored');
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  const type = (input: HTMLInputElement, value: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  it('shows the range and blocks a value outside it, with the reason', async () => {
+    await open();
+    await click(checkbox('A flight with errors'));
+    expect(container.textContent).toContain('-300 to 300 s');
+    const seconds = container.querySelectorAll<HTMLInputElement>('input[type="number"]')[0];
+    expect(seconds.min).toBe('-300');
+    expect(seconds.max).toBe('300');
+    type(seconds, '999');
+    expect(seconds.getAttribute('aria-invalid')).toBe('true');
+    expect((button('Create test flights') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.textContent).toContain('"Seconds late" of "Late or early at a gate" must be -300 to 300 s.');
+    type(seconds, '10');
+    expect((button('Create test flights') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('stops adding errors at 20 and says so', async () => {
+    await open();
+    await click(checkbox('A flight with errors'));
+    for (let i = 0; i < 19; i++) await click(button('Add error'));
+    expect(container.querySelectorAll('[data-testid="error-row"]')).toHaveLength(20);
+    expect((button('Add error') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.textContent).toContain('at most 20 errors');
   });
 });

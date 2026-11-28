@@ -146,10 +146,21 @@ class Knot:
 class Plan:
     """The flight as an ordered list of knots, flown at constant speed along straight segments between them."""
 
-    def __init__(self, knots: list[Knot], projector: Projector, reference_time: datetime.datetime):
+    def __init__(
+        self,
+        knots: list[Knot],
+        projector: Projector,
+        reference_time: datetime.datetime,
+        overfly_turns_deg: Optional[float] = None,
+        overfly_s: float = 0.0,
+    ):
         self.knots = knots
         self.projector = projector
         self.reference_time = reference_time
+        # How the points flown on past sharp turns were made (None: there are none), so that a deviation that changes
+        # the legs can make them again (see build_plan)
+        self.overfly_turns_deg = overfly_turns_deg
+        self.overfly_s = overfly_s
 
     # -- lookups --------------------------------------------------------------------------------------------------
 
@@ -252,13 +263,34 @@ class DeviationError(ValueError):
     """A deviation that cannot be made, in words for the person who chose it (not a fault of the generator)."""
 
 
+class FlightTooLongError(DeviationError):
+    """A flight with more positions than can be generated, in words for the person who asked for it."""
+
+
+# The most positions a generated flight may have: a flight lasts at most as long as a contestant is tracked (five hours),
+# and this is more than that at one position a second. A larger one is a mistake (minutes for seconds) that would
+# otherwise fill the memory of the process that makes it.
+MAXIMUM_POSITIONS = 25000
+
+
 class Deviation:
     """A change to the flight plan. Deviations are applied in `phase` order (stable within a phase)."""
 
     phase = 50
 
+    def order_in_phase(self, plan: Plan) -> int:
+        """Where the deviation goes among those of its phase: the lower first (equal ones in the order given)."""
+        return 0
+
     def apply(self, plan: Plan):  # pragma: no cover - interface
         raise NotImplementedError
+
+
+def apply_deviations(plan: Plan, deviations: Iterable[Deviation]):
+    """Apply `deviations` to the plan: by phase, and within a phase by `order_in_phase` (stable), so that the flight does
+    not depend on the order in which the deviations were given."""
+    for deviation in sorted(deviations, key=lambda item: (item.phase, item.order_in_phase(plan))):
+        deviation.apply(plan)
 
 
 @dataclass
@@ -269,12 +301,23 @@ class VisitOrder(Deviation):
     phase = 10
 
     def apply(self, plan: Plan):
-        indices = sorted(plan.index_of(name) for name in self.order)
+        indices = [plan.index_of(name) for name in self.order]
+        # The points flown on past the sharp turns belong to the old legs: they are made again from the new ones
+        remade = plan.overfly_turns_deg is not None
+        if remade:
+            names = list(self.order)
+            plan.knots[:] = [knot for knot in plan.knots if knot.overfly_of is None]
+            indices = [plan.index_of(name) for name in names]
+        indices.sort()
         slots = [plan.knots[index].t for index in indices]
         sources = {name: plan.knots[plan.index_of(name)] for name in self.order}
         for index, slot, name in zip(indices, slots, self.order):
-            plan.knots[index] = replace(sources[name], t=slot)
+            # The gate is now timed from the slot it took: a later offset of it is an offset from there
+            plan.knots[index] = replace(sources[name], t=slot, scheduled_t=slot)
         plan.validate()
+        if remade:
+            # As build_plan made them: between the first and the last gate, not at the lead-in and the lead-out
+            plan.knots[1:-1] = _with_overflights(plan.knots[1:-1], plan.overfly_turns_deg, plan.overfly_s)
 
 
 @dataclass
@@ -300,6 +343,8 @@ class LateralOffset(Deviation):
     phase = 30
 
     def apply(self, plan: Plan):
+        if not math.isfinite(self.metres):
+            raise DeviationError(f"{self.gate} cannot be flown {self.metres} m to the right: not a number of metres.")
         index = plan.index_of(self.gate)
         normal = _right(plan.tangent(index))
         for knot in [plan.knots[index], *plan.overfly_knots(self.gate)]:
@@ -338,13 +383,27 @@ class TimeOffset(Deviation):
     longer.
 
     Applied after the deviations that remove or move gates (visit order, skip) and before those that add points.
+
+    The offsets of gates with a time of their own are applied first, and then those of points without one, so that the
+    flight does not depend on the order the offsets were given in: an offset of a point without a time is always from
+    the time the plan gave it (its scheduled time), and it keeps that time whatever the timed gates around it do. (A
+    point at 50 s on a leg from 0 s to 100 s that is made 10 s late is at 60 s, with or without the gate at 100 s made
+    20 s late, which would otherwise stretch the leg and take it to 72 s.) `apply_deviations` does the ordering.
     """
 
     gate: str
     seconds: float
     phase = 40
 
+    def order_in_phase(self, plan: Plan) -> int:
+        try:
+            return 0 if plan.knots[plan.index_of(self.gate)].timed else 1
+        except ValueError:  # not in the plan: apply says so
+            return 0
+
     def apply(self, plan: Plan):
+        if not math.isfinite(self.seconds):
+            raise DeviationError(f"{self.gate} cannot be {self.seconds} s late: that is not a number of seconds.")
         knots = plan.knots
         index = plan.index_of(self.gate)
         if not knots[index].timed:
@@ -356,7 +415,7 @@ class TimeOffset(Deviation):
                 moved.t += shift
             plan.validate()
             return
-        own =[index, *(i for i, knot in enumerate(knots) if knot.overfly_of == self.gate)]
+        own = [index, *(i for i, knot in enumerate(knots) if knot.overfly_of == self.gate)]
         end = max(own)
         previous = max(i for i in range(index) if knots[i].timed and knots[i].overfly_of is None)
         following = min(i for i in range(end + 1, len(knots)) if knots[i].timed and knots[i].overfly_of is None)
@@ -468,6 +527,10 @@ class ProcedureTurn(Deviation):
         index = plan.index_of(self.gate)
         if index == 0 or index == len(plan.knots) - 1:
             raise ValueError("Gate needs a neighbour on each side")
+        # The turn carries on past the gate by itself: the point that would be flown on past a sharp turn is not
+        # needed, and the next gate is the next knot after it
+        plan.knots[:] = [knot for knot in plan.knots if knot.overfly_of != self.gate]
+        index = plan.index_of(self.gate)
         knot, following = plan.knots[index], plan.knots[index + 1]
         heading_in = plan.segment_direction(index - 1)
         route_turn = _signed_bearing_change(
@@ -521,16 +584,36 @@ class DoubleCrossing(Deviation):
     def apply(self, plan: Plan):
         index = plan.index_of(self.gate)
         knot = plan.knots[index]
-        forward = plan.tangent(index)
+        forward = plan.tangent(index)  # with the point flown on past a sharp turn, the way in
         right = _right(forward)
         side = knot.width_m / 2.0 + self.margin_m
         d = self.distance_m
+        # The loop leaves the gate itself: the point that would be flown on past a sharp turn comes after the second
+        # crossing instead, in the same direction and at the same speed.
+        overflown = plan.overfly_knots(self.gate)
+        plan.knots[:] = [item for item in plan.knots if item.overfly_of != self.gate]
 
         def at(along: float, across: float):
             return knot.x + forward[0] * along + right[0] * across, knot.y + forward[1] * along + right[1] * across
 
         loop = [at(d, 0), at(d, side), at(-d, side), at(-d, 0), at(0, 0)]
         plan.insert_path(index, loop, knot.t, knot.t + self.gap_s)
+        if overflown:
+            second = index + len(loop)
+            crossing, following = plan.knots[second], plan.knots[second + 1]
+            seconds = overflown[0].t - knot.t
+            seconds = min(seconds, 0.5 * (following.t - crossing.t))
+            if seconds > 0:
+                scale = seconds / (overflown[0].t - knot.t)
+                plan.knots.insert(
+                    second + 1,
+                    replace(
+                        overflown[0],
+                        x=crossing.x + (overflown[0].x - knot.x) * scale,
+                        y=crossing.y + (overflown[0].y - knot.y) * scale,
+                        t=crossing.t + seconds,
+                    ),
+                )
         plan.validate()
 
 
@@ -551,10 +634,12 @@ class WrongDirectionCrossing(Deviation):
         if index == 0 or index == len(plan.knots) - 1:
             raise ValueError("Gate needs a neighbour on each side")
         knot = plan.knots[index]
-        forward = plan.tangent(index)
+        forward = plan.tangent(index)  # with the point flown on past a sharp turn, the way in
         right = _right(forward)
         side = knot.width_m / 2.0 + self.margin_m
         d = self.distance_m
+        # The path round the end of the line leads on to the next gate, not to the point flown on past a sharp turn
+        plan.knots[:] = [item for item in plan.knots if item.overfly_of != self.gate]
 
         def at(along: float, across: float):
             return knot.x + forward[0] * along + right[0] * across, knot.y + forward[1] * along + right[1] * across
@@ -669,6 +754,11 @@ def build_plan(
         raise ValueError("At least two waypoints need a gate time")
     reference_time = gate_times[waypoints[timed[0]].name]
     seconds = {index: (gate_times[waypoints[index].name] - reference_time).total_seconds() for index in timed}
+    for first, second in zip(timed, timed[1:]):
+        if seconds[second] <= seconds[first]:
+            raise ValueError(
+                f"Gate times are not increasing between {waypoints[first].name} and {waypoints[second].name}"
+            )
     average_speed = (cumulative[timed[-1]] - cumulative[timed[0]]) / (seconds[timed[-1]] - seconds[timed[0]])
     times = []
     for index in range(len(waypoints)):
@@ -716,7 +806,7 @@ def build_plan(
         knots[-1].y + last_direction[1] * last_speed * lead_out_s,
         knots[-1].t + lead_out_s,
     )
-    return Plan([lead_in, *knots, lead_out], projector, reference_time)
+    return Plan([lead_in, *knots, lead_out], projector, reference_time, overfly_turns_deg, overfly_s)
 
 
 def sample_plan(
@@ -724,11 +814,19 @@ def sample_plan(
     altitude=1000.0,
     interval_s: float = 1.0,
     sample_offset_s: float = 0.5,
+    maximum_positions: int = MAXIMUM_POSITIONS,
 ) -> list[SimPosition]:
-    """Sample the plan at a fixed rate. Sample times are `sample_offset_s + n * interval_s` from the reference time."""
+    """Sample the plan at a fixed rate. Sample times are `sample_offset_s + n * interval_s` from the reference time.
+    A flight that would have more than `maximum_positions` positions is a FlightTooLongError, before any is made."""
     altitude_at = _altitude_function(altitude)
     knots = plan.knots
     times = [knot.t for knot in knots]
+    expected = (times[-1] - times[0]) / interval_s
+    if expected > maximum_positions:
+        raise FlightTooLongError(
+            f"The flight would last {(times[-1] - times[0]) / 3600.0:.1f} hours and have about {expected:,.0f} "
+            f"positions, more than the {maximum_positions:,} that a flight may have. Choose a shorter flight."
+        )
     n = math.ceil((times[0] - sample_offset_s) / interval_s - 1e-9)
     positions = []
     while True:
@@ -778,8 +876,7 @@ def generate_track(
     """
     projector = projector or Projector(waypoints[0].latitude, waypoints[0].longitude)
     plan = build_plan(waypoints, gate_times, projector, lead_in_s, lead_out_s, overfly_turns_deg, overfly_s)
-    for deviation in sorted(deviations, key=lambda item: item.phase):
-        deviation.apply(plan)
+    apply_deviations(plan, deviations)
     plan.validate()
     return sample_plan(plan, altitude, interval_s, sample_offset_s)
 
@@ -874,6 +971,8 @@ def _standstill(x: float, y: float, start_t: float, end_t: float, *, ending_at_r
     standstill. A knot every second with offsets 0, 0.5, 1, 1.5, 0, ... m, sampled half a second off the knots, gives
     positions that never equal the one before. The knot at the rest point itself (the last one before the take-off, the
     first one after the landing) is exactly on the point."""
+    if end_t <= start_t:
+        return [Knot(x, y, end_t)]  # no hold: one knot on the point (two at the same time cannot be sampled)
     count = max(1, round(end_t - start_t))
     step = (end_t - start_t) / count
     knots = []

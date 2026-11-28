@@ -1096,10 +1096,10 @@ export default function CompetitionMapPage() {
                                   checked={!selectedIds || selectedIds.has(c.id)}
                                   onChange={() => toggleContestantFilter(c.id)}
                               />
-                              <span className="label-text text-[10px] truncate">
+                              <span className="label-text text-[10px] truncate min-w-0">
                                   #{c.contestant_number} {c.team?.crew?.member1?.first_name} {c.team?.crew?.member1?.last_name}
-                                  {c.is_test_flight && <span className="badge badge-warning badge-xs ml-1 align-middle">Test flight</span>}
                               </span>
+                              {c.is_test_flight && <span className="badge badge-warning badge-xs shrink-0">Test flight</span>}
                           </label>
                       </li>
                   ))}

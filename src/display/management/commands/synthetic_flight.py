@@ -1,3 +1,5 @@
+import math
+
 import requests
 from django.core.management.base import BaseCommand, CommandError
 
@@ -63,9 +65,12 @@ def _split(value: str, option: str) -> tuple[str, str]:
 
 def _number(text: str, option: str) -> float:
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         raise CommandError(f"{option} needs a number, got {text!r}.") from None
+    if not math.isfinite(number):
+        raise CommandError(f"{option} needs a finite number, got {text!r}.")
+    return number
 
 
 class Command(BaseCommand):
@@ -158,7 +163,11 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"Contestant {contestant.pk} already has a track. Scoring REPLACES the track, scores and cards."
             )
-            if input("Replace it? [y/N] ").strip().lower() not in ("y", "yes"):
+            try:
+                answer = input("Replace it? [y/N] ").strip().lower()
+            except EOFError:  # nobody to ask (a script, a closed stdin): that is a no
+                answer = ""
+            if answer not in ("y", "yes"):
                 raise CommandError("Not scored: the existing track was kept. Use --yes to replace it without asking.")
         try:
             result = score_flight(contestant, flight.positions)

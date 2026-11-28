@@ -772,6 +772,15 @@ class DurationFlightTest(DistanceAssertions, SimpleTestCase):
         self.assertAlmostEqual((last_moving.time - START).total_seconds(), 1800.0, delta=1.0)
         self.assertDistance(self.START, (last_moving.latitude, last_moving.longitude), 18000.0)
 
+    def test_a_flight_without_a_hold_can_be_sampled_on_the_whole_second_grid(self):
+        # The touchdown at 1800 s is a sample: two knots at the same time would make the last segment a division by zero
+        for options in ({"hold_after_s": 0.0}, {"hold_before_s": 0.0}, {"hold_before_s": 0.0, "hold_after_s": 0.0}):
+            with self.subTest(**options):
+                track = self.flight(sample_offset_s=0.0, **options)
+                last = track[-1]
+                self.assertAlmostEqual((last.time - START).total_seconds(), 1800.0 + options.get("hold_after_s", 90.0))
+                self.assertTrue(all(math.isfinite(p.speed) and math.isfinite(p.course) for p in track))
+
 
 class WizardTaskHelpersTest(TestCase):
     """The additions to build_task: several tasks and pilots in one test, declarations, whole-second times."""

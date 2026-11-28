@@ -505,6 +505,89 @@ class ValidationTest(Queued, TestCase):
             errors=[{"key": "short_flight", "minutes": -3}],
         )
 
+    def families(self):
+        return {
+            "gate timed": build_precision(),
+            "contract": build_contract(),
+            "hunt": build_hunt(TURNPOINT_HUNT),
+            "circle": build_circle(),
+            "duration": build_duration(),
+        }
+
+    def test_every_number_of_every_error_has_limits_and_a_default_within_them(self):
+        numbers = 0
+        for family, task in self.families().items():
+            for error in test_flights.available_errors(task.navigation_task):
+                for parameter in error["parameters"]:
+                    if parameter["type"] not in ("seconds", "metres", "minutes"):
+                        continue
+                    numbers += 1
+                    with self.subTest(family=family, error=error["key"], parameter=parameter["name"]):
+                        self.assertIn("min", parameter)
+                        self.assertIn("max", parameter)
+                        self.assertLess(parameter["min"], parameter["max"])
+                        self.assertTrue(parameter["min"] <= parameter["default"] <= parameter["max"])
+        self.assertEqual(numbers, 10)  # seconds and metres of three families, rmin, rmax, the centre shift, minutes
+
+    def test_a_number_outside_its_limits_is_refused_before_anything_is_made(self):
+        for family, task in self.families().items():
+            for error in test_flights.available_errors(task.navigation_task):
+                for parameter in error["parameters"]:
+                    if parameter["type"] not in ("seconds", "metres", "minutes"):
+                        continue
+                    request = {
+                        item["name"]: item["default"] for item in error["parameters"]
+                    } | {"key": error["key"]}
+                    for value in (parameter["min"] - 1, parameter["max"] + 1, 10**9):
+                        with self.subTest(family=family, error=error["key"], parameter=parameter["name"], value=value):
+                            request[parameter["name"]] = value
+                            if request.get("rmin_m") and request.get("rmax_m") and request["rmin_m"] >= request["rmax_m"]:
+                                continue
+                            self.assertRefused(
+                                task, "must be", perfect=False, with_errors=True, errors=[dict(request)]
+                            )
+
+    def test_a_huge_number_of_minutes_is_refused_with_the_limit_of_the_task(self):
+        self.assertRefused(
+            build_duration(),
+            "The minutes must be between 1 and 285 min for this task (it is 1000000 min)",
+            perfect=False,
+            with_errors=True,
+            errors=[{"key": "short_flight", "minutes": 1000000}],
+        )
+        short = build_duration(maximum_task_duration_minutes=6)
+        self.assertRefused(
+            short,
+            "The minutes must be between 1 and 6 min for this task (it is 7 min)",
+            perfect=False,
+            with_errors=True,
+            errors=[{"key": "short_flight", "minutes": 7}],
+        )
+        (minutes,) = test_flights.available_errors(short.navigation_task)[0]["parameters"]
+        self.assertEqual((minutes["min"], minutes["max"], minutes["default"]), (1, 6, 5))
+
+    def test_the_longest_short_flight_is_made_and_ends_before_now(self):
+        task = build_duration()
+        errors = [{"key": "short_flight", "minutes": 285}]
+        created = self.make(task, perfect=False, with_errors=True, errors=errors, start_time=None)
+        flight = created["flights"][0]
+        contestant = Contestant.objects.get(pk=flight["contestant_id"])
+        # Take-off and 285 minutes later are in the past, whatever the start time of the task
+        self.assertLess(contestant.takeoff_time + datetime.timedelta(minutes=285), datetime.datetime.now(datetime.timezone.utc))
+        self.assertTrue(created["notes"])
+
+    def test_a_request_with_very_many_errors_is_refused(self):
+        errors = [{"key": "missed_gate", "gate": "TP1"}] * (test_flights.MAXIMUM_ERRORS + 1)
+        self.assertRefused(build_precision(), "at most 20 errors", perfect=False, with_errors=True, errors=errors)
+
+    def test_a_flight_has_a_hard_limit_of_positions_that_the_generator_keeps(self):
+        from display.services.synthetic_flight import FlightTooLongError, Knot, Plan, sample_plan
+        from display.utilities.coordinate_utilities import Projector
+
+        plan = Plan([Knot(0.0, 0.0, 0.0), Knot(1000.0, 0.0, 10**8)], Projector(60.0, 11.0), START)
+        with self.assertRaisesMessage(FlightTooLongError, "more than the 25,000 that a flight may have"):
+            sample_plan(plan)
+
     def test_a_single_error_can_only_be_chosen_once(self):
         self.assertRefused(
             build_circle(),
@@ -671,6 +754,33 @@ class ReplaceTest(Queued, TestCase):
         perfect, errors = (item["declaration_created"] for item in created["flights"])
         self.assertEqual(perfect["declared_sequence"], errors["declared_sequence"])
         self.assertEqual(created["seed"], 9)
+
+
+class QueueingTest(Queued, TestCase):
+    def test_only_the_flights_that_were_not_accepted_are_marked_failed(self):
+        task = build_precision()
+        self.queue.side_effect = [None, ConnectionError("down")]  # the first is accepted, the second is not
+        with self.assertRaises(test_flights.TestFlightsUnavailable):
+            self.make(task, perfect=True, with_errors=True, errors=[{"key": "missed_gate", "gate": "TP1"}])
+        states = {item["kind"]: item["state"] for item in test_flights.test_flights_status(task.navigation_task)}
+        self.assertEqual(states, {"perfect": "queued", "errors": "failed"})
+
+    def test_the_contest_is_locked_before_anything_is_read_or_removed(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        task = build_precision()
+        self.make(task, perfect=True, with_errors=False)
+        with CaptureQueriesContext(connection) as queries:
+            self.make(task, perfect=True, with_errors=False)
+        sql = [query["sql"] for query in queries.captured_queries]
+        locked = next(index for index, text in enumerate(sql) if "FOR UPDATE" in text and "`display_contest`" in text)
+        first_change = next(index for index, text in enumerate(sql) if text.startswith(("DELETE", "INSERT")))
+        self.assertLess(locked, first_change)
+        reads_of_test_contestants = [
+            index for index, text in enumerate(sql) if "`display_contestant`" in text and "is_test_flight" in text
+        ]
+        self.assertTrue(all(locked < index for index in reads_of_test_contestants))
 
 
 class RemoveTest(Scoring, TransactionTestCase):
@@ -905,13 +1015,16 @@ class ApiTest(Queued, APITestCase):
     def test_the_default_start_time_is_the_one_a_post_would_use(self):
         self.client.force_login(self.organiser)
         navigation_task = self.task.navigation_task
-        # The task starts now: too recent to be scored, so the default is in the past and says why
-        data = self.client.get(self.url).json()
-        start = datetime.datetime.fromisoformat(data["defaults"]["start_time"])
-        self.assertLessEqual(start, datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3))
-        self.assertIn("scheduled for the time shown", data["defaults"]["start_time_note"])
-        created = self.client.post(self.url, {"perfect": True}, format="json").json()
-        self.assertEqual(datetime.datetime.fromisoformat(created["start_time"]), start)
+        # The clock is held still across the two requests: a minute boundary between them would give different starts
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with patch("display.services.test_flights._now", return_value=now):
+            # The task starts now: too recent to be scored, so the default is in the past and says why
+            data = self.client.get(self.url).json()
+            start = datetime.datetime.fromisoformat(data["defaults"]["start_time"])
+            self.assertLessEqual(start, now - datetime.timedelta(hours=3))
+            self.assertIn("scheduled for the time shown", data["defaults"]["start_time_note"])
+            created = self.client.post(self.url, {"perfect": True}, format="json").json()
+            self.assertEqual(datetime.datetime.fromisoformat(created["start_time"]), start)
         # A task in the past is used as it is
         navigation_task.start_time = START
         navigation_task.save()
@@ -1089,8 +1202,25 @@ class TraccarDownTest(TraccarDown, TransactionTestCase):
         self.assertIn("the calculator broke", status["failure"])
         self.assertIn("Make it again", status["failure"])
         # A new attempt that works clears it
-        import_gpx_track(flight["contestant_id"], test_flights.positions_to_gpx([]))
+        with patch("playback_tools.playback.insert_gpx_file"):
+            import_gpx_track(flight["contestant_id"], "<gpx/>")
         self.assertNotEqual(test_flights.test_flights_status(task.navigation_task)[0]["state"], "failed")
+
+    def test_a_track_that_cannot_be_read_or_has_no_positions_is_failed_and_not_queued(self):
+        task = build_precision()
+        self.go_down()
+        with patch.object(import_gpx_track, "apply_async", MagicMock()):
+            created = self.make(task, perfect=True, with_errors=False)
+        (flight,) = created["flights"]
+        for text, message in (
+            ("this is not a GPX file", "could not be read"),
+            (test_flights.positions_to_gpx([]), "no position with a time"),
+        ):
+            with self.subTest(message=message):
+                import_gpx_track(flight["contestant_id"], text)  # the task logs and records, it does not raise
+                (status,) = test_flights.test_flights_status(task.navigation_task)
+                self.assertEqual(status["state"], "failed")
+                self.assertIn(message, status["failure"])
 
 
 class QueueDownTest(Queued, APITestCase):

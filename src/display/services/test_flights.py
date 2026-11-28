@@ -118,7 +118,11 @@ class _Dummy:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def _parameter(name, label, kind, default=None, choices=None, unit=None, help_text=None) -> dict:
+def _parameter(
+    name, label, kind, default=None, choices=None, unit=None, help_text=None, minimum=None, maximum=None
+) -> dict:
+    """A parameter of an error. A number has the `min` and `max` it may have (both included): a request outside them is
+    refused before anything is made (the dialog can use them as the limits of its fields)."""
     parameter = {"name": name, "label": label, "type": kind, "default": default}
     if choices is not None:
         parameter["choices"] = list(choices)
@@ -126,6 +130,10 @@ def _parameter(name, label, kind, default=None, choices=None, unit=None, help_te
         parameter["unit"] = unit
     if help_text:
         parameter["help"] = help_text
+    if minimum is not None:
+        parameter["min"] = minimum
+    if maximum is not None:
+        parameter["max"] = maximum
     return parameter
 
 
@@ -148,6 +156,30 @@ def _route_gate_names(navigation_task) -> tuple[list[str], list[str]]:
 
 DEFAULT_SECONDS_LATE = 30
 KNOT_IN_M_PER_S = 1852.0 / 3600.0
+
+# The limits of the numbers an error takes (see _parameter). A flight is made at one position a second, in the request.
+MAXIMUM_METRES_WIDE = 20000.0  # flown to the side of a gate
+MINIMUM_CIRCLE_RADIUS_M = 1.0
+MAXIMUM_CIRCLE_RADIUS_M = 5000.0  # CIMA's limits are 200 to 750 m
+MAXIMUM_CIRCLE_SHIFT_M = 10000.0
+MINIMUM_AIRBORNE_MINUTES = 1.0
+# What follows the take-off of the tracking window of a flight (_create_contestant), which no flight may outlast, less
+# a margin for the take-off, the standstill after the landing and the scoring
+_WINDOW_AFTER_TAKE_OFF_MINUTES = TRACKING_WINDOW_HOURS * 60 - TRACKER_START_MINUTES_BEFORE_TAKE_OFF - 5
+MAXIMUM_ERRORS = 20
+
+
+def maximum_airborne_minutes(navigation_task) -> float:
+    """The longest airborne time a flight can be asked for: the task's maximum duration when it has one, and in any case
+    what fits the contestant's tracking window."""
+    maximum = navigation_task.scorecard.maximum_task_duration_minutes
+    return float(min(_WINDOW_AFTER_TAKE_OFF_MINUTES, maximum) if maximum else _WINDOW_AFTER_TAKE_OFF_MINUTES)
+
+
+def maximum_seconds_off(navigation_task) -> float:
+    """The most seconds a gate can be asked to be late or early: as long as a flight can last (what the legs of the
+    route allow is checked when the flight is made, and said in words)."""
+    return 60.0 * maximum_airborne_minutes(navigation_task)
 
 
 def default_seconds_late(navigation_task, gate: Optional[str]) -> int:
@@ -231,6 +263,8 @@ def available_errors(navigation_task) -> list[dict]:
                         if family == GATE_TIMED
                         else DEFAULT_SECONDS_LATE,
                         unit="s",
+                        minimum=-maximum_seconds_off(navigation_task),
+                        maximum=maximum_seconds_off(navigation_task),
                     ),
                 ],
             ),
@@ -247,7 +281,15 @@ def available_errors(navigation_task) -> list[dict]:
                 "half its width the gate is missed, and in a corridor task the corridor is left.",
                 [
                     _parameter("gate", "Gate", "gate", names["gates"][0] if names["gates"] else None, names["gates"]),
-                    _parameter("metres", "Metres to the right (negative: to the left)", "metres", 500, unit="m"),
+                    _parameter(
+                        "metres",
+                        "Metres to the right (negative: to the left)",
+                        "metres",
+                        500,
+                        unit="m",
+                        minimum=-MAXIMUM_METRES_WIDE,
+                        maximum=MAXIMUM_METRES_WIDE,
+                    ),
                 ],
             ),
         ]
@@ -272,8 +314,24 @@ def available_errors(navigation_task) -> list[dict]:
                 "A radius that varies",
                 "The radius of the circle varies between Rmin and Rmax; the score follows Rmin / Rmax.",
                 [
-                    _parameter("rmin_m", "Rmin", "metres", 400, unit="m"),
-                    _parameter("rmax_m", "Rmax", "metres", 600, unit="m"),
+                    _parameter(
+                        "rmin_m",
+                        "Rmin",
+                        "metres",
+                        400,
+                        unit="m",
+                        minimum=MINIMUM_CIRCLE_RADIUS_M,
+                        maximum=MAXIMUM_CIRCLE_RADIUS_M,
+                    ),
+                    _parameter(
+                        "rmax_m",
+                        "Rmax",
+                        "metres",
+                        600,
+                        unit="m",
+                        minimum=MINIMUM_CIRCLE_RADIUS_M,
+                        maximum=MAXIMUM_CIRCLE_RADIUS_M,
+                    ),
                 ],
             ),
             _error(
@@ -281,7 +339,17 @@ def available_errors(navigation_task) -> list[dict]:
                 "A circle flown beside the centre",
                 "The circle is flown around a point this far beyond the centre, which is outside it when the distance "
                 "is more than the radius.",
-                [_parameter("metres", "Distance from the centre", "metres", 1200, unit="m")],
+                [
+                    _parameter(
+                        "metres",
+                        "Distance from the centre",
+                        "metres",
+                        1200,
+                        unit="m",
+                        minimum=1.0,
+                        maximum=MAXIMUM_CIRCLE_SHIFT_M,
+                    )
+                ],
             ),
         ]
     if family == DURATION_FAMILY:
@@ -290,7 +358,17 @@ def available_errors(navigation_task) -> list[dict]:
                 "short_flight",
                 "A short airborne time",
                 "Stays in the air for this many minutes, less than the flight that scores the most.",
-                [_parameter("minutes", "Minutes airborne", "minutes", 5, unit="min")],
+                [
+                    _parameter(
+                        "minutes",
+                        "Minutes airborne",
+                        "minutes",
+                        min(5, maximum_airborne_minutes(navigation_task)),
+                        unit="min",
+                        minimum=MINIMUM_AIRBORNE_MINUTES,
+                        maximum=maximum_airborne_minutes(navigation_task),
+                    )
+                ],
             ),
             _error(
                 "landing_outside_area",
@@ -316,8 +394,20 @@ def available_errors(navigation_task) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def _number(error: dict, name: str, label: str, *, positive: bool = False, nonzero: bool = False) -> float:
+def _number(
+    error: dict,
+    name: str,
+    label: str,
+    *,
+    positive: bool = False,
+    nonzero: bool = False,
+    limits: Optional[dict] = None,
+) -> float:
+    """The number the request gives for `name`: finite, and within the `min` and `max` of the parameter (`limits`, the
+    definition from available_errors)."""
     value = error.get(name)
+    if isinstance(value, bool):
+        raise ValidationError(f"{label} must be a number (it is {value!r}).")
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -328,7 +418,22 @@ def _number(error: dict, name: str, label: str, *, positive: bool = False, nonze
         raise ValidationError(f"{label} must be more than zero.")
     if nonzero and number == 0:
         raise ValidationError(f"{label} must not be zero.")
+    minimum, maximum = (limits or {}).get("min"), (limits or {}).get("max")
+    unit = f" {limits['unit']}" if limits and limits.get("unit") else ""
+    if (minimum is not None and number < minimum) or (maximum is not None and number > maximum):
+        if minimum is not None and maximum is not None:
+            range_text = f"between {minimum:.10g} and {maximum:.10g}{unit}"
+        elif maximum is not None:
+            range_text = f"at most {maximum:.10g}{unit}"
+        else:
+            range_text = f"at least {minimum:.10g}{unit}"
+        raise ValidationError(f"{label} must be {range_text} for this task (it is {number:.10g}{unit}).")
     return number
+
+
+def _limits(definition: dict, name: str) -> dict:
+    """The parameter `name` of an error definition of available_errors."""
+    return next(parameter for parameter in definition["parameters"] if parameter["name"] == name)
 
 
 def _gate(error: dict, name: str, valid: list[str], what: str) -> str:
@@ -358,6 +463,8 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
             "This type of task has no errors to choose from, so a flight with errors cannot be made. "
             "Make the perfect flight instead."
         )
+    if len(errors) > MAXIMUM_ERRORS:
+        raise ValidationError(f"Choose at most {MAXIMUM_ERRORS} errors for a flight (there are {len(errors)}).")
     names = gate_names(navigation_task, family)
     chosen = _Chosen([], {}, [])
     seen_single = set()
@@ -371,9 +478,11 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
                 f"{', '.join(available)}."
             )
         label = available[key]["label"]
+        definition = available[key]
         if key == "time_offset":
             gate = _gate(error, "gate", names["timed"], "gate with a time")
-            chosen.deviations.append(TimeOffset(gate, _number(error, "seconds", "Seconds", nonzero=True)))
+            seconds = _number(error, "seconds", "Seconds", nonzero=True, limits=_limits(definition, "seconds"))
+            chosen.deviations.append(TimeOffset(gate, seconds))
         elif key == "missed_gate":
             gate = _gate(error, "gate", names["gates"], "gate")
             chosen.deviations.append(MissGate(gate))
@@ -381,7 +490,8 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
                 chosen.include_points.append(gate)
         elif key == "wide_of_gate":
             gate = _gate(error, "gate", names["gates"], "gate")
-            chosen.deviations.append(LateralOffset(gate, _number(error, "metres", "Metres", nonzero=True)))
+            metres = _number(error, "metres", "Metres", nonzero=True, limits=_limits(definition, "metres"))
+            chosen.deviations.append(LateralOffset(gate, metres))
             if gate in names["points"]:
                 chosen.include_points.append(gate)
         elif key == "skipped_point":
@@ -396,15 +506,19 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
                 raise ValidationError(f"{label} can only be chosen once.")
             seen_single.add(key)
             if key == "radius_varies":
-                rmin = _number(error, "rmin_m", "Rmin", positive=True)
-                rmax = _number(error, "rmax_m", "Rmax", positive=True)
+                rmin = _number(error, "rmin_m", "Rmin", positive=True, limits=_limits(definition, "rmin_m"))
+                rmax = _number(error, "rmax_m", "Rmax", positive=True, limits=_limits(definition, "rmax_m"))
                 if rmin >= rmax:
                     raise ValidationError("Rmin must be less than Rmax for the radius to vary.")
                 chosen.options["radius_range_m"] = (rmin, rmax)
             elif key == "circle_beside_centre":
-                chosen.options["centre_shift_m"] = _number(error, "metres", "The distance", positive=True)
+                chosen.options["centre_shift_m"] = _number(
+                    error, "metres", "The distance", positive=True, limits=_limits(definition, "metres")
+                )
             elif key == "short_flight":
-                chosen.options["airborne_minutes"] = _number(error, "minutes", "The minutes", positive=True)
+                chosen.options["airborne_minutes"] = _number(
+                    error, "minutes", "The minutes", positive=True, limits=_limits(definition, "minutes")
+                )
             elif key == "landing_outside_area":
                 chosen.options["landing_outside_area"] = True
     if not chosen.deviations and not chosen.options:
@@ -620,9 +734,20 @@ def _starting_point_time(navigation_task, start_time) -> datetime.datetime:
 MINIMUM_AGE = datetime.timedelta(hours=3)
 
 
-def _in_the_past(starting_point_time: datetime.datetime, now: Optional[datetime.datetime] = None):
-    """(the starting point time to schedule the flight at, whether it had to be moved back)."""
-    latest = (now or datetime.datetime.now(datetime.timezone.utc)) - MINIMUM_AGE
+def _now() -> datetime.datetime:
+    """The time of the clock (a function so that a test can hold it still)."""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _in_the_past(
+    starting_point_time: datetime.datetime,
+    now: Optional[datetime.datetime] = None,
+    flight_span: datetime.timedelta = datetime.timedelta(0),
+):
+    """(the starting point time to schedule the flight at, whether it had to be moved back). `flight_span` is how long a
+    flight asked for explicitly lasts from its starting point (and from its take-off before it): the whole of it has to
+    be in the past, and the starting point is at least that much before the minimum age."""
+    latest = (now or _now()) - max(MINIMUM_AGE, flight_span)
     if starting_point_time > latest:
         return latest.replace(second=0, microsecond=0), True
     return starting_point_time, False
@@ -650,7 +775,11 @@ def create_test_flights(
     """
     chosen = _check_request(navigation_task, perfect, with_errors, errors)
     requested_start = _starting_point_time(navigation_task, start_time)
-    starting_point_time, moved_back = _in_the_past(requested_start)
+    # A flight of an airborne time that is asked for ends that long after its take-off, and five minutes after that: the
+    # end of it must not be ahead of the clock (positions that are are not scored before their time)
+    airborne_minutes = (chosen.options.get("airborne_minutes") or 0) if chosen else 0
+    span = datetime.timedelta(minutes=airborne_minutes + navigation_task.minutes_to_starting_point + 5)
+    starting_point_time, moved_back = _in_the_past(requested_start, flight_span=span)
     speed = DEFAULT_AIR_SPEED_KT if air_speed is None else air_speed
     try:
         speed = float(speed)
@@ -666,6 +795,9 @@ def create_test_flights(
     flights = []
     try:
         with transaction.atomic():
+            # First of all, before anything is read: a second request for the same task waits here for this one to
+            # finish, finds its flights and replaces them, instead of making flights of the same numbers beside them
+            Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
             remove_test_flights(navigation_task, kinds)
             for kind in kinds:
                 contestant = _create_contestant(navigation_task, kind, starting_point_time, speed)
@@ -693,12 +825,13 @@ def create_test_flights(
     except SyntheticFlightError as error:
         raise ValidationError(str(error)) from error
     # After the commit: the task reads the contestant from the database
-    for contestant_pk, gpx in queued:
+    for position, (contestant_pk, gpx) in enumerate(queued):
         try:
             import_gpx_track.apply_async((contestant_pk, gpx))
         except Exception as error:
             logger.exception("Could not queue the test flight track of contestant %s for scoring", contestant_pk)
-            for pk, _ in queued:
+            # The flights that were handed over are on their way (and may be running): only this one and those after it
+            for pk, _ in queued[position:]:
                 record_gpx_import_failure(pk, "The flight was made, but it could not be queued for scoring.")
             raise TestFlightsUnavailable(
                 "The test flights were made, but they could not be queued for scoring because the background job "

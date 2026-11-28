@@ -8,6 +8,7 @@ about the tool: the same seed, existing declarations, deviations, errors, the GP
 
 import datetime
 import io
+import math
 import os
 import tempfile
 
@@ -22,10 +23,12 @@ from display.calculators.tests.flight_simulator import (
     SimPosition,
     add_contestant,
     build_task,
+    circle_flight,
     circle_route_geojson,
     contract_route_geojson,
     hunt_route_geojson,
     landing_area_feature,
+    local_point,
     precision_route_geojson,
     run_flight,
     runway_gate_feature,
@@ -231,6 +234,55 @@ class ContractFlightTest(CimaScenarioCase):
         self.assertLess(len(stored["declared_sequence"]), 6)
 
 
+    def stored_state(self, task):
+        configuration = fresh(task).contestanttaskconfiguration
+        return (
+            configuration.pk,
+            configuration.declaration_payload,
+            configuration.compiled_effective_route_payload,
+            {name: time.isoformat() for name, time in fresh(task).gate_times.items()},
+        )
+
+    def test_a_failed_flight_leaves_the_existing_declaration_and_compiled_task_as_they_were(self):
+        declaration = {"declared_sequence": ["A", "B", "MP", "C", "D", "FP"], "declared_t_seconds": 240}
+        task = build_contract(declaration)
+        before = self.stored_state(task)
+        for options in (
+            {"deviations": [TimeOffset("TYPO", 5)]},  # an unknown gate, found after the declaration is saved
+            {"deviations": [TimeOffset("MP", 100000)]},  # a deviation that does not fit
+        ):
+            with self.subTest(options=options):
+                with self.assertRaises(SyntheticFlightError):
+                    synthetic_flight_for(task.contestant, seed=2, redeclare=True, **options)
+                self.assertEqual(self.stored_state(task), before)
+        # a flight that is made keeps the new declaration, and flies the route compiled from it
+        flight = synthetic_flight_for(task.contestant, seed=2, redeclare=True, deviations=[TimeOffset("MP", 5)])
+        stored = self.stored_state(task)
+        self.assertEqual(stored[1]["declared_sequence"], flight.declaration_created["declared_sequence"])
+        self.assertNotEqual(stored[1], before[1])
+
+    def test_a_failed_flight_with_no_declaration_leaves_none(self):
+        task = build_contract()
+        with self.assertRaises(SyntheticFlightError):
+            synthetic_flight_for(task.contestant, seed=2, deviations=[TimeOffset("TYPO", 5)])
+        configuration = getattr(fresh(task), "contestanttaskconfiguration", None)
+        self.assertFalse(configuration and configuration.declaration_payload)
+
+    def test_more_catalogue_points_than_the_search_can_order_are_refused_before_it_starts(self):
+        catalogue = {f"P{number}": (1000 * number, (-1) ** number * 1000) for number in range(1, 10)}
+        task = build_task(
+            contract_route_geojson(catalogue=catalogue),
+            task_subtype=CONTRACT_NAVIGATION_TIME_CONTROLS,
+            scorecard_shortcut="CIMA Precision",
+            whole_second_gate_times=True,
+        )
+        with self.assertRaisesMessage(SyntheticFlightError, "at most 6 catalogue points, 9 were asked for"):
+            synthetic_flight_for(task.contestant, seed=1, include_points=list(catalogue))
+        # six are searched exactly, at once
+        flight = synthetic_flight_for(task.contestant, seed=1, include_points=list(catalogue)[:6])
+        self.assertEqual(len(flight.declaration_created["declared_sequence"]) - 2, 6)
+
+
 class HuntFlightTest(TestCase):
     def check(self, subtype, expect_sequence):
         task = build_hunt(subtype)
@@ -312,6 +364,15 @@ class HuntFlightTest(TestCase):
         self.assertEqual(result.raw_quality, expected)
 
 
+class HuntIncludeTest(TestCase):
+    def test_an_unknown_point_asked_for_is_an_error_and_a_known_one_is_flown(self):
+        task = build_hunt(TURNPOINT_HUNT)
+        with self.assertRaisesMessage(SyntheticFlightError, "'TYPO' is not a catalogue point of this task"):
+            synthetic_flight_for(task.contestant, seed=4, include_points=["TYPO"])
+        flight = synthetic_flight_for(task.contestant, seed=4, include_points=["D"])
+        self.assertIn("D", flight.choices["free_targets"])
+
+
 class CircleFlightTest(CimaScenarioCase):
     def build(self, exit_m=(0.0, 600.0), **scorecard_values):
         def configure(scorecard):
@@ -361,6 +422,61 @@ class CircleFlightTest(CimaScenarioCase):
         flight, result = fly(task, direction="right")
         self.assertTrue(flight.notes)
         self.assert_final_score(result, oracle.circle_final_score(500.0, 500.0, clockwise=True), "to the right")
+
+    def entry_task(self, angle_deg, distance_m=150.0, exit_m=(0.0, 1200.0)):
+        radians = math.radians(angle_deg)
+        entry = (distance_m * math.cos(radians), distance_m * math.sin(radians))  # counter-clockwise from the run in
+        return build_task(
+            circle_route_geojson(CIRCLE_CENTRE, (-1000.0, 0.0), entry, exit_m),
+            task_subtype=CIRCLE,
+            scorecard_shortcut="CIMA Precision",
+        )
+
+    def test_the_default_circle_scores_the_maximum_for_an_entry_marker_at_any_bearing(self):
+        # The scored arc starts at the first crossing of the entry line (the line through CM and X) after the first
+        # 180 degrees, wherever X lies, and the sweep carries the aircraft 360 degrees on from there.
+        refused = []
+        for distance in (150.0, 400.0, 700.0):
+            for angle in range(0, 360, 15):
+                with self.subTest(entry_angle_deg=angle, entry_distance_m=distance):
+                    task = self.entry_task(angle, distance)
+                    try:
+                        _, result = fly(task, seed=1)
+                    except SyntheticFlightError as error:
+                        # Only an entry gate crossed where the scoring disqualifies every flight is refused, with its reason
+                        self.assertIn("not flown over SP and CM", str(error))
+                        # and the scoring does disqualify the flight that was refused, so no good flight is lost
+                        raw = circle_flight(
+                            local_point(CIRCLE_CENTRE, -1000.0, 0.0),
+                            CIRCLE_CENTRE,
+                            local_point(CIRCLE_CENTRE, 0.0, -1200.0),
+                            start_time=task.gate_times["SP"],
+                            radius_m=500.0,
+                        )
+                        self.assertEqual(run_flight(fresh(task), raw).score, 0)
+                        refused.append((distance, angle))
+                        continue
+                    self.assertAlmostEqual(result.score, oracle.circle_final_score(500.0, 500.0), delta=1.0)
+        self.assertTrue(refused)  # the check is exercised
+
+    def test_an_entry_gate_crossed_before_the_centre_on_the_run_in_is_refused_with_the_reason(self):
+        # Every flight over SP and CM is disqualified by the scoring then (a perfect one too): say so instead
+        for angle in (157, 170, 180, 200):
+            with self.subTest(entry_angle_deg=angle):
+                task = self.entry_task(angle)
+                with self.assertRaisesMessage(SyntheticFlightError, "not flown over SP and CM"):
+                    synthetic_flight_for(task.contestant, seed=1)
+
+    def test_an_exit_gate_that_the_circle_crosses_is_refused_with_the_reason(self):
+        # The scoring ends the circle at the exit gate: the scored 360 degrees would never be completed
+        task = self.entry_task(0, exit_m=(0.0, 300.0))
+        with self.assertRaisesMessage(SyntheticFlightError, "crosses the circle"):
+            synthetic_flight_for(task.contestant, seed=1)
+
+    def test_a_circle_of_a_radius_that_takes_longer_than_a_flight_may_is_refused_in_words(self):
+        task = self.build()
+        with self.assertRaisesMessage(SyntheticFlightError, "positions, more than the 25,000 that a flight may have"):
+            synthetic_flight_for(task.contestant, radius_m=50_000_000.0)
 
     def test_deviations_are_refused(self):
         task = self.build()
@@ -438,10 +554,49 @@ class DurationFlightTest(CimaScenarioCase):
         with self.assertRaisesMessage(SyntheticFlightError, "no take-off gate, landing gate or landing area"):
             synthetic_flight_for(task.contestant)
 
+    def test_a_flight_of_more_positions_than_a_flight_may_have_is_refused_in_words(self):
+        task = build_duration()
+        with self.assertRaisesMessage(SyntheticFlightError, "positions, more than the 25,000 that a flight may have"):
+            synthetic_flight_for(task.contestant, airborne_minutes=1000000)
+
+    def test_an_airborne_time_of_zero_is_refused_and_not_taken_for_the_default(self):
+        task = build_duration()
+        for minutes in (0, 0.0, -3):
+            with self.subTest(minutes=minutes):
+                with self.assertRaisesMessage(SyntheticFlightError, "airborne time must be longer than zero"):
+                    synthetic_flight_for(task.contestant, airborne_minutes=minutes)
+
     def test_deviations_are_refused(self):
         task = build_duration()
         with self.assertRaisesMessage(SyntheticFlightError, "do not apply to the duration task"):
             synthetic_flight_for(task.contestant, deviations=[TimeOffset("SP", 5)])
+
+
+class ConcaveLandingAreaTest(SimpleTestCase):
+    """A U: two arms and a gap between them, open to the north. The average of its corners lies in the gap."""
+
+    U = [(0, 0), (3000, 0), (3000, 3000), (2000, 3000), (2000, 1000), (1000, 1000), (1000, 3000), (0, 3000)]
+    U = [(float(x), float(y)) for x, y in U]
+
+    def test_the_stop_is_inside_the_area_and_not_in_the_gap(self):
+        from display.services.synthetic_flight_choices import _inside, _interior_point
+
+        average = (sum(p[0] for p in self.U) / len(self.U), sum(p[1] for p in self.U) / len(self.U))
+        self.assertFalse(_inside(average, self.U))  # the old stop
+        self.assertTrue(_inside(_interior_point(self.U), self.U))
+        rectangle = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 1000.0), (0.0, 1000.0)]
+        self.assertEqual(_interior_point(rectangle), (2000.0, 500.0))  # the middle, as before
+
+    def test_the_stop_outside_the_area_is_outside_with_its_margin(self):
+        from display.services.synthetic_flight_choices import _inside, _outside_the_area
+
+        # A gap of 100 m between the arms: flying east from the left arm in steps of 250 m the first point outside is in
+        # the gap and the margin of 150 m on takes it into the right arm, which is not outside
+        narrow = [(0, 0), (3000, 0), (3000, 3000), (1100, 3000), (1100, 1000), (1000, 1000), (1000, 3000), (0, 3000)]
+        narrow = [(float(x), float(y)) for x, y in narrow]
+        stop = _outside_the_area((800.0, 2000.0), (1.0, 0.0), narrow)
+        self.assertFalse(_inside(stop, narrow))
+        self.assertGreater(stop[0], 3000.0)
 
 
 class PokerFlightTest(TestCase):
@@ -457,6 +612,35 @@ class PokerFlightTest(TestCase):
         self.assertEqual(sorted(cards.values_list("waypoint_name", flat=True)), sorted(route_gates))
         self.assertEqual(flight.choices["gates_to_collect"], 4)
         self.assertEqual(len({card.card for card in cards}), 4)
+
+    def straight_poker(self, leg_m=6000.0, legs=3):
+        return build_task(
+            precision_route_geojson(legs=((90.0, leg_m),) * legs),
+            task_type=POKER,
+            scorecard_shortcut="Pilot Poker Run",
+            name="Poker task",
+        )
+
+    def test_a_skipped_gate_on_the_straight_line_between_the_others_is_flown_round_and_gives_no_card(self):
+        task = self.straight_poker()
+        flight, _ = fly(task, seed=1, skip_gates=["TP1"])
+        cards = PlayingCard.objects.filter(contestant=task.contestant)
+        self.assertEqual(sorted(cards.values_list("waypoint_name", flat=True)), ["FP", "SP", "TP2"])
+        self.assertEqual(flight.choices["gates_skipped"], ["TP1"])
+        # and round it by more than the radius (half the 1 NM gate line), both ways round and for several gates
+        for skipped in (["TP2"], ["TP1", "TP2"]):
+            with self.subTest(skipped=skipped):
+                other = self.straight_poker()  # cards stay with the contestant that flew
+                fly(other, seed=1, skip_gates=skipped)
+                collected = PlayingCard.objects.filter(contestant=other.contestant).values_list(
+                    "waypoint_name", flat=True
+                )
+                self.assertEqual(sorted(collected), sorted({"SP", "TP1", "TP2", "FP"} - set(skipped)))
+
+    def test_a_gate_within_the_radius_of_a_gate_that_is_flown_through_cannot_be_skipped(self):
+        task = self.straight_poker(leg_m=500.0)  # the gates are 500 m apart, the radius is 926 m
+        with self.assertRaisesMessage(SyntheticFlightError, "TP1 cannot be skipped"):
+            synthetic_flight_for(task.contestant, seed=1, skip_gates=["TP1"])
 
     def test_deviations_are_refused(self):
         task = build_task(
@@ -482,6 +666,11 @@ class LandingFlightTest(TestCase):
             flight, result = fly(task, rounds=rounds)
             self.assertEqual(len(result.messages_of_type("landing_line")), rounds)
             self.assertEqual(flight.choices["expected_crossings"], rounds)
+
+    def test_an_absurd_number_of_approaches_is_refused(self):
+        task = self.build()
+        with self.assertRaisesMessage(SyntheticFlightError, "at most 50 approaches, 1000000000 were asked for"):
+            synthetic_flight_for(task.contestant, rounds=10**9)
 
 
 class RegistryTest(SimpleTestCase):
@@ -592,8 +781,31 @@ class CommandTest(TestCase):
         task = build_precision()
         with self.assertRaisesMessage(CommandError, "--late needs GATE=NUMBER"):
             self.run_command(str(task.contestant.pk), "--late", "TP1")
+        for value in ("TP1=nan", "TP1=inf", "TP1=-inf"):
+            with self.assertRaisesMessage(CommandError, "needs a finite number"):
+                self.run_command(str(task.contestant.pk), "--late", value)
+        with self.assertRaisesMessage(CommandError, "--offset needs a finite number"):
+            self.run_command(str(task.contestant.pk), "--offset", "TP1=nan")
+        self.run_command(str(task.contestant.pk), "--late", "TP1=-5", "--output", os.devnull)  # early is fine
         with self.assertRaisesMessage(CommandError, "There is no contestant"):
             self.run_command("999999")
+
+
+class CommandAtomicTest(TestCase):
+    def test_a_failed_redeclaration_keeps_the_declaration_and_writes_no_file(self):
+        declaration = {"declared_sequence": ["A", "B", "MP", "C", "D", "FP"], "declared_t_seconds": 240}
+        task = build_contract(declaration)
+        before = fresh(task).contestanttaskconfiguration.declaration_payload
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "flight.gpx")
+            with self.assertRaisesMessage(CommandError, "'TYPO' is not a gate of this flight"):
+                run_command(str(task.contestant.pk), "--redeclare", "--seed", "2", "--late", "TYPO=5", "--output", path)
+            self.assertFalse(os.path.exists(path))
+            self.assertEqual(fresh(task).contestanttaskconfiguration.declaration_payload, before)
+            # without the mistake the new declaration is made and kept
+            run_command(str(task.contestant.pk), "--redeclare", "--seed", "2", "--late", "MP=5", "--output", path)
+            self.assertTrue(os.path.exists(path))
+        self.assertNotEqual(fresh(task).contestanttaskconfiguration.declaration_payload, before)
 
 
 class CommandScoreTest(TransactionTestCase):
@@ -619,6 +831,9 @@ class CommandScoreTest(TransactionTestCase):
             with patch("builtins.input", return_value="n"):
                 with self.assertRaisesMessage(CommandError, "Not scored"):
                     run_command(str(task.contestant.pk), "--output", path, "--score")
+            with patch("builtins.input", side_effect=EOFError):  # a closed stdin is a no, not a traceback
+                with self.assertRaisesMessage(CommandError, "Not scored"):
+                    run_command(str(task.contestant.pk), "--output", path, "--score")
             output = run_command(
                 str(task.contestant.pk), "--output", path, "--seed", "3", "--score", "--yes", "--late", "TP1=40"
             )
@@ -638,7 +853,11 @@ class TraccarDownCommandTest(TestCase):
             (Exception("Failed authenticating session: Invalid credentials"), "refused the login"),
             (requests.ConnectionError("no route"), "could not be reached"),
         ):
-            with patch("playback_tools.playback.insert_gpx_file", side_effect=error):
-                with self.assertRaises(CommandError) as raised:
-                    run_command(str(task.contestant.pk), "--score", "--yes", "--output", tempfile.mktemp(suffix=".gpx"))
+            # The directory owns the file: it is removed with it even when the command writes it before it fails
+            with tempfile.TemporaryDirectory() as directory:
+                with patch("playback_tools.playback.insert_gpx_file", side_effect=error):
+                    with self.assertRaises(CommandError) as raised:
+                        run_command(
+                            str(task.contestant.pk), "--score", "--yes", "--output", os.path.join(directory, "f.gpx")
+                        )
             self.assertIn(expected, str(raised.exception))

@@ -14,7 +14,12 @@ import {
   changeErrorKey,
   ErrorRow,
   isoToLocalInput,
+  MAX_AIR_SPEED,
+  MAX_ERRORS,
+  MIN_AIR_SPEED,
   newErrorRow,
+  parameterProblem,
+  rangeText,
   stateLabel,
   validateForm,
 } from '../testFlights';
@@ -42,6 +47,8 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
     const nextRowId = useRef(1);
     const onChangedRef = useRef(onChanged);
     onChangedRef.current = onChanged;
+    // Bumped whenever the list is set from a create or a remove: a status request that was sent before that is stale
+    const flightsVersion = useRef(0);
     const [isOpen, setIsOpen] = useState(false);
     const [info, setInfo] = useState<TestFlightsInfo | null>(null);
     const [loading, setLoading] = useState(false);
@@ -101,7 +108,9 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
       if (!waiting) return undefined;
       const timer = window.setInterval(async () => {
         try {
+          const version = flightsVersion.current;
           const result = await fetchTestFlights(contestId, navigationTaskId);
+          if (version !== flightsVersion.current) return;
           setFlights(result.flights);
           if (!anyUnscored(result.flights)) onChangedRef.current();
         } catch {
@@ -128,13 +137,14 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
 
     const handleCreate = async (event: React.FormEvent) => {
       event.preventDefault();
-      if (problem || creating) return;
+      if (problem || creating || removing) return;
       setCreating(true);
       setCreateError(null);
       setCreated(null);
       try {
         const result = await createTestFlights(contestId, navigationTaskId, buildRequest(form, definitions));
         setCreated(result);
+        flightsVersion.current += 1;
         setFlights(result.status);
         onChanged();
       } catch (err: any) {
@@ -142,6 +152,7 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
         // The flights may exist although they could not be queued (503): show what there is
         try {
           const result = await fetchTestFlights(contestId, navigationTaskId);
+          flightsVersion.current += 1;
           setFlights(result.flights);
           onChanged();
         } catch {
@@ -153,11 +164,12 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
     };
 
     const handleRemove = async () => {
-      if (removing) return;
+      if (removing || creating) return;
       setRemoving(true);
       setRemoveError(null);
       try {
         await removeTestFlights(contestId, navigationTaskId);
+        flightsVersion.current += 1;
         setFlights([]);
         setCreated(null);
         setConfirmingRemove(false);
@@ -300,10 +312,16 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
                                     <input
                                       type="number"
                                       step="any"
-                                      className="input input-bordered input-sm w-full"
+                                      min={parameter.min}
+                                      max={parameter.max}
+                                      className={`input input-bordered input-sm w-full${parameterProblem(parameter, value, definition.label) ? ' input-error' : ''}`}
                                       value={typeof value === 'string' ? value : ''}
+                                      aria-invalid={parameterProblem(parameter, value, definition.label) !== null}
                                       onChange={(e) => setValue(e.target.value)}
                                     />
+                                  )}
+                                  {!parameter.choices && rangeText(parameter) && (
+                                    <span className="text-xs opacity-60 mt-0.5">{rangeText(parameter)}</span>
                                   )}
                                 </label>
                               );
@@ -313,9 +331,17 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
                       </div>
                     );
                   })}
-                  <button type="button" className="btn btn-sm btn-outline self-start gap-1" onClick={addError}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline self-start gap-1"
+                    onClick={addError}
+                    disabled={errorRows.length >= MAX_ERRORS}
+                  >
                     <Plus size={14} /> Add error
                   </button>
+                  {errorRows.length >= MAX_ERRORS && (
+                    <p className="text-xs opacity-70">A flight can have at most {MAX_ERRORS} errors.</p>
+                  )}
                 </div>
               )}
 
@@ -334,7 +360,8 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
                   <span className="label-text text-xs">Air speed (knots)</span>
                   <input
                     type="number"
-                    min={1}
+                    min={MIN_AIR_SPEED}
+                    max={MAX_AIR_SPEED}
                     step="any"
                     className="input input-bordered input-sm w-full"
                     value={airSpeed}
@@ -351,7 +378,7 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
               )}
 
               <div className="flex justify-end">
-                <button type="submit" className="btn btn-primary btn-sm" disabled={problem !== null || creating}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={problem !== null || creating || removing}>
                   {creating ? 'Creating…' : 'Create test flights'}
                 </button>
               </div>
@@ -420,7 +447,7 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
                   {confirmingRemove ? (
                     <div className="flex items-center gap-2 mt-2">
                       <span className="text-sm">Remove all test flights of this task, with their scores?</span>
-                      <button type="button" className="btn btn-error btn-sm" disabled={removing} onClick={handleRemove}>
+                      <button type="button" className="btn btn-error btn-sm" disabled={removing || creating} onClick={handleRemove}>
                         {removing ? 'Removing…' : 'Yes, remove'}
                       </button>
                       <button type="button" className="btn btn-ghost btn-sm" disabled={removing} onClick={() => setConfirmingRemove(false)}>

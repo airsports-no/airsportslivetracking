@@ -141,6 +141,10 @@ class CurveNavigationFlightsTest(CimaScenarioCase):
         self.assertEqual(self.task.run(late_at_start.positions).score, 1000)  # SP is not scored in 2.A1
         late_at_turn = synthetic_flight_for(self.task.contestant, seed=1, deviations=[TimeOffset("TP1", 30)])
         crossings = self.task.crossings(late_at_turn.positions, [*self.TIME_GATES, *HIDDEN_NAMES])
+        # The delay that was asked for was flown, and only at TP1: the oracle below takes the flown errors
+        tp1_error, tp2_error = first_crossing_errors(crossings, self.TIME_GATES)
+        self.assertAlmostEqual(tp1_error, 30, delta=1.5)
+        self.assertAlmostEqual(tp2_error, 0, delta=1.5)
         q = oracle.q_curve_navigation(
             4, correct_gate_count(crossings, HIDDEN_NAMES), first_crossing_errors(crossings, self.TIME_GATES)
         )

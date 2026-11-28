@@ -198,6 +198,10 @@ def validate_gpx_file(file):
                     raise InvalidGpxTimeFormatException("Timezone information is missing")
 
 
+class GpxImportError(ValueError):
+    """A GPX file that cannot be scored: it cannot be read, or has no position with a time. In words for the caller."""
+
+
 def insert_gpx_file(contestant_object: "Contestant", file):
     now = datetime.datetime.now(datetime.timezone.utc)
     if contestant_object.finished_by_time > now:
@@ -207,9 +211,9 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     try:
         gpx = gpxpy.parse(file)
         logger.debug("Successfully parsed GPX file")
-    except:
+    except Exception as error:
         logger.exception("Failed parsing GPX file")
-        return
+        raise GpxImportError("The GPX file could not be read") from error
     positions = []
     index = 0
     previous_point = None
@@ -272,7 +276,7 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     logger.debug("Created new uploaded track with {} positions".format(len(positions)))
     if len(positions) == 0:
         logger.debug("No positions, returning")
-        return
+        raise GpxImportError("The GPX file has no position with a time")
     queue_name = f"override_{contestant_object.pk}"
     q = RedisQueue(queue_name)
     while not q.empty():

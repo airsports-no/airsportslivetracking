@@ -21,11 +21,13 @@ from typing import Callable, Iterable, Optional, Sequence
 
 import gpxpy
 import gpxpy.gpx
+from django.db import transaction
 
 from display.services.synthetic_flight import (
     KNOT_IN_MS,
     Deviation,
     DeviationError,
+    FlightTooLongError,
     Knot,
     Plan,
     SimPosition,
@@ -62,6 +64,12 @@ DEFAULT_ALTITUDE_M = 1000.0
 DEFAULT_CIRCLE_RADIUS_M = 500.0
 RADIUS_LIMIT_MARGIN_M = 10.0
 DEFAULT_AIRBORNE_MINUTES = 10.0
+# The most catalogue points of a contract (2.A3) declaration made here: the ordering is searched exhaustively
+# (n! * (n + 1) orders, 5040 for six points), where an ordinary flight has two or three.
+MAXIMUM_CONTRACT_POINTS = 6
+# The most approaches of the landing task: each is a rectangular pattern of a few minutes, and a flight has a limit
+# (synthetic_flight.MAXIMUM_POSITIONS)
+MAXIMUM_LANDING_ROUNDS = 50
 # The pattern flown for the landing task and the legs to and from the gates of the duration task.
 APPROACH_M = 1500.0
 ROLL_OUT_M = 300.0
@@ -361,6 +369,12 @@ def _choose_contract_sequence(
     count = min(rng.choice([2, 3]), len(points))
     chosen = _sample_points(sorted(points), count, include, rng)
     count = len(chosen)
+    if count > MAXIMUM_CONTRACT_POINTS:
+        # The search tries every split into before and after MP and every order of each half: (count + 1)! of them
+        raise SyntheticFlightError(
+            f"A contract flight can be made over at most {MAXIMUM_CONTRACT_POINTS} catalogue points, {count} were "
+            "asked for."
+        )
     best = None
     for mask in range(2**count):
         before_names = [name for index, name in enumerate(chosen) if mask >> index & 1]
@@ -441,7 +455,7 @@ def _insert_targets(
     """`count` random targets of `available` (and those named in `include`) put into `order` (the compulsory points, in
     flight order), each between the first and the last point where it adds least to the path. Returns the new order and
     the targets."""
-    chosen = _sample_points(sorted(available), count, [name for name in include if name in available], rng)
+    chosen = _sample_points(sorted(available), count, include, rng)
     candidate = list(order)
     for name in chosen:
         costs = []
@@ -572,6 +586,126 @@ def _hunt(contestant, context: _Context) -> SyntheticFlight:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def _segment_crossing(
+    first: tuple[float, float], second: tuple[float, float], third: tuple[float, float], fourth: tuple[float, float]
+) -> Optional[tuple[float, float]]:
+    """The point where the segment first-second crosses the segment third-fourth, None where they do not cross."""
+    d1, d2 = (second[0] - first[0], second[1] - first[1]), (fourth[0] - third[0], fourth[1] - third[1])
+    denominator = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(denominator) < 1e-12:
+        return None
+    offset = (third[0] - first[0], third[1] - first[1])
+    along_first = (offset[0] * d2[1] - offset[1] * d2[0]) / denominator
+    along_third = (offset[0] * d1[1] - offset[1] * d1[0]) / denominator
+    if not (0.0 <= along_first <= 1.0 and 0.0 <= along_third <= 1.0):
+        return None
+    return first[0] + along_first * d1[0], first[1] + along_first * d1[1]
+
+
+def _gate_segment(gate, projector: Projector) -> Optional[tuple[tuple[float, float], tuple[float, float]]]:
+    line = getattr(gate, "gate_line", None) or []
+    if len(line) != 2:
+        return None
+    return _xy(projector, line[0][0], line[0][1]), _xy(projector, line[1][0], line[1][1])
+
+
+def _check_exit_gate(markers: dict, context: _Context, *, highest: float, lowest: float, shift: float):
+    """Refuse a circle that crosses the gate of the exit marker WP: the scorer ends the circle at that gate, so the
+    scored arc is cut short (circle_incomplete_scored_arc), or the circle is disqualified when it is not entered yet."""
+    projector = context.projector
+    exit_gate = _gate_segment(markers[CIRCLE_EXIT], projector)
+    if not exit_gate:
+        return
+    start, centre = markers[CIRCLE_START], markers[CIRCLE_CENTER]
+    sp, cm = _xy(projector, start.latitude, start.longitude), _xy(projector, centre.latitude, centre.longitude)
+    middle = _moved(cm, _unit_vector(sp, cm), shift)
+    a, b = exit_gate
+    span = (b[0] - a[0], b[1] - a[1])
+    along = ((middle[0] - a[0]) * span[0] + (middle[1] - a[1]) * span[1]) / (span[0] ** 2 + span[1] ** 2)
+    along = max(0.0, min(1.0, along))
+    nearest = _distance(middle, (a[0] + along * span[0], a[1] + along * span[1]))
+    furthest = max(_distance(middle, a), _distance(middle, b))
+    if nearest < highest and furthest > lowest:
+        raise SyntheticFlightError(
+            f"The gate of the exit marker {markers[CIRCLE_EXIT].name} crosses the circle ({nearest:.0f} m from the "
+            f"middle of the circle at the nearest, the radius is up to {highest:g} m): the scoring ends the circle "
+            "when that gate is crossed, so the scored 360 degrees are never completed. Move the exit marker further "
+            "from the centre."
+        )
+
+
+def _check_entry_gate(markers: dict, context: _Context, track: Sequence[SimPosition], radius_minimum_m: float):
+    """Refuse a route whose entry gate the flight crosses where the scorer takes the entry for one not flown over SP
+    and CM (and disqualifies the circle, whatever is flown): the gate of the entry marker X crossed on the straight
+    run in or in the first 45 degrees around CM is judged as the straight entry, which has to be along SP and CM and
+    within 75 m of CM. This follows CircleCalculator.on_gate_passed and _is_valid_straight_entry on the track."""
+    from display.calculators.circle_calculator import (
+        ENTRY_BEARING_TOLERANCE_DEG,
+        ENTRY_CENTRE_DISTANCE_M,
+        MINIMUM_TRACKING_RADIUS_M,
+        STRAIGHT_RUN_MAXIMUM_PROGRESS_DEG,
+    )
+
+    projector = context.projector
+    gate = _gate_segment(markers[CIRCLE_ENTRY], projector)
+    if not gate:
+        return
+    start, centre, entry = markers[CIRCLE_START], markers[CIRCLE_CENTER], markers[CIRCLE_ENTRY]
+    sp, cm = _xy(projector, start.latitude, start.longitude), _xy(projector, centre.latitude, centre.longitude)
+    approach = _unit_vector(sp, cm)
+    points = [_xy(projector, position.latitude, position.longitude) for position in track]
+    started = next(
+        (i for i, p in enumerate(points) if (p[0] - sp[0]) * approach[0] + (p[1] - sp[1]) * approach[1] >= 0), None
+    )
+    if started is None:
+        return
+
+    def angle(point):  # counter-clockwise from the run in, around CM
+        x, y = point[0] - cm[0], point[1] - cm[1]
+        return math.degrees(math.atan2(approach[0] * y - approach[1] * x, x * approach[0] + y * approach[1]))
+
+    tracking_radius = min(MINIMUM_TRACKING_RADIUS_M, radius_minimum_m / 2.0)
+    progress = tracking_from = previous_angle = None
+    for index in range(started, len(points) - 1):
+        point = points[index]
+        x, y = point[0] - cm[0], point[1] - cm[1]
+        if progress is None:
+            if x * approach[0] + y * approach[1] > 0 and math.hypot(x, y) >= tracking_radius:
+                progress = tracking_from = previous_angle = angle(point)
+        elif math.hypot(x, y) >= 1.0:
+            current = angle(point)
+            progress += (current - previous_angle + 180.0) % 360.0 - 180.0
+            previous_angle = current
+        crossing = _segment_crossing(point, points[index + 1], *gate)
+        if crossing is None:
+            continue
+        if progress is not None and abs(progress - tracking_from) > STRAIGHT_RUN_MAXIMUM_PROGRESS_DEG:
+            return  # crossed on the circle: judged from the track, not as the straight entry
+        entered_at = points[index + 1]
+        run = (entered_at[0] - points[started][0], entered_at[1] - points[started][1])
+        bearing = math.degrees(math.atan2(run[0], run[1]))
+        wanted = math.degrees(math.atan2(approach[0], approach[1]))
+        off = abs((bearing - wanted + 180.0) % 360.0 - 180.0)
+        s0 = points[started]
+        length = math.hypot(*run)
+        if length > 0 and (cm[0] - s0[0]) * run[0] + (cm[1] - s0[1]) * run[1] > length**2:
+            miss = _distance(entered_at, cm)  # CM lies beyond the entry position
+        elif length > 0:
+            miss = abs((cm[0] - s0[0]) * run[1] - (cm[1] - s0[1]) * run[0]) / length
+        else:
+            miss = _distance(s0, cm)
+        if off > ENTRY_BEARING_TOLERANCE_DEG or miss > ENTRY_CENTRE_DISTANCE_M:
+            raise SyntheticFlightError(
+                f"The gate of the entry marker {entry.name} is crossed {_distance(entered_at, cm):.0f} m from "
+                f"{centre.name} on the straight run in, before the circle is under way: the scoring takes that for "
+                f"an entry not flown over {start.name} and {centre.name} ({miss:.0f} m from {centre.name}, "
+                f"{off:.0f} degrees off the line), whatever is flown. Move the entry marker so that its gate is "
+                f"crossed within {ENTRY_CENTRE_DISTANCE_M:g} m of {centre.name} along the run in, or after the "
+                f"first {STRAIGHT_RUN_MAXIMUM_PROGRESS_DEG:g} degrees of the circle."
+            )
+        return
+
+
 def _circle(contestant, context: _Context) -> SyntheticFlight:
     _refuse_deviations(context, "the circle")
     from display.utilities.cima_scoring_config import CimaScoringConfig
@@ -605,6 +739,19 @@ def _circle(contestant, context: _Context) -> SyntheticFlight:
     if context.options.direction not in ("left", "right"):
         raise SyntheticFlightError("The direction must be left or right.")
     start, centre, exit_ = markers[CIRCLE_START], markers[CIRCLE_CENTER], markers[CIRCLE_EXIT]
+    # The sweep of circle_flight (810 degrees from the run in) needs no adjusting to where the entry marker X lies: the
+    # scorer starts the scored arc at the first crossing of the line through CM and X (either way) after the first 170
+    # degrees, which is before 350 degrees whatever the bearing of X, and ends it 360 degrees later, before 710.
+    # The route is checked for a circle that is meant to score, not for one that is penalised anyway (a radius outside
+    # the limits, clockwise, beside the centre), which is flown as asked
+    scoring = (
+        config.circle_radius_min_m <= lowest
+        and highest <= config.circle_radius_max_m
+        and context.options.direction == "left"
+        and context.options.centre_shift_m <= highest
+    )
+    if scoring:
+        _check_exit_gate(markers, context, highest=highest, lowest=lowest, shift=context.options.centre_shift_m)
     gate_times = contestant.gate_times
     start_time = gate_times.get(start.name) or context.start_time
     track = circle_flight(
@@ -618,6 +765,8 @@ def _circle(contestant, context: _Context) -> SyntheticFlight:
         speed_kt=context.speed_kt,
         altitude=context.options.altitude,
     )
+    if scoring:
+        _check_entry_gate(markers, context, track, config.circle_radius_min_m)
     if not config.circle_radius_min_m <= lowest or not highest <= config.circle_radius_max_m:
         context.notes.append(
             f"The radius {lowest:g}-{highest:g} m is outside the scorecard's {config.circle_radius_min_m:g}-"
@@ -684,11 +833,35 @@ def _landing_area_ring(contestant, projector: Projector) -> list[tuple[float, fl
     return points
 
 
+def _interior_point(ring: Sequence[tuple[float, float]]) -> tuple[float, float]:
+    """A point inside the polygon `ring`: the average of its corners when that is inside (the middle of a rectangle),
+    otherwise the middle of the widest stretch inside the polygon along a horizontal line through it (the average of
+    the corners of a concave area, a U for one, may lie outside it)."""
+    average = sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring)
+    if _inside(average, ring):
+        return average
+    low, high = min(p[1] for p in ring), max(p[1] for p in ring)
+    best = None
+    for fraction in (0.5, 0.25, 0.75, 0.1, 0.9, 0.4, 0.6, 0.33, 0.67):
+        y = low + fraction * (high - low)
+        crossings = sorted(
+            x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            for (x1, y1), (x2, y2) in zip(ring, [*ring[1:], ring[0]])
+            if (y1 > y) != (y2 > y)
+        )
+        for left, right in zip(crossings[0::2], crossings[1::2]):
+            if best is None or right - left > best[0]:
+                best = (right - left, ((left + right) / 2.0, y))
+        if best is not None and best[0] > 0:
+            return best[1]
+    return average
+
+
 def _landing_area_centre(contestant, projector: Projector) -> Optional[tuple[float, float]]:
     points = _landing_area_ring(contestant, projector)
     if not points:
         return None
-    return sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+    return _interior_point(points)
 
 
 def _inside(point: tuple[float, float], ring: Sequence[tuple[float, float]]) -> bool:
@@ -708,7 +881,11 @@ def _outside_the_area(
     candidate = point
     for _ in range(80):
         if not _inside(candidate, ring):
-            return _moved(candidate, direction, 150.0)
+            beyond = _moved(candidate, direction, 150.0)
+            if not _inside(beyond, ring):
+                return beyond
+            candidate = beyond  # the margin took the stop into another part of the area (a concave one): go on
+            continue
         candidate = _moved(candidate, direction, 250.0)
     raise SyntheticFlightError("No point outside the landing area could be found to land at.")
 
@@ -727,7 +904,8 @@ def _duration(contestant, context: _Context) -> SyntheticFlight:
     route = contestant.navigation_task.route
     projector = context.projector
     speed = context.speed_ms
-    airborne_s = 60.0 * (context.options.airborne_minutes or _default_airborne_minutes(contestant))
+    minutes = context.options.airborne_minutes
+    airborne_s = 60.0 * (_default_airborne_minutes(contestant) if minutes is None else minutes)
     if airborne_s <= 0:
         raise SyntheticFlightError("The airborne time must be longer than zero.")
     takeoff_gate = route.takeoff_gates[0] if route.takeoff_gates else None
@@ -826,9 +1004,9 @@ def _duration(contestant, context: _Context) -> SyntheticFlight:
         "landing": "the landing gate" if landing_gate is not None else "inferred from the speed",
         "landing_in_area": "no area"
         if area_centre is None
-        else "no"
-        if context.options.landing_outside_area or stop != area_centre
-        else "yes",
+        else "yes"
+        if _inside(stop, _landing_area_ring(contestant, projector))
+        else "no",
         "speed_kt": flight_speed / KNOT_IN_MS,
     }
     return SyntheticFlight(track, context.definition.key, context.seed, choices)
@@ -837,6 +1015,71 @@ def _duration(contestant, context: _Context) -> SyntheticFlight:
 # ---------------------------------------------------------------------------------------------------------------------
 # Poker run
 # ---------------------------------------------------------------------------------------------------------------------
+
+
+POKER_CLEARANCE_M = 100.0
+
+
+def _gate_radius(gate, projector: Projector) -> float:
+    """The distance from the middle of a gate within which the poker run gives its card: half the gate line."""
+    line = _gate_segment(gate, projector)
+    if line:
+        return _distance(*line) / 2.0
+    return float(getattr(gate, "width", 1.0) or 1.0) * 1852.0 / 2.0
+
+
+def _nearest_on_segment(
+    point: tuple[float, float], first: tuple[float, float], second: tuple[float, float]
+) -> tuple[float, tuple[float, float]]:
+    """(the distance, the nearest point) from `point` to the segment first-second."""
+    span = (second[0] - first[0], second[1] - first[1])
+    length_squared = span[0] ** 2 + span[1] ** 2
+    along = 0.0
+    if length_squared:
+        along = ((point[0] - first[0]) * span[0] + (point[1] - first[1]) * span[1]) / length_squared
+    along = max(0.0, min(1.0, along))
+    nearest = (first[0] + along * span[0], first[1] + along * span[1])
+    return _distance(point, nearest), nearest
+
+
+def _clear_of_gates(
+    points: list[tuple[float, float]],
+    left_out: Sequence[tuple[str, tuple[float, float], float]],
+    flown: Sequence[tuple[str, tuple[float, float]]],
+) -> list[tuple[float, float]]:
+    """`points` (the path, straight between them) with detours round the gates in `left_out` (name, middle, radius) that
+    it passes within the radius of, with `POKER_CLEARANCE_M` to spare. A gate that lies within the radius of the middle of
+    a gate that is flown through cannot be left out."""
+    for name, centre, radius in left_out:
+        for other, middle in flown:
+            if _distance(centre, middle) <= radius:
+                raise SyntheticFlightError(
+                    f"{name} cannot be skipped: it is {_distance(centre, middle):.0f} m from {other}, which is flown "
+                    f"through, and a card is given within {radius:.0f} m of the middle of a gate."
+                )
+    result = list(points)
+    for _ in range(4 * len(left_out) + 4):
+        for name, centre, radius in left_out:
+            clearance = radius + POKER_CLEARANCE_M
+            for index in range(len(result) - 1):
+                distance, nearest = _nearest_on_segment(centre, result[index], result[index + 1])
+                if distance >= clearance:
+                    continue
+                if distance > 1e-6:
+                    away = _unit_vector(centre, nearest)
+                else:  # straight through the middle: round it to the left
+                    heading = _unit_vector(result[index], result[index + 1])
+                    away = (-heading[1], heading[0])
+                result.insert(index + 1, _moved(centre, away, 1.5 * clearance))
+                break
+            else:
+                continue
+            break  # the path changed: look at every gate again
+        else:
+            return result
+    raise SyntheticFlightError(
+        "The flight cannot be made round the gates that are skipped without passing within the radius of one of them."
+    )
 
 
 def _poker(contestant, context: _Context) -> SyntheticFlight:
@@ -858,16 +1101,24 @@ def _poker(contestant, context: _Context) -> SyntheticFlight:
             f"The gates that can be used are: {', '.join(gate.name for gate in gates)}."
         )
     # The skipped gates are left out of the flight, which goes straight on to the next one
+    left_out = [gate for gate in gates if gate.name in skipped]
     gates = [gate for gate in gates if gate.name not in skipped]
     if not gates:
         raise SyntheticFlightError("At least one gate must be flown through.")
     points = [_xy(context.projector, gate.latitude, gate.longitude) for gate in gates]
     if len(points) == 1:
         points = [(points[0][0] - 1500.0, points[0][1]), points[0], (points[0][0] + 1500.0, points[0][1])]
-        reference = 1
     else:
         points = [_moved(points[0], _unit_vector(points[1], points[0]), 1000.0), *points]
-        reference = 1
+    # A card is given for every gate the aircraft gets within the gate's radius of, so the straight flight between the
+    # gates that remain must stay clear of the ones that are left out
+    middle_of = {gate.name: _xy(context.projector, gate.latitude, gate.longitude) for gate in [*gates, *left_out]}
+    points = _clear_of_gates(
+        points,
+        [(gate.name, middle_of[gate.name], _gate_radius(gate, context.projector)) for gate in left_out],
+        [(gate.name, middle_of[gate.name]) for gate in gates],
+    )
+    reference = points.index(middle_of[gates[0].name])  # the first gate (detours may come before it)
     cumulative = [0.0]
     for a, b in zip(points, points[1:]):
         cumulative.append(cumulative[-1] + _distance(a, b))
@@ -896,6 +1147,10 @@ def _landing(contestant, context: _Context) -> SyntheticFlight:
     if not gates:
         raise SyntheticFlightError("The route has no landing gate.")
     rounds = max(1, int(context.options.rounds))
+    if rounds > MAXIMUM_LANDING_ROUNDS:
+        raise SyntheticFlightError(
+            f"A landing flight can have at most {MAXIMUM_LANDING_ROUNDS} approaches, {rounds} were asked for."
+        )
     centre, normal = _gate_frame(gates[0], context.projector)
     along = (-normal[1], normal[0])
     approach = _moved(centre, normal, -APPROACH_M)
@@ -984,6 +1239,8 @@ def synthetic_flight_for(
 ) -> SyntheticFlight:
     """A flight that the contestant's task should score as a perfect one (with `deviations` applied), and what was chosen.
 
+    The call is atomic with respect to the declaration: when it raises, nothing it saved is kept.
+
     For a task with a declaration that the contestant has not made (2.A3, 2.A6, 2.B2, and 2.A1 and 2.A2 which are not
     scored without one) a declaration is chosen and saved, as the declaration page would save it; an existing
     declaration is flown and left alone unless `redeclare` is true. A `seed` makes the random choices repeatable (the
@@ -1022,7 +1279,13 @@ def synthetic_flight_for(
         seed=actual_seed,
         projector=contestant.navigation_task.get_projector(),
     )
-    flight = generator(contestant, context)
+    # A declaration the generator saves is only kept when the flight is made: a failure after it (an unknown gate in a
+    # deviation, a route the flight does not fit) leaves the contestant's declaration and compiled task as they were.
+    try:
+        with transaction.atomic():
+            flight = generator(contestant, context)
+    except FlightTooLongError as error:
+        raise SyntheticFlightError(str(error)) from error
     flight.notes.extend(context.notes)
     return flight
 
@@ -1070,7 +1333,7 @@ def score_flight(contestant, positions: Sequence[SimPosition]) -> dict:
     """
     from display.models import ContestantTrack
     from display.utilities.calculator_running_utilities import is_calculator_running
-    from playback_tools.playback import insert_gpx_file, validate_gpx_file
+    from playback_tools.playback import GpxImportError, insert_gpx_file, validate_gpx_file
 
     contestant = _fresh(contestant)
     if is_calculator_running(contestant.pk):
@@ -1078,6 +1341,9 @@ def score_flight(contestant, positions: Sequence[SimPosition]) -> dict:
     gpx = positions_to_gpx(positions)
     validate_gpx_file(gpx)
     contestant.reset_track_and_score()
-    insert_gpx_file(contestant, gpx.encode("utf-8"))
+    try:
+        insert_gpx_file(contestant, gpx.encode("utf-8"))
+    except GpxImportError as error:
+        raise SyntheticFlightError(f"The flight could not be scored: {error}.") from error
     track = ContestantTrack.objects.get(contestant=contestant)
     return {"score": track.score, "calculator_finished": track.calculator_finished}
