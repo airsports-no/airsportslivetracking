@@ -624,3 +624,21 @@ class CommandScoreTest(TransactionTestCase):
             )
             self.assertNotIn("score is now 0.0", output)
             self.assertGreater(ContestantTrack.objects.get(contestant=task.contestant).score, 0)
+
+
+class TraccarDownCommandTest(TestCase):
+    """--score through a Traccar that refuses the login or cannot be reached is a CommandError, not a traceback."""
+
+    def test_a_refused_login_and_an_unreachable_server_are_command_errors(self):
+        import requests
+        from unittest.mock import patch
+
+        task = build_precision()
+        for error, expected in (
+            (Exception("Failed authenticating session: Invalid credentials"), "refused the login"),
+            (requests.ConnectionError("no route"), "could not be reached"),
+        ):
+            with patch("playback_tools.playback.insert_gpx_file", side_effect=error):
+                with self.assertRaises(CommandError) as raised:
+                    run_command(str(task.contestant.pk), "--score", "--yes", "--output", tempfile.mktemp(suffix=".gpx"))
+            self.assertIn(expected, str(raised.exception))

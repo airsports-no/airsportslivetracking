@@ -1,3 +1,4 @@
+import requests
 from django.core.management.base import BaseCommand, CommandError
 
 from display.models import Contestant
@@ -163,4 +164,15 @@ class Command(BaseCommand):
             result = score_flight(contestant, flight.positions)
         except SyntheticFlightError as error:
             raise CommandError(str(error)) from error
+        except requests.RequestException as error:
+            raise CommandError(
+                f"The tracking server (Traccar) could not be reached, so the flight was not scored: {error}"
+            ) from error
+        except Exception as error:
+            if "Failed authenticating session" not in str(error):
+                raise
+            raise CommandError(
+                "The tracking server (Traccar) refused the login (check TRACCAR_USERNAME and TRACCAR_PASSWORD of "
+                f"this environment), so the flight was not scored: {error}"
+            ) from error
         self.stdout.write(f"Scored: the contestant's score is now {result['score']}.")

@@ -2814,6 +2814,8 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             return Response(created, status=status.HTTP_201_CREATED)
         except CoreValidationError as error:
             return Response({"detail": " ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        except test_flights.TestFlightsUnavailable as error:
+            return Response({"detail": str(error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @action(detail=True, methods=["post"])
     def remove_contestants(self, request, *args, **kwargs):

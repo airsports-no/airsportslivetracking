@@ -32,7 +32,9 @@ from display.models import (
     Team,
     TeamTestScore,
 )
+from display.models.team_structure import TEST_FLIGHT_EMAIL_DOMAIN
 from display.services import synthetic_flight_choices as choices_module
+from display.services.gpx_import_status import gpx_import_failure, record_gpx_import_failure
 from display.services.contestant_persistence import create_contestant_with_related_state
 from display.services.synthetic_flight import LateralOffset, MissGate, SkipGate, TimeOffset
 from display.services.synthetic_flight_choices import (
@@ -62,7 +64,7 @@ DEFAULT_AIR_SPEED_KT = 70.0
 TRACKER_START_MINUTES_BEFORE_TAKE_OFF = 10
 TRACKING_WINDOW_HOURS = 5
 
-EMAIL_DOMAIN = "test-flight.invalid"  # a reserved top-level domain: no address in it can belong to a real account
+EMAIL_DOMAIN = TEST_FLIGHT_EMAIL_DOMAIN
 TRACKER_ID_PREFIX = "test-flight"
 
 _KIND_NAMES = {
@@ -96,6 +98,12 @@ def error_family(navigation_task) -> str:
     """The family of errors of the navigation task's type (see available_errors)."""
     definition = task_type_definition(_Dummy(navigation_task))
     return _FAMILY_OF_GENERATOR[GENERATORS[definition.key]]
+
+
+class TestFlightsUnavailable(Exception):
+    """A service the test flights depend on (the job queue) cannot be reached; the message is for the organiser."""
+
+    __test__ = False  # not a test class, whatever its name
 
 
 @dataclass
@@ -651,7 +659,16 @@ def create_test_flights(
         raise ValidationError(str(error)) from error
     # After the commit: the task reads the contestant from the database
     for contestant_pk, gpx in queued:
-        import_gpx_track.apply_async((contestant_pk, gpx))
+        try:
+            import_gpx_track.apply_async((contestant_pk, gpx))
+        except Exception as error:
+            logger.exception("Could not queue the test flight track of contestant %s for scoring", contestant_pk)
+            for pk, _ in queued:
+                record_gpx_import_failure(pk, "The flight was made, but it could not be queued for scoring.")
+            raise TestFlightsUnavailable(
+                "The test flights were made, but they could not be queued for scoring because the background job "
+                "service could not be reached. Try again in a minute; making them again replaces these."
+            ) from error
     logger.info(
         "Test flights %s made for navigation task %s by %s",
         [f["kind"] for f in flights],
@@ -681,16 +698,20 @@ def create_test_flights(
 QUEUED = "queued"
 CALCULATOR_RUNNING = "calculator_running"
 SCORED = "scored"
+FAILED = "failed"
 
 
 def test_flights_status(navigation_task) -> list[dict]:
-    """The test contestants of the task and where each one is: `queued` (the track waits to be scored), `calculator_running`
-    or `scored` (with the `score`)."""
+    """The test contestants of the task and where each one is: `queued` (the track waits to be scored), `calculator_running`,
+    `scored` (with the `score`) or `failed` (the import of the track raised: `failure` says so)."""
     status = []
     for contestant in _test_contestants(navigation_task).select_related("team__crew__member1"):
         track = ContestantTrack.objects.filter(contestant=contestant).first()
+        failure = None
         if track is not None and track.calculator_finished:
             state = SCORED
+        elif (failure := gpx_import_failure(contestant.pk)) is not None:
+            state = FAILED
         elif is_calculator_running(contestant.pk) or (track is not None and track.calculator_started):
             state = CALCULATOR_RUNNING
         else:
@@ -703,6 +724,9 @@ def test_flights_status(navigation_task) -> list[dict]:
                 "name": str(contestant.team.crew.member1),
                 "state": state,
                 "score": track.score if state == SCORED and track is not None else None,
+                "failure": f"The flight could not be scored ({failure}). Make it again; if it keeps failing, ask the administrator."
+                if state == FAILED
+                else None,
                 "takeoff_time": contestant.takeoff_time,
             }
         )

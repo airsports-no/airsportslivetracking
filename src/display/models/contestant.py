@@ -368,7 +368,7 @@ class Contestant(models.Model):
         # (empty tracker_device_id, see Person.simulator_tracking_id's help text)
         # made a synchronous Traccar round-trip on every save, including bulk
         # scheduler writes, and could POST-create a device with an empty uniqueId.
-        if self.tracking_service == TrackingService.TRACCAR and len(self.tracker_device_id) > 0:
+        if self.tracking_service == TrackingService.TRACCAR and len(self.tracker_device_id) > 0 and not self.is_test_flight:
             traccar = get_traccar_instance()
             traccar.get_or_create_device(self.tracker_device_id, self.tracker_device_id)
         super().save(**kwargs)

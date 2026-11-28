@@ -936,3 +936,120 @@ class ApiTest(Queued, APITestCase):
     def make(self, task, **arguments):
         arguments.setdefault("start_time", START)
         return test_flights.create_test_flights(task.navigation_task, **arguments)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A Traccar that cannot be reached or refuses the login
+# ---------------------------------------------------------------------------------------------------------------------
+
+TRACCAR_DOWN = Exception("Failed authenticating session: Invalid credentials")
+
+
+class _DownTraccar:
+    """A Traccar whose every call fails with the error of a refused login (the client authenticates on first use)."""
+
+    def __getattr__(self, name):
+        def fail(*args, **kwargs):
+            raise TRACCAR_DOWN
+
+        return fail
+
+
+class TraccarDown(Scoring):
+    """go_down() replaces the mock by a Traccar that fails on every call. Called after the task is built, as the
+    organiser's contest exists before Traccar goes away."""
+
+    def go_down(self):
+        for target in TRACCAR_TARGETS:
+            patcher = patch(target, return_value=_DownTraccar())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class TraccarDownTest(TraccarDown, TransactionTestCase):
+    def test_the_flights_are_made_and_scored_without_traccar(self):
+        task = build_precision()
+        self.go_down()
+        created = self.make(task, perfect=True, with_errors=True, errors=[{"key": "time_offset", "gate": "TP1", "seconds": 60}])
+        self.assertEqual([item["state"] for item in test_flights.test_flights_status(task.navigation_task)], ["scored", "scored"])
+        self.assertEqual(len(created["flights"]), 2)
+        for person in pilots_of_test_flights(task.contest):
+            self.assertTrue(person.app_tracking_id and person.simulator_tracking_id)
+
+    def test_removing_never_fails_because_of_traccar(self):
+        task = build_precision()
+        self.go_down()
+        self.make(task, perfect=True, with_errors=False)
+        self.assertEqual(test_flights.remove_test_flights(task.navigation_task), 1)
+        self.assertFalse(contestants_of_test_flights(task).exists())
+        self.assertFalse(pilots_of_test_flights(task.contest).exists())
+
+    def test_removing_flights_made_when_traccar_worked_is_best_effort(self):
+        # Test pilots made before the devices were left out have devices: the removal still goes through
+        task = build_precision()
+        self.make(task, perfect=True, with_errors=False)
+        self.go_down()
+        with patch("display.services.test_flights._delete_traccar_devices", wraps=test_flights._delete_traccar_devices) as delete:
+            test_flights.remove_test_flights(task.navigation_task)
+        delete.assert_called()
+        self.assertFalse(contestants_of_test_flights(task).exists())
+
+    def test_a_real_contestant_and_person_still_register_in_traccar(self):
+        # The change is for test flights only: for everybody else a Traccar that fails still fails the save
+        task = build_precision()
+        self.go_down()
+        with self.assertRaises(Exception) as raised:
+            Person.objects.create(first_name="Real", last_name="Pilot", email="real.pilot@example.com")
+        self.assertIn("Failed authenticating session", str(raised.exception))
+        real = Contestant.objects.get(pk=task.contestant.pk)
+        with self.assertRaises(Exception):
+            real.save()
+
+    def test_a_failed_import_is_told_from_a_queued_one(self):
+        task = build_precision()
+        self.go_down()
+        with patch.object(import_gpx_track, "apply_async", MagicMock()):
+            created = self.make(task, perfect=True, with_errors=False)
+        (flight,) = created["flights"]
+        self.assertEqual(test_flights.test_flights_status(task.navigation_task)[0]["state"], "queued")
+        with patch("playback_tools.playback.insert_gpx_file", side_effect=RuntimeError("the calculator broke")):
+            import_gpx_track(flight["contestant_id"], "<gpx/>")
+        (status,) = test_flights.test_flights_status(task.navigation_task)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("the calculator broke", status["failure"])
+        self.assertIn("Make it again", status["failure"])
+        # A new attempt that works clears it
+        import_gpx_track(flight["contestant_id"], test_flights.positions_to_gpx([]))
+        self.assertNotEqual(test_flights.test_flights_status(task.navigation_task)[0]["state"], "failed")
+
+
+class QueueDownTest(Queued, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.task = build_precision()
+        self.url = reverse(
+            "navigationtasks-test-flights",
+            kwargs={"contest_pk": self.task.contest.pk, "pk": self.task.navigation_task.pk},
+        )
+        organiser = get_user_model().objects.create(email="queue-down-organiser@example.com")
+        assign_perm("view_contest", organiser, self.task.contest)
+        assign_perm("change_contest", organiser, self.task.contest)
+        self.client.force_login(organiser)
+
+    def test_a_job_queue_that_cannot_be_reached_is_a_503_with_a_sentence_and_the_status_says_failed(self):
+        self.queue.side_effect = ConnectionError("Error 111 connecting to redis:6379")
+        response = self.client.post(self.url, {"perfect": True, "seed": 4}, format="json")
+        self.assertEqual(response.status_code, 503, response.content)
+        self.assertIn("could not be queued for scoring", response.json()["detail"])
+        (flight,) = self.client.get(self.url).json()["flights"]
+        self.assertEqual(flight["state"], "failed")
+        self.assertIn("could not be queued", flight["failure"])
+
+    def test_the_api_works_with_a_traccar_that_refuses_the_login(self):
+        for target in TRACCAR_TARGETS:
+            patcher = patch(target, return_value=_DownTraccar())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        response = self.client.post(self.url, {"perfect": True, "seed": 4}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(self.client.delete(self.url).json(), {"deleted": 1})

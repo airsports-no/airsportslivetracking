@@ -650,3 +650,9 @@ if IS_UNIT_TESTING:
     # against the Redis layer costs an event loop spin plus a round trip - for messages no
     # test ever consumes. The in-memory layer keeps the same API without the I/O.
     CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+    # The tests run in the dev container with the dev Redis, and a worker of the dev environment consumes its broker
+    # against the dev database: a task a test publishes (display.tasks.import_gpx_track, ...) would run there for a
+    # contestant id of the test database (and overwrite the track of a real dev contestant that has the same id).
+    # Celery's in-memory transport keeps publishing working (apply_async returns, nothing is run, nothing is eager)
+    # without leaving the process. Set after REDIS_CHANNEL_LAYER_HOSTS above has taken the Redis URL.
+    CELERY_BROKER_URL = "memory://"

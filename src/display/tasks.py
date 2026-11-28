@@ -329,12 +329,16 @@ def import_gpx_track(contestant_pk: int, gpx_file: str):
         logger.exception("Could not find contestant for contestant key {}".format(contestant_pk))
         return
     logger.info(f"{contestant}: About to insert GPX file")
+    from display.services.gpx_import_status import clear_gpx_import_failure, record_gpx_import_failure
+
+    clear_gpx_import_failure(contestant_pk)
     try:
         from playback_tools.playback import insert_gpx_file
 
         insert_gpx_file(contestant, gpx_file.encode("utf-8"))
-    except:
+    except Exception as error:
         logger.exception("Exception in import_gpx_track")
+        record_gpx_import_failure(contestant_pk, f"{type(error).__name__}: {error}"[:300])
 
 
 def append_cache_dict(cache_key, dict_key, value):

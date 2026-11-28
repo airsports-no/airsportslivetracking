@@ -629,6 +629,7 @@ def create_tracker_in_traccar(sender, instance: Contestant, **kwargs):
         and instance.tracker_device_id
         and len(instance.tracker_device_id) > 0
         and instance.tracking_device == TRACKING_DEVICE
+        and not instance.is_test_flight  # nobody sends positions for a generated flight
     ):
         traccar = get_traccar_instance()
         traccar.get_or_create_device(instance.tracker_device_id, instance.tracker_device_id)
@@ -649,7 +650,6 @@ def register_personal_tracker(sender, instance: Person, **kwargs):
         except ObjectDoesNotExist:
             original_tracking_id = None
             simulator_original_tracking_id = None
-        traccar = get_traccar_instance()
         app_random_string = "SHOULD_NOT_BE_HERE"
         simulator_random_string = "SHOULD_NOT_BE_HERE"
         existing = True
@@ -663,28 +663,30 @@ def register_personal_tracker(sender, instance: Person, **kwargs):
         instance.app_tracking_id = app_random_string
         instance.simulator_tracking_id = simulator_random_string
         logger.debug(f"Assigned random string {instance.app_tracking_id} to person {instance}")
-        device, created = traccar.get_or_create_device(str(instance), instance.app_tracking_id)
-        logger.debug(f"Traccar device {device} was created: {created}")
-        if created and original_tracking_id is not None and original_tracking_id != instance.app_tracking_id:
-            original_device = traccar.get_device(original_tracking_id)
-            if original_device is not None:
-                logger.debug(f"Clearing original device {original_device}")
-                traccar.delete_device(original_device["id"])
-        device, created = traccar.get_or_create_device(str(instance) + " simulator", instance.simulator_tracking_id)
-        logger.debug(f"Traccar device {device} was created: {created}")
-        if (
-            created
-            and simulator_original_tracking_id is not None
-            and simulator_original_tracking_id != instance.simulator_tracking_id
-        ):
-            original_device = traccar.get_device(simulator_original_tracking_id)
-            if original_device is not None:
-                logger.debug(f"Clearing original device {original_device}")
-                traccar.delete_device(original_device["id"])
+        if not instance.is_test_flight_person:  # nobody sends positions for a test pilot: no devices
+            traccar = get_traccar_instance()
+            device, created = traccar.get_or_create_device(str(instance), instance.app_tracking_id)
+            logger.debug(f"Traccar device {device} was created: {created}")
+            if created and original_tracking_id is not None and original_tracking_id != instance.app_tracking_id:
+                original_device = traccar.get_device(original_tracking_id)
+                if original_device is not None:
+                    logger.debug(f"Clearing original device {original_device}")
+                    traccar.delete_device(original_device["id"])
+            device, created = traccar.get_or_create_device(str(instance) + " simulator", instance.simulator_tracking_id)
+            logger.debug(f"Traccar device {device} was created: {created}")
+            if (
+                created
+                and simulator_original_tracking_id is not None
+                and simulator_original_tracking_id != instance.simulator_tracking_id
+            ):
+                original_device = traccar.get_device(simulator_original_tracking_id)
+                if original_device is not None:
+                    logger.debug(f"Clearing original device {original_device}")
+                    traccar.delete_device(original_device["id"])
     else:
         original = Person.objects.get(pk=instance.pk)
         # Update traccar device names
-        if str(original) != str(instance):
+        if str(original) != str(instance) and not instance.is_test_flight_person:
             traccar = get_traccar_instance()
             traccar.update_device_name(str(instance), instance.app_tracking_id)
             traccar.update_device_name(str(instance) + " simulator", instance.simulator_tracking_id)
@@ -698,6 +700,8 @@ def register_personal_tracker(sender, instance: Person, **kwargs):
 
 @receiver(pre_delete, sender=Person)
 def delete_personal_tracker(sender, instance: Person, **kwargs):
+    if instance.is_test_flight_person:
+        return  # it never had devices (the service removes those of older test pilots, best effort)
     if instance.app_tracking_id is not None:
         traccar = get_traccar_instance()
         original_device = traccar.get_device(instance.app_tracking_id)
