@@ -751,3 +751,103 @@ export async function duplicateNavigationTask(
   }
   return response.json();
 }
+
+// --- Test flights (display.services.test_flights) ---
+
+export interface TestFlightParameter {
+  name: string;
+  label: string;
+  type: string;
+  default: string | number | boolean | null;
+  choices?: string[];
+  unit?: string;
+  help?: string;
+}
+
+export interface TestFlightErrorDefinition {
+  key: string;
+  label: string;
+  description: string;
+  parameters: TestFlightParameter[];
+}
+
+export type TestFlightState = 'queued' | 'calculator_running' | 'scored';
+
+export interface TestFlightStatus {
+  kind: string;
+  contestant_id: number;
+  contestant_number: number;
+  name: string;
+  state: TestFlightState;
+  score: number | null;
+  takeoff_time?: string | null;
+}
+
+export interface TestFlightsInfo {
+  family: string;
+  errors: TestFlightErrorDefinition[];
+  gates: { timed: string[]; gates: string[]; points: string[] };
+  defaults: { start_time: string; start_time_note?: string | null; air_speed: number };
+  flights: TestFlightStatus[];
+}
+
+export interface TestFlightsRequest {
+  perfect: boolean;
+  with_errors: boolean;
+  errors: Record<string, string | number | boolean | null>[];
+  start_time: string | null;
+  air_speed: number | null;
+}
+
+export interface TestFlightsCreated {
+  seed: number;
+  start_time: string;
+  start_time_requested?: string | null;
+  air_speed: number;
+  notes: string[];
+  flights: {
+    kind: string;
+    contestant_id: number;
+    contestant_number: number;
+    name: string;
+    choices: string[];
+    notes: string[];
+    declaration_created?: boolean;
+  }[];
+  status: TestFlightStatus[];
+}
+
+export async function fetchTestFlights(contestId: number, navigationTaskId: number): Promise<TestFlightsInfo> {
+  const url = reverse('navigationtasks-test-flights', contestId, navigationTaskId);
+  const response = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!response.ok) {
+    const errorMessages = await getErrorMessages(response);
+    throw new Error(`Failed to load the test flights: ${errorMessages}`);
+  }
+  return response.json();
+}
+
+/** Rejects with the server's own `detail` as the message (it says what is wrong with the request). */
+export async function createTestFlights(
+  contestId: number,
+  navigationTaskId: number,
+  payload: TestFlightsRequest
+): Promise<TestFlightsCreated> {
+  const url = reverse('navigationtasks-test-flights', contestId, navigationTaskId);
+  const response = await fetch(url, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(payload) });
+  if (!response.ok) {
+    const errorMessages = await getErrorMessages(response);
+    throw new Error(Array.isArray(errorMessages) ? errorMessages.join(' ') : errorMessages);
+  }
+  return response.json();
+}
+
+export async function removeTestFlights(contestId: number, navigationTaskId: number): Promise<{ deleted: number }> {
+  const url = reverse('navigationtasks-test-flights', contestId, navigationTaskId);
+  const response = await fetch(url, { method: 'DELETE', headers: getAuthHeaders() });
+  if (!response.ok) {
+    const errorMessages = await getErrorMessages(response);
+    throw new Error(`Failed to remove the test flights: ${errorMessages}`);
+  }
+  return response.json();
+}

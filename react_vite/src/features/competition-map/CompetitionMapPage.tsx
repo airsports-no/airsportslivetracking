@@ -737,6 +737,7 @@ export default function CompetitionMapPage() {
             is_active_flight: hasStarted && !hasFinished,
             is_receiving_data: isReceivingData,
             progress: progress,
+            is_test_flight: c.is_test_flight,
           };
         });
       }
@@ -795,6 +796,7 @@ export default function CompetitionMapPage() {
             expectedBy: expectedBy,
             is_active_flight: isActiveFlight,
             is_receiving_data: isReceivingData,
+            is_test_flight: c.is_test_flight,
             // The route's progress runs from the starting line to the finish line: past it the bar is gone, though the
             // calculator goes on until the finished-by time. A poker run counts cards instead, which end the flight.
             progress: c.contestanttrack?.passed_finish_gate && !poker ? undefined : (c.progress ?? c.contestanttrack?.progress),
@@ -1096,6 +1098,7 @@ export default function CompetitionMapPage() {
                               />
                               <span className="label-text text-[10px] truncate">
                                   #{c.contestant_number} {c.team?.crew?.member1?.first_name} {c.team?.crew?.member1?.last_name}
+                                  {c.is_test_flight && <span className="badge badge-warning badge-xs ml-1 align-middle">Test flight</span>}
                               </span>
                           </label>
                       </li>

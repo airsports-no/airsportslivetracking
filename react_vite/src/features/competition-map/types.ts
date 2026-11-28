@@ -181,6 +181,8 @@ export interface Contestant {
   team: Team;
   contestanttrack: ContestantTrackSummary;
   contestant_number: number;
+  /** A generated test flight (display.services.test_flights): labelled where contestants are listed. */
+  is_test_flight?: boolean;
   track_version: number;
   score_version: number;
   air_speed: number;

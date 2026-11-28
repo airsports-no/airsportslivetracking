@@ -13,6 +13,7 @@ import DuplicateTaskModal, { DuplicateTaskModalHandle } from './DuplicateTaskMod
 import FlightOrderConfigurationModal, { FlightOrderConfigurationModalHandle } from './FlightOrderConfigurationModal';
 import GenerateNavigationMapModal, { GenerateNavigationMapModalHandle } from './GenerateNavigationMapModal';
 import GenerateSpeedMapsModal, { GenerateSpeedMapsModalHandle } from './GenerateSpeedMapsModal';
+import TestFlightsModal, { TestFlightsModalHandle } from './TestFlightsModal';
 import UpdateTaskDetailsModal from './UpdateTaskDetailsModal';
 
 interface TaskManagementMenuProps {
@@ -39,6 +40,7 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
   const flightOrderConfigModalRef = useRef<FlightOrderConfigurationModalHandle>(null);
   const generateMapModalRef = useRef<GenerateNavigationMapModalHandle>(null);
   const speedMapsModalRef = useRef<GenerateSpeedMapsModalHandle>(null);
+  const testFlightsModalRef = useRef<TestFlightsModalHandle>(null);
   const addContestantModalRef = useRef<ContestantFormModalHandle>(null);
   const batchUpdateModalRef = useRef<HTMLDialogElement>(null);
   const duplicateModalRef = useRef<DuplicateTaskModalHandle>(null);
@@ -141,6 +143,11 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
             Clear contestants
           </button>
         </li>
+        <li>
+          <button type="button" onClick={() => testFlightsModalRef.current?.open()} className="w-full text-left">
+            Test flights…
+          </button>
+        </li>
         {task.editable_route && (
           <>
             <li className="menu-title">
@@ -220,6 +227,7 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
       {deleting && <BusyOverlay message={`Deleting “${task.name}”…`} />}
       {reloadingRoute && <BusyOverlay message="Reloading the route…" detail="The task's route is rebuilt from the editable route." />}
       {removingContestants && <BusyOverlay message="Removing all contestants…" detail="This can take a while when they have flown a lot." />}
+      <TestFlightsModal ref={testFlightsModalRef} contestId={contestId} navigationTaskId={navigationTaskId} onChanged={onRefresh} />
       <GenerateNavigationMapModal ref={generateMapModalRef} contestId={contestId} navigationTaskId={navigationTaskId} />
       <GenerateSpeedMapsModal
         ref={speedMapsModalRef}

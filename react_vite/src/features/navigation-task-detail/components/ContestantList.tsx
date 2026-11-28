@@ -6,6 +6,7 @@ import { formatDateHeadingInZone, formatDateKeyInZone, formatTimeInZone, formatW
 import ContestantActionsMenu from './ContestantActionsMenu';
 import ContestantFormModal, { ContestantFormModalHandle } from './ContestantFormModal';
 import SimulatorBadge from '../../../components/common/SimulatorBadge';
+import TestFlightBadge from '../../../components/common/TestFlightBadge';
 
 const TeamDisplayLabel: React.FC<{ team: TeamDisplay; missingDeclaration?: boolean; declarationErrors?: string[]; onClick: () => void }> = ({
   team,
@@ -193,6 +194,7 @@ const ContestantList: React.FC<ContestantListProps> = ({
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="badge badge-neutral font-mono font-bold shrink-0">#{contestant.contestant_number}</span>
                         <SimulatorBadge isSimulator={contestant.is_simulator_flight} blockedPositionsAt={contestant.blocked_positions_at} mockPositionsAt={contestant.mock_positions_at} />
+                        <TestFlightBadge isTestFlight={contestant.is_test_flight} />
                         <span className="font-bold text-lg break-words leading-tight">
                           <TeamDisplayLabel
                             team={contestant.team}
@@ -301,6 +303,7 @@ const ContestantList: React.FC<ContestantListProps> = ({
                     <td className="font-bold text-base-content/70">
                       {contestant.contestant_number}{' '}
                       <SimulatorBadge isSimulator={contestant.is_simulator_flight} blockedPositionsAt={contestant.blocked_positions_at} mockPositionsAt={contestant.mock_positions_at} />
+                        <TestFlightBadge isTestFlight={contestant.is_test_flight} />
                     </td>
                     <td className="whitespace-nowrap font-medium">
                       <TeamDisplayLabel

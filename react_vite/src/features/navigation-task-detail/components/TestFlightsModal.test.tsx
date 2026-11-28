@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import React, { act, createRef } from 'react';
+import { createRoot, Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import TestFlightsModal, { TestFlightsModalHandle } from './TestFlightsModal';
+
+const api = vi.hoisted(() => ({
+  fetchTestFlights: vi.fn(),
+  createTestFlights: vi.fn(),
+  removeTestFlights: vi.fn(),
+}));
+vi.mock('../api', () => api);
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+const info = (overrides: Record<string, unknown> = {}) => ({
+  family: 'gate_timed',
+  errors: [
+    {
+      key: 'time_offset',
+      label: 'Late or early at a gate',
+      description: 'Crosses the gate late.',
+      parameters: [
+        { name: 'gate', label: 'Gate', type: 'gate', default: 'SP', choices: ['SP', 'TP1'] },
+        { name: 'seconds', label: 'Seconds late', type: 'seconds', default: 30, unit: 's' },
+      ],
+    },
+  ],
+  gates: { timed: ['SP'], gates: ['SP'], points: [] },
+  defaults: { start_time: '2026-05-01T08:00:00Z', start_time_note: 'Moved to the past.', air_speed: 70 },
+  flights: [],
+  ...overrides,
+});
+
+describe('TestFlightsModal', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const handle = createRef<TestFlightsModalHandle>();
+  const onChanged = vi.fn();
+
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    };
+    api.fetchTestFlights.mockReset().mockResolvedValue(info());
+    api.createTestFlights.mockReset().mockResolvedValue({
+      seed: 1,
+      start_time: '2026-05-01T08:00:00Z',
+      air_speed: 70,
+      notes: ['The start time was moved.'],
+      flights: [{ kind: 'perfect', contestant_id: 5, contestant_number: 99, name: 'Test Perfect', choices: ['Flies perfectly'], notes: ['A note'] }],
+      status: [{ kind: 'perfect', contestant_id: 5, contestant_number: 99, name: 'Test Perfect', state: 'queued', score: null }],
+    });
+    api.removeTestFlights.mockReset().mockResolvedValue({ deleted: 1 });
+    onChanged.mockReset();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root.render(<TestFlightsModal ref={handle} contestId={7} navigationTaskId={9} onChanged={onChanged} />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const open = async () => {
+    await act(async () => {
+      handle.current!.open();
+    });
+  };
+  const button = (text: string) =>
+    Array.from(container.querySelectorAll('button')).find((element) => element.textContent?.trim().startsWith(text))!;
+  const checkbox = (label: string) =>
+    Array.from(container.querySelectorAll('label'))
+      .find((element) => element.textContent?.includes(label))!
+      .querySelector('input') as HTMLInputElement;
+  const click = async (element: HTMLElement) => {
+    await act(async () => {
+      element.click();
+    });
+  };
+
+  it('shows the notice and the loaded defaults', async () => {
+    await open();
+    expect(api.fetchTestFlights).toHaveBeenCalledWith(7, 9);
+    expect(container.textContent).toContain('scored like any other contestant');
+    expect(container.textContent).toContain('replaces the existing ones');
+    expect(container.textContent).toContain('Moved to the past.');
+    expect((container.querySelector('input[type="number"]') as HTMLInputElement).value).toBe('70');
+  });
+
+  it('shows why loading failed', async () => {
+    api.fetchTestFlights.mockRejectedValue(new Error('Failed to load the test flights: nope'));
+    await open();
+    expect(container.textContent).toContain('nope');
+  });
+
+  it('lists the errors of the task with their description when the flight with errors is ticked', async () => {
+    await open();
+    await click(checkbox('A flight with errors'));
+    expect(container.querySelectorAll('[data-testid="error-row"]')).toHaveLength(1);
+    expect(container.textContent).toContain('Late or early at a gate');
+    expect(container.textContent).toContain('Crosses the gate late.');
+    const seconds = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))[0];
+    expect(seconds.value).toBe('30');
+  });
+
+  it('disables the flight with errors when the task has none, and says so', async () => {
+    api.fetchTestFlights.mockResolvedValue(info({ errors: [] }));
+    await open();
+    expect(checkbox('A flight with errors').disabled).toBe(true);
+    expect(container.textContent).toContain('no errors to choose from');
+  });
+
+  it('will not create anything when no flight is ticked', async () => {
+    await open();
+    await click(checkbox('A flight without errors'));
+    expect((button('Create test flights') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('posts the chosen flights and shows what was created', async () => {
+    await open();
+    await click(checkbox('A flight with errors'));
+    await click(button('Create test flights'));
+    expect(api.createTestFlights).toHaveBeenCalledWith(7, 9, {
+      perfect: true,
+      with_errors: true,
+      errors: [{ key: 'time_offset', gate: 'SP', seconds: 30 }],
+      start_time: expect.any(String),
+      air_speed: 70,
+    });
+    expect(container.textContent).toContain('Flies perfectly');
+    expect(container.textContent).toContain('The start time was moved.');
+    expect(container.textContent).toContain('Waiting to be scored');
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('shows the detail of a refused request', async () => {
+    api.createTestFlights.mockRejectedValue(new Error('Choose at least one error.'));
+    await open();
+    await click(button('Create test flights'));
+    expect(container.textContent).toContain('Choose at least one error.');
+  });
+
+  it('removes the existing flights only after a confirmation', async () => {
+    api.fetchTestFlights.mockResolvedValue(
+      info({ flights: [{ kind: 'perfect', contestant_id: 5, contestant_number: 99, name: 'Test Perfect', state: 'scored', score: 0 }] })
+    );
+    await open();
+    expect(container.textContent).toContain('Scored: 0');
+    await click(button('Remove test flights'));
+    expect(api.removeTestFlights).not.toHaveBeenCalled();
+    await click(button('Yes, remove'));
+    expect(api.removeTestFlights).toHaveBeenCalledWith(7, 9);
+    expect(onChanged).toHaveBeenCalled();
+    expect(container.textContent).toContain('There are no test flights');
+  });
+});

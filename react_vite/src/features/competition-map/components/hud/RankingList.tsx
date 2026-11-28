@@ -14,6 +14,8 @@ export interface RankingRow {
     is_active_flight?: boolean;
     is_receiving_data?: boolean;
     progress?: number;
+    /** A generated test flight: marked, as it is scored with the others. */
+    is_test_flight?: boolean;
 }
 
 interface Props {
@@ -94,6 +96,9 @@ export default function RankingList({ rows, selectedId, onSelect, dividerIndex =
                             <span className="min-w-0">
                                 <span className="flex items-center gap-1.5">
                                     <span className="truncate font-semibold text-sm">{r.name}</span>
+                                    {r.is_test_flight && (
+                                        <span className="badge badge-warning badge-xs flex-none" title="A generated test flight, not a real contestant">Test flight</span>
+                                    )}
                                     {r.is_receiving_data && (
                                         <span className="w-1.5 h-1.5 rounded-full flex-none" style={{ background: 'var(--hud-ok)' }} title="Receiving positions now" />
                                     )}

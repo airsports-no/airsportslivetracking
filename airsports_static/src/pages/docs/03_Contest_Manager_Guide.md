@@ -99,6 +99,21 @@ Mistakes happen. If a pilot flies a task but later it is discovered that the win
 2.  Adjust the task parameters (e.g., update the Wind Speed).
 3.  Click **"Recalculate"**. The system re-processes the entire raw GPS track against the new rules without requiring a re-flight.
 
+### Test flights
+Before the day, you can see how a task will be scored without anybody flying it. Open the task, **Manage → Test flights…**, and ASLT makes up flights along the task's route and scores them like real ones:
+*   **A flight without errors:** flies the task perfectly, so you can see what a clean score looks like.
+*   **A flight with errors:** makes the errors you choose, for example one gate crossed 30 seconds late, a gate missed or a circle flown too wide. Pick the error type, fill in its values (which gate, how many seconds or metres) and add as many errors as you like. Which errors there are to choose from depends on the type of task; a few types have none, and then only the flight without errors can be made.
+
+Tick what you want, set the start time and air speed if the suggestions do not suit, and press **Create test flights**. The window lists what each flight does, and below it the flights show as *Waiting to be scored*, *Being scored* and *Scored* with their score. The window refreshes this by itself while it is open. If the task starts in the future, the flights are placed a few hours back in time so that they can be scored, and the window says so.
+
+The test flights are marked **Test flight** in the contestant list of the task and in the live map's lists.
+
+Things to know:
+*   A test flight is scored like any other contestant. In tasks where the scores are relative to the best flight, test flights change the other pilots' scores until they are removed.
+*   Test flights do not count against the contest's contestant limit.
+*   Creating test flights again replaces the ones that are there.
+*   Remove them when you are done: **Manage → Test flights… → Remove test flights**, and confirm.
+
 ### Calculation Delay
 To prevent "Live Cheating" (where a crew on the ground could watch a rival's track), you can set a **Calculation Delay**. 
 *   A 30-minute delay means the public map and leaderboard only show data that is 30 minutes old.
