@@ -5,7 +5,7 @@ import { Route } from "../../../types";
 import { MoreVertical, Plus, Copy, Shield, Trash2, TriangleAlert } from "lucide-react";
 import { fetchEditableRoutes, fetchTaskSubtypeCatalog, TaskCompatibilitySubtype } from "../api";
 import { COARSE_FAMILY_BADGE_CLASS, COARSE_FAMILY_LABELS, COARSE_FAMILY_ORDER, isTaskSubtypeVisible } from "../taskTemplates";
-import { buildRouteTags, filterControlsShown, routeMatchesTaskFilter, RouteTagGroup, TaskFilterMode, taskTypeKeysInUse, unmetRequirementsTooltip } from "../routeTags";
+import { buildRouteTags, filterControlsShown, routeMatchesTaskFilter, RouteTagGroup, suitsLine, TaskFilterMode, taskTypeKeysInUse, unmetRequirementsTooltip } from "../routeTags";
 import { reverse, generatePath } from "../../../urls";
 import routes from "../../../routes.json";
 import NavigationTaskCreationFlow from "../../contest-management/components/NavigationTaskCreationFlow";
@@ -23,34 +23,25 @@ const EditableRouteTile: React.FC<{
     const titleClassName = "card-title text-base sm:text-lg leading-tight line-clamp-2 hover:underline break-words";
     const badgeClassName = "badge badge-sm badge-outline";
 
-    // Never show a CIMA type the viewer doesn't have access to, even if the route happens to support it. Collapsed to
-    // coarse families (at most 6) so the card shows a handful of short chips; the specific task types are in each
-    // chip's tooltip.
+    // Never show a CIMA type the viewer doesn't have access to, even if the route happens to support it. "Made for"
+    // names the task types the author chose (coloured by family); what the route merely suits is one muted line.
     const tags = buildRouteTags(route, subtypeByKey, visibleSubtypeKeys, COARSE_FAMILY_ORDER);
-    const chipLabel = (group: RouteTagGroup) => COARSE_FAMILY_LABELS[group.family] ?? group.family;
-    const renderChip = (group: RouteTagGroup, quiet: boolean) => {
+    const familyLabel = (family: string) => COARSE_FAMILY_LABELS[family] ?? family;
+    const suits = suitsLine(tags, familyLabel);
+    const renderChip = (group: RouteTagGroup) => {
         const unmet = group.unmetNames.length > 0;
-        const tooltip = unmet
-            ? [group.subtypeNames.join(', '), ...group.unmetNames.map(unmetRequirementsTooltip)].join('. ')
-            : group.subtypeNames.join(', ');
+        const tooltip = unmet ? group.unmetNames.map(unmetRequirementsTooltip).join('. ') : group.subtypeNames.join(', ');
         return (
             <div
-                key={`${quiet ? "also" : "made"}-${group.family}`}
-                className={quiet ? "badge badge-xs badge-outline badge-ghost" : `badge badge-sm gap-1 ${COARSE_FAMILY_BADGE_CLASS[group.family] ?? 'badge-ghost'}`}
+                key={`made-${group.subtypeNames.join('|')}`}
+                className={`badge badge-sm gap-1 max-w-full ${COARSE_FAMILY_BADGE_CLASS[group.family] ?? 'badge-ghost'}`}
                 title={tooltip}
             >
-                {unmet && <TriangleAlert size={12} aria-label="Not yet compatible" />}
-                {chipLabel(group)}
+                {unmet && <TriangleAlert size={12} aria-label="Not yet compatible" className="shrink-0" />}
+                <span className="truncate">{group.subtypeNames.join(', ')}</span>
             </div>
         );
     };
-    const renderRow = (label: string, groups: RouteTagGroup[], quiet: boolean) =>
-        groups.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5" data-testid={`tags-${label}`}>
-                <span className={quiet ? "text-[10px] text-base-content/60" : "text-xs text-base-content/70"}>{label}</span>
-                {groups.map((group) => renderChip(group, quiet))}
-            </div>
-        );
 
     return (
         <div className={`card shadow-xl border border-base-300 overflow-hidden h-[300px] ${hasThumbnail ? "image-full bg-base-300" : "bg-base-200"}`}>
@@ -120,9 +111,23 @@ const EditableRouteTile: React.FC<{
                     </div>
 
                     <div className="space-y-1">
-                        {renderRow("Made for", tags.madeFor, false)}
-                        {renderRow("Also suitable for", tags.alsoSuitable, true)}
-                        {renderRow("Suitable for", tags.suitable, false)}
+                        {tags.madeFor.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5" data-testid="tags-Made for">
+                                <span className="text-xs text-base-content/70">Made for</span>
+                                {tags.madeFor.map(renderChip)}
+                            </div>
+                        )}
+                        {suits && (
+                            <p
+                                tabIndex={0}
+                                title={suits.full}
+                                aria-label={suits.full}
+                                data-testid="tags-suits"
+                                className="text-xs text-base-content/60 truncate focus:whitespace-normal focus:overflow-visible focus:outline focus:outline-1 focus:outline-base-content/30 rounded"
+                            >
+                                {suits.text}
+                            </p>
+                        )}
                     </div>
 
                     <div className="flex gap-2">

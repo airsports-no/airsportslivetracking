@@ -9,19 +9,25 @@ export interface RouteTagSource {
 export interface TagSubtype {
   coarse_family: string;
   display_name: string;
+  // 'CIMA' for a catalogue type; anything else (or absent) is a legacy type, whose name is its family.
+  group?: string;
 }
 
 export interface RouteTagGroup {
+  // The coarse family: gives the colour, and is what the "also suits" line names.
   family: string;
+  // For a made-for chip: the one task type the author chose (its display name). For the "also suits" families: the
+  // names of the types of the family the route suits, for the tooltip.
   subtypeNames: string[];
   // The names in this chip that the route does not meet the requirements of yet.
   unmetNames: string[];
 }
 
 export interface RouteTags {
-  // The families of the types the author made the route for.
+  // One entry per task type the author made the route for, named by the type itself (not its family).
   madeFor: RouteTagGroup[];
-  // The other families the route's content suits. Empty when the route has no intent.
+  // The families of the other types the route's content suits, i.e. not the made-for types themselves, and not a family
+  // that a legacy made-for chip already names. Empty when the route has no intent.
   alsoSuitable: RouteTagGroup[];
   // What the route suits when it has no intent (shown as "Suitable for"). Empty when it has one.
   suitable: RouteTagGroup[];
@@ -75,12 +81,43 @@ export const buildRouteTags = (
   if (intended.length === 0) {
     return { madeFor: [], alsoSuitable: [], suitable: sortFamilies(groupByFamily(compatible, subtypeByKey, null), orderedFamilies) };
   }
-  const madeFor = sortFamilies(groupByFamily(intended, subtypeByKey, compatibleSet), orderedFamilies);
-  const madeForFamilies = new Set(madeFor.map((group) => group.family));
-  const alsoSuitable = sortFamilies(groupByFamily(compatible, subtypeByKey, null), orderedFamilies).filter(
-    (group) => !madeForFamilies.has(group.family),
+  // One chip per chosen type: a CIMA type's coarse family is often another family's name (2.A3 is Precision), so
+  // naming the family would claim a task the author did not choose.
+  const madeFor = sortFamilies(
+    intended.flatMap((key) => {
+      const subtype = subtypeByKey[key];
+      if (!subtype) return [];
+      return [{ family: subtype.coarse_family, subtypeNames: [subtype.display_name], unmetNames: compatibleSet.has(key) ? [] : [subtype.display_name] }];
+    }),
+    orderedFamilies,
   );
+  // A legacy type is named like its family, so its family is not "also" suitable merely for that reason. A catalogue
+  // type does not name its family, so its family is listed when the route suits another type of it.
+  const intendedKeys = new Set(intended);
+  const legacyMadeForFamilies = new Set(
+    intended.filter((key) => subtypeByKey[key] && subtypeByKey[key].group !== 'CIMA').map((key) => subtypeByKey[key].coarse_family),
+  );
+  const alsoSuitable = sortFamilies(
+    groupByFamily(compatible.filter((key) => !intendedKeys.has(key)), subtypeByKey, null),
+    orderedFamilies,
+  ).filter((group) => !legacyMadeForFamilies.has(group.family));
   return { madeFor, alsoSuitable, suitable: [] };
+};
+
+// The one muted line under the made-for chips: "Also suits Precision, ANR Corridor, Air Sports Race +2" ("Suits ..."
+// when the route has no intent). [text] shows at most [maxShown] families; [full] lists them all, for the tooltip.
+export const suitsLine = (
+  tags: RouteTags,
+  familyLabel: (family: string) => string,
+  maxShown = 3,
+): { text: string; full: string } | null => {
+  const groups = tags.madeFor.length > 0 ? tags.alsoSuitable : tags.suitable;
+  if (groups.length === 0) return null;
+  const prefix = tags.madeFor.length > 0 ? 'Also suits' : 'Suits';
+  const labels = groups.map((group) => familyLabel(group.family));
+  const shown = labels.slice(0, maxShown).join(', ');
+  const rest = labels.length - maxShown;
+  return { text: `${prefix} ${shown}${rest > 0 ? ` +${rest}` : ''}`, full: `${prefix} ${labels.join(', ')}` };
 };
 
 export const routeMatchesTaskFilter = (route: RouteTagSource, taskTypeKey: string, mode: TaskFilterMode): boolean => {

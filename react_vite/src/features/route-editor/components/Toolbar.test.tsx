@@ -117,3 +117,44 @@ describe('toolbar hidden gate tool', () => {
   });
 });
 
+
+describe('toolbar more menu', () => {
+  it('keeps the wizard visible and the gate widths under More', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const openWizard = vi.fn();
+    const openGateWidths = vi.fn();
+    act(() => {
+      root.render(
+        <Toolbar
+          mode="view"
+          setMode={() => {}}
+          setTempGatePoint={() => {}}
+          setTempPolygonPoints={() => {}}
+          onSelect={() => {}}
+          openWizard={openWizard}
+          openGateWidths={openGateWidths}
+          canUndo={false}
+          canRedo={false}
+          onUndo={() => {}}
+          onRedo={() => {}}
+        />,
+      );
+    });
+    expect(container.querySelector('button[aria-label="More actions"]')).not.toBeNull();
+    for (const name of ['Backbone', 'Catalogue', 'Hidden gate', 'Photo', 'Zone', 'Landing', 'Take-off']) {
+      expect(container.querySelector(`button[aria-label="${name}"]`)).not.toBeNull();
+    }
+    const item = (name: string) => Array.from(container.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent?.trim() === name) as HTMLButtonElement;
+    act(() => item('Gate widths').click());
+    expect(openGateWidths).toHaveBeenCalledTimes(1);
+    expect(item('Task Wizard')).toBeUndefined();
+    const wizard = Array.from(container.querySelectorAll('button')).find((el) => el.textContent === 'Task Wizard') as HTMLButtonElement;
+    expect(wizard.className).toContain('btn-primary');
+    act(() => wizard.click());
+    expect(openWizard).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    container.remove();
+  });
+});

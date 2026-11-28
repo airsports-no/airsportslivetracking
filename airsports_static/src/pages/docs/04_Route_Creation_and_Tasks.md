@@ -21,7 +21,7 @@ ASLT includes a built-in, browser-based route editor.
 ### Starting a Route
 A new route opens with the question **What is this route for?** Choose a task and the **Task Route Guide** opens on it. It lists what the route needs for that task, with a button on each step that starts the tool that places it. When you place the last element of a step with a fixed number of elements, the guide moves to the next step. A step that places a single thing, such as the landing area of 2.B3 or a gate line, ends by itself when you have drawn it. For any other step without a fixed number, press **Done, next step** when you have placed enough. You can close the guide, reopen it with **Task Wizard** in the toolbar, or change the task there; closing it never changes the route. If you would rather work without help, choose **Build without a guide**.
 
-The task you choose is saved as what the route is **made for**. The route list shows it as **Made for**, and shows other tasks the route's content happens to meet as **Also suitable for**. You can also tick task types in the route settings. The list can be filtered by either (**Match routes by**: *Made for* or *Suitable for*).
+The task you choose is saved as what the route is **made for**. The route list shows that exact task as a **Made for** chip (for example *2.A3 Contract navigation*), and one grey line beneath it, **Also suits**, names the other kinds of task the route's content happens to meet. A route without a chosen task shows only that line (**Suits**). You can also tick task types in the route settings. The list can be filtered by either (**Match routes by**: *Made for* or *Suitable for*).
 
 ### Route Markers and Special Points
 The editor supports various markers to enrich the navigation task:
@@ -37,6 +37,7 @@ The editor supports various markers to enrich the navigation task:
 ### Modes, Select and Undo
 *   **Select** is the normal mode: click a point to select it and drag it to move it. In every placing mode (waypoints, hidden gate, photos, zones, gates, and the guide's tools) a banner over the map says what a click does. Press **Esc**, or the stop button in the banner, to return to Select. Esc is ignored while a text field (such as the route name) has focus: then choose **Select** in the toolbar or use the banner's stop button.
 *   **Undo and redo** are in the toolbar (Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y). A drag is one step.
+*   **More** in the toolbar holds the occasional actions, such as **Gate widths**. On narrower screens the placing tools show only their icons (hover for the name).
 *   **Adding a waypoint to a leg:** drag the blue dot in the middle of a straight leg. Pressing it without dragging does nothing.
 
 ### What Happens When a Leg Changes

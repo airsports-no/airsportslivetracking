@@ -215,22 +215,6 @@ const NavigationTaskDetailPage: React.FC = () => {
         </div>
       )}
 
-      {task.scoring_explanation && (
-        <ScoringExplanationCard
-          className="mb-6"
-          explanation={task.scoring_explanation}
-          footer={
-            <Link
-              to={generatePath('SCORECARD_EDITOR', { contestId: contestId!, navigationTaskId: navigationTaskId! })}
-              className="link link-primary inline-flex items-center gap-1"
-            >
-              <ClipboardList size={14} />
-              {canManage ? 'Open the scorecard to change how the task is scored' : 'See the scorecard'}
-            </Link>
-          }
-        />
-      )}
-
       <div className="divider" />
 
       <h2 className="text-xl font-bold mb-4">Contestants ({task.contestant_set.length})</h2>
@@ -252,6 +236,23 @@ const NavigationTaskDetailPage: React.FC = () => {
           contestId={Number(contestId)}
           navigationTaskId={Number(navigationTaskId)}
           onAdded={load}
+        />
+      )}
+
+      {task.scoring_explanation && (
+        <ScoringExplanationCard
+          className="mt-8"
+          collapsible
+          explanation={task.scoring_explanation}
+          footer={
+            <Link
+              to={generatePath('SCORECARD_EDITOR', { contestId: contestId!, navigationTaskId: navigationTaskId! })}
+              className="link link-primary inline-flex items-center gap-1"
+            >
+              <ClipboardList size={14} />
+              {canManage ? 'Open the scorecard to change how the task is scored' : 'See the scorecard'}
+            </Link>
+          }
         />
       )}
     </div>
