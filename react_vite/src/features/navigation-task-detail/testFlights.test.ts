@@ -110,11 +110,16 @@ describe('stateLabel and anyUnscored', () => {
     expect(stateLabel('calculator_running', null)).toBe('Being scored');
     expect(stateLabel('scored', 12)).toBe('Scored: 12');
     expect(stateLabel('scored', null)).toBe('Scored');
+    expect(stateLabel('failed', null)).toBe('Could not be scored');
   });
   it('is waiting while any flight is not scored', () => {
     expect(anyUnscored([{ state: 'scored' }, { state: 'queued' }])).toBe(true);
     expect(anyUnscored([{ state: 'scored' }])).toBe(false);
     expect(anyUnscored([])).toBe(false);
+  });
+  it('does not wait for a failed flight', () => {
+    expect(anyUnscored([{ state: 'scored' }, { state: 'failed' }])).toBe(false);
+    expect(anyUnscored([{ state: 'failed' }, { state: 'calculator_running' }])).toBe(true);
   });
 });
 

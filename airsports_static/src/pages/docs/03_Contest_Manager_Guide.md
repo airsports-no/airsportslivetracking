@@ -104,7 +104,7 @@ Before the day, you can see how a task will be scored without anybody flying it.
 *   **A flight without errors:** flies the task perfectly, so you can see what a clean score looks like.
 *   **A flight with errors:** makes the errors you choose, for example one gate crossed 30 seconds late, a gate missed or a circle flown too wide. Pick the error type, fill in its values (which gate, how many seconds or metres) and add as many errors as you like. Which errors there are to choose from depends on the type of task; a few types have none, and then only the flight without errors can be made.
 
-Tick what you want, set the start time and air speed if the suggestions do not suit, and press **Create test flights**. The window lists what each flight does, and below it the flights show as *Waiting to be scored*, *Being scored* and *Scored* with their score. The window refreshes this by itself while it is open. If the task starts in the future, the flights are placed a few hours back in time so that they can be scored, and the window says so.
+Tick what you want, set the start time and air speed if the suggestions do not suit, and press **Create test flights**. The window lists what each flight does, and below it the flights show as *Waiting to be scored*, *Being scored*, *Scored* with their score, or *Could not be scored* with the reason under it. A flight that could not be scored can be removed, or made again, which replaces it. The window refreshes this by itself while it is open. If the task starts in the future, the flights are placed a few hours back in time so that they can be scored, and the window says so.
 
 The test flights are marked **Test flight** in the contestant list of the task and in the live map's lists.
 

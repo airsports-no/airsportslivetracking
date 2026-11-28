@@ -159,4 +159,51 @@ describe('TestFlightsModal', () => {
     expect(onChanged).toHaveBeenCalled();
     expect(container.textContent).toContain('There are no test flights');
   });
+
+  const failedFlight = {
+    kind: 'perfect',
+    contestant_id: 5,
+    contestant_number: 99,
+    name: 'Test Perfect',
+    state: 'failed',
+    score: null,
+    failure: 'The flight could not be scored (boom). Make it again.',
+  };
+
+  it('shows a failed flight with its failure and keeps removal available', async () => {
+    api.fetchTestFlights.mockResolvedValue(info({ flights: [failedFlight] }));
+    await open();
+    expect(container.textContent).toContain('Could not be scored');
+    expect(container.textContent).toContain('The flight could not be scored (boom)');
+    expect(button('Remove test flights')).toBeTruthy();
+  });
+
+  it('stops refreshing when every flight is scored or failed', async () => {
+    vi.useFakeTimers();
+    try {
+      api.fetchTestFlights.mockResolvedValue(info({ flights: [failedFlight] }));
+      await open();
+      const calls = api.fetchTestFlights.mock.calls.length;
+      await act(async () => {
+        vi.advanceTimersByTime(20000);
+      });
+      expect(api.fetchTestFlights.mock.calls.length).toBe(calls);
+      api.fetchTestFlights.mockResolvedValue(info({ flights: [{ ...failedFlight, state: 'queued', failure: null }] }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the detail of a 503 and reloads the flights that were made', async () => {
+    api.createTestFlights.mockRejectedValue(new Error('The flights were made but could not be queued.'));
+    await open();
+    api.fetchTestFlights.mockResolvedValue(info({ flights: [failedFlight] }));
+    await click(button('Create test flights'));
+    expect(container.textContent).toContain('could not be queued');
+    expect(container.textContent).toContain('Could not be scored');
+    expect(onChanged).toHaveBeenCalled();
+  });
 });

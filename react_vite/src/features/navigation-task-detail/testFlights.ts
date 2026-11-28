@@ -119,13 +119,16 @@ export function stateLabel(state: TestFlightState | string, score: number | null
       return 'Being scored';
     case 'scored':
       return score === null || score === undefined ? 'Scored' : `Scored: ${score}`;
+    case 'failed':
+      return 'Could not be scored';
     default:
       return state;
   }
 }
 
-/** Some flight is not scored yet, so the status is worth refreshing. */
-export const anyUnscored = (flights: { state: string }[]): boolean => flights.some((flight) => flight.state !== 'scored');
+/** Some flight is still waiting to be scored, so the status is worth refreshing; a failed flight is not waiting. */
+export const anyUnscored = (flights: { state: string }[]): boolean =>
+  flights.some((flight) => flight.state !== 'scored' && flight.state !== 'failed');
 
 /** An ISO instant as a datetime-local input holds it, in the browser's local time (as the neighbouring modals do). */
 export function isoToLocalInput(iso: string | null | undefined): string {

@@ -139,6 +139,14 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
         onChanged();
       } catch (err: any) {
         setCreateError(err.message || 'Failed to create the test flights');
+        // The flights may exist although they could not be queued (503): show what there is
+        try {
+          const result = await fetchTestFlights(contestId, navigationTaskId);
+          setFlights(result.flights);
+          onChanged();
+        } catch {
+          // The list stays as it was
+        }
       } finally {
         setCreating(false);
       }
@@ -387,11 +395,20 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
                 <>
                   <ul className="text-sm flex flex-col gap-1" aria-label="Existing test flights">
                     {flights.map((flight) => (
-                      <li key={flight.contestant_id} className="flex justify-between gap-2">
-                        <span>
-                          #{flight.contestant_number} {flight.name}
-                        </span>
-                        <span className="opacity-80">{stateLabel(flight.state, flight.score)}</span>
+                      <li key={flight.contestant_id}>
+                        <div className="flex justify-between gap-2">
+                          <span>
+                            #{flight.contestant_number} {flight.name}
+                          </span>
+                          <span className={flight.state === 'failed' ? 'text-error font-semibold' : 'opacity-80'}>
+                            {stateLabel(flight.state, flight.score)}
+                          </span>
+                        </div>
+                        {flight.state === 'failed' && flight.failure && (
+                          <p className="text-error text-xs" role="alert">
+                            {flight.failure}
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ul>

@@ -771,7 +771,7 @@ export interface TestFlightErrorDefinition {
   parameters: TestFlightParameter[];
 }
 
-export type TestFlightState = 'queued' | 'calculator_running' | 'scored';
+export type TestFlightState = 'queued' | 'calculator_running' | 'scored' | 'failed';
 
 export interface TestFlightStatus {
   kind: string;
@@ -780,6 +780,8 @@ export interface TestFlightStatus {
   name: string;
   state: TestFlightState;
   score: number | null;
+  /** For a failed flight: a sentence saying so */
+  failure?: string | null;
   takeoff_time?: string | null;
 }
 
