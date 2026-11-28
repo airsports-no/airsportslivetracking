@@ -16,7 +16,7 @@ function draw(points: RoutePoint[], mode: Mode = 'view') {
   const markersRef = { current: {} as { [key: string]: L.Layer } };
   const dragRef = { current: null as any };
   const selected: string[] = [];
-  const hits = createHitRegistry(map);
+  const hits = createHitRegistry(map, mode);
   drawPoints(map, points, mode, null, markersRef, dragRef, () => {}, () => {}, true, (id) => { if (id) selected.push(id); }, () => {}, () => {}, 'point', { hits });
   const areaOf = (id: string) => {
     let area: L.CircleMarker | null = null;
@@ -85,6 +85,45 @@ describe('the hit areas of the route editor points', () => {
     expect(areas).toHaveLength(2);
     areas[1].fire('click', { latlng: L.latLng(60.01, 11), containerPoint: map.latLngToContainerPoint(L.latLng(60.01, 11)), originalEvent: new MouseEvent('click') });
     expect(selected).toEqual(['g']);
+  });
+});
+
+describe('a click on the hit area of a point in a placing mode', () => {
+  const clickBeside = (mode: Mode) => {
+    const view = draw([point('a', 60, 11)], mode);
+    const onMapClick = vi.fn();
+    view.map.on('click', onMapClick);
+    const centre = view.map.latLngToContainerPoint(L.latLng(60, 11));
+    view.click(view.areaOf('a'), view.map.containerPointToLatLng(L.point(centre.x + 12, centre.y)));
+    return { ...view, onMapClick };
+  };
+
+  it('selects the waypoint, and places nothing, in the add waypoint mode', () => {
+    const { selected, onMapClick } = clickBeside('add_point');
+    expect(selected).toEqual(['a']);
+    expect(onMapClick).not.toHaveBeenCalled();
+  });
+
+  it('does not select a waypoint when adding photos: the click goes on to the map to place one', () => {
+    const { selected, onMapClick } = clickBeside('add_observation');
+    expect(selected).toEqual([]);
+    expect(onMapClick).toHaveBeenCalledTimes(1);
+    expect(onMapClick.mock.calls[0][0].latlng.lat).toBeCloseTo(60, 3);
+  });
+
+  it('selects a photo near the click in the add photo mode, even when a waypoint is nearer', () => {
+    const view = draw([point('a', 60, 11)], 'add_observation');
+    const chosen: string[] = [];
+    const centre = view.map.latLngToContainerPoint(L.latLng(60, 11));
+    view.hits.targets.push({ key: 'obs-p', kind: 'observation', latlng: view.map.containerPointToLatLng(L.point(centre.x + 10, centre.y)), select: () => chosen.push('p') });
+    view.click(view.areaOf('a'), view.map.containerPointToLatLng(L.point(centre.x + 2, centre.y)));
+    expect(chosen).toEqual(['p']);
+    expect(view.selected).toEqual([]);
+  });
+
+  it('does not select a waypoint when adding catalogue turn points or zones, which place on the map', () => {
+    expect(clickBeside('add_polygon').selected).toEqual([]);
+    expect(clickBeside('add_catalogue_turnpoint').selected).toEqual([]);
   });
 });
 

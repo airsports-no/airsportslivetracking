@@ -33,6 +33,12 @@ const moveHandle = (markersRef: React.MutableRefObject<{ [key: string]: L.Layer 
   }
 };
 
+// [lat, lng] moved by how far the pointer has moved from [from] to [to]. The pointer is not on the centre of what is
+// dragged (hit areas are larger than the marks), so a drag moves things by this and does not put them at the pointer.
+const displaced = (lat: number, lng: number, from: L.LatLng, to: L.LatLng): L.LatLng => (
+  L.latLng(lat + (to.lat - from.lat), lng + (to.lng - from.lng))
+);
+
 export default function useDragHandlers({
   mapRef,
   setRoutePoints,
@@ -49,13 +55,17 @@ export default function useDragHandlers({
   onGestureEnd,
 }: useDragHandlersProps) {
   const dragRef = useRef<any>(null);
+  // The drag callbacks live in map layers that are only redrawn when the route changes: they read the limit when the
+  // drag preview is made, not the one of the render that drew them
+  const maxObsDistRef = useRef(maxObsDist);
+  maxObsDistRef.current = maxObsDist;
 
   // Fades the hidden gates and photos that dropping the dragged point as [tentative] would remove
   // and returns the route as the drop will leave it (hidden gates gone, the curves they split joined)
   const previewRemoval = (tentative: RoutePoint[]): RoutePoint[] => {
     const drag = dragRef.current;
     if (!drag) return tentative;
-    if (!drag.preview) drag.preview = createDragPreview(markersRef, drag.initialPoints, observationMarkers, maxObsDist);
+    if (!drag.preview) drag.preview = createDragPreview(markersRef, drag.initialPoints, observationMarkers, maxObsDistRef.current);
     return (drag.preview as DragPreview).update(tentative);
   };
 
@@ -89,21 +99,26 @@ export default function useDragHandlers({
         }
 
       if (type === 'point') {
+        // The pointer is not on the centre of the point (its hit area is larger than its mark): the point and its curve
+        // controls move by how far the pointer has moved since the press, so a press off-centre moves nothing.
+        const latDiff = e.latlng.lat - startLatLng.lat;
+        const lngDiff = e.latlng.lng - startLatLng.lng;
+        const origin = initialPoints[index];
+        const moved = L.latLng(origin.lat + latDiff, origin.lng + lngDiff);
+
         // Update Marker Visual
         const group = markersRef.current[`point-${id}`] as L.FeatureGroup;
         if (group) {
           group.eachLayer(l => {
-            if (l instanceof L.CircleMarker) l.setLatLng(e.latlng);
+            if (l instanceof L.CircleMarker) l.setLatLng(moved);
           });
         }
 
         // Update Route Line Visual only for backbone route points
         if (dragRef.current.selectionType !== 'standalone_point' && routeLineRef.current) {
           const tempPoints = [...initialPoints];
-          const latDiff = e.latlng.lat - startLatLng.lat;
-          const lngDiff = e.latlng.lng - startLatLng.lng;
 
-          tempPoints[index] = { ...tempPoints[index], lat: e.latlng.lat, lng: e.latlng.lng };
+          tempPoints[index] = { ...tempPoints[index], lat: moved.lat, lng: moved.lng };
           
           if (tempPoints[index].segmentType === 'curved') {
             tempPoints[index].controlLat += latDiff;
@@ -122,25 +137,29 @@ export default function useDragHandlers({
           drawRoute(previewRemoval(tempPoints));
         }
       } else if (type === 'curve_control') {
+        // The handle moves by the pointer's movement since the press, not to the pointer (the press is off its centre)
+        const controlAt = displaced(initialPoints[index].controlLat, initialPoints[index].controlLng, startLatLng, e.latlng);
         const handle = markersRef.current[`curve-handle-${id}`] as L.CircleMarker;
-        if (handle) handle.setLatLng(e.latlng);
+        if (handle) handle.setLatLng(controlAt);
 
         const dash = markersRef.current[`curve-dash-${id}`] as L.Polyline;
         if (dash) {
            const p = initialPoints[index];
            // A dummy-branch waypoint's leg starts at its previous branch point, not the point before it in the list
            const prev = dragRef.current.previous ?? initialPoints[index - 1];
-           dash.setLatLngs([[prev.lat, prev.lng], e.latlng, [p.lat, p.lng]]);
+           dash.setLatLngs([[prev.lat, prev.lng], controlAt, [p.lat, p.lng]]);
         }
 
         if (routeLineRef.current && dragRef.current.selectionType !== 'standalone_point') {
           const tempPoints = [...initialPoints];
-          tempPoints[index] = { ...tempPoints[index], controlLat: e.latlng.lat, controlLng: e.latlng.lng };
+          tempPoints[index] = { ...tempPoints[index], controlLat: controlAt.lat, controlLng: controlAt.lng };
           
           drawRoute(previewRemoval(tempPoints));
         }
       } else if (type === 'poly_vertex') {
-        moveHandle(markersRef, polyId, vertexIndex, e.latlng);
+        const corner = initialPoints[vertexIndex];
+        const cornerAt = displaced(corner.lat, corner.lng, startLatLng, e.latlng);
+        moveHandle(markersRef, polyId, vertexIndex, cornerAt);
 
         const polyLayer = markersRef.current[`poly-${polyId}`] as L.Polygon;
         if (polyLayer) {
@@ -149,10 +168,10 @@ export default function useDragHandlers({
           const ring = Array.isArray(latlngs[0]) ? latlngs[0] : latlngs;
           
           if (vertexIndex < ring.length) {
-            ring[vertexIndex] = e.latlng;
+            ring[vertexIndex] = cornerAt;
           } else {
             // New vertex from ghost point, not yet in layer
-            ring.splice(vertexIndex, 0, e.latlng);
+            ring.splice(vertexIndex, 0, cornerAt);
           }
           polyLayer.setLatLngs(latlngs);
         }
@@ -204,9 +223,9 @@ export default function useDragHandlers({
       // Any drag that moved something (a point, a curve handle, a zone) is an unsaved edit
       onEdit?.();
       if (type === 'point') {
-        const newLatLng = e.latlng;
-        const latDiff = newLatLng.lat - startLatLng.lat;
-        const lngDiff = newLatLng.lng - startLatLng.lng;
+        // The point and its controls all move by the pointer's movement since the press (see handleDragMove)
+        const latDiff = e.latlng.lat - startLatLng.lat;
+        const lngDiff = e.latlng.lng - startLatLng.lng;
 
         if (dragRef.current.selectionType === 'standalone_point') {
           setStandalonePoints(prev => {
@@ -217,7 +236,7 @@ export default function useDragHandlers({
               const shifted = (p.id === id || p.id === next?.id) && p.segmentType === 'curved' && hasControl(p)
                 ? { ...p, controlLat: p.controlLat + latDiff, controlLng: p.controlLng + lngDiff }
                 : p;
-              return p.id === id ? { ...shifted, lat: newLatLng.lat, lng: newLatLng.lng } : shifted;
+              return p.id === id ? { ...shifted, lat: p.lat + latDiff, lng: p.lng + lngDiff } : shifted;
             });
           });
           dragRef.current = null;
@@ -228,7 +247,7 @@ export default function useDragHandlers({
           const movedIndex = prev.findIndex(p => p.id === id);
           const newPoints = prev.map((p, i) => {
             if (i === movedIndex) {
-               const updated = { ...p, lat: newLatLng.lat, lng: newLatLng.lng };
+               const updated = { ...p, lat: p.lat + latDiff, lng: p.lng + lngDiff };
                if (p.segmentType === 'curved') {
                  updated.controlLat! += latDiff;
                  updated.controlLng! += lngDiff;
@@ -256,7 +275,8 @@ export default function useDragHandlers({
         const setPoints = dragRef.current.selectionType === 'standalone_point' ? setStandalonePoints : setRoutePoints;
         setPoints(prev => prev.map(p => {
           if (p.id === id) {
-            return { ...p, controlLat: e.latlng.lat, controlLng: e.latlng.lng };
+            const at = displaced(p.controlLat!, p.controlLng!, startLatLng, e.latlng);
+            return { ...p, controlLat: at.lat, controlLng: at.lng };
           }
           return p;
         }));
@@ -264,7 +284,9 @@ export default function useDragHandlers({
         setPolygons(prev => prev.map(p => {
           if (p.id !== polyId) return p;
           const newPoints = [...p.points];
-          newPoints[vertexIndex] = { lat: e.latlng.lat, lng: e.latlng.lng };
+          const corner = initialPoints[vertexIndex];
+          const at = displaced(corner.lat, corner.lng, startLatLng, e.latlng);
+          newPoints[vertexIndex] = { lat: at.lat, lng: at.lng };
           return { ...p, points: newPoints };
         }));
       } else if (type === 'poly_body') {

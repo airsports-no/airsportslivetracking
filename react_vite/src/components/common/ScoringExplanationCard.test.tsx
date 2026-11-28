@@ -14,6 +14,12 @@ describe('ScoringExplanationCard', () => {
         expect(html).toContain('Can the score change after landing?');
     });
 
+    it('has the whole headline in the opened body, as the summary row truncates it', () => {
+        const html = renderToStaticMarkup(<ScoringExplanationCard explanation={qualityExplanation} collapsible />);
+        const body = html.slice(html.indexOf('</summary>'));
+        expect(body).toContain(qualityExplanation.headline);
+    });
+
     it('shows every part of a CIMA task explanation, the provisional warning and the choice of the best score', () => {
         const html = renderToStaticMarkup(<ScoringExplanationCard explanation={qualityExplanation} />);
         expect(html).toContain('How this task is scored');

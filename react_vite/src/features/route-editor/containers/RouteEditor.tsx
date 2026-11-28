@@ -935,9 +935,11 @@ export default function RouteEditor() {
       startWizardStep(end.tool);
       return;
     }
-    stopWizardAction();
+    // No next step: stop placing altogether, so that a half-drawn zone or gate line is dropped with the step (its first
+    // corner would still close it otherwise)
+    stopPlacing();
     if (end.kind === 'all_done' && announce) showToast('All required steps are done.', 'success');
-  }, [showToast, startWizardStep, stopWizardAction]);
+  }, [showToast, startWizardStep, stopPlacing]);
 
   // "Done, next step" in the panel and the banner.
   const finishWizardStep = useCallback(() => {

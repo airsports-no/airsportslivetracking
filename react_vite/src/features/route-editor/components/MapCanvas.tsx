@@ -442,7 +442,7 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
 
     // --- RENDERER: CLEAR LAYERS ---
     Renderers.clearLayers(markersRef, polylinesRef, routeLineRef, map);
-    const hits = Renderers.createHitRegistry(map);
+    const hits = Renderers.createHitRegistry(map, mode);
     hitsRef.current = hits;
 
     // --- RENDERER: CORRIDOR ---

@@ -107,7 +107,11 @@ const ScoringExplanationCard: React.FC<ScoringExplanationCardProps> = ({ explana
                     <span className="min-w-0 flex-1 truncate text-base-content/70">{explanation.headline}</span>
                     <ChevronDown size={16} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" />
                 </summary>
-                <div className="px-4 pb-4 border-t border-base-300">{details}</div>
+                <div className="px-4 pb-4 border-t border-base-300">
+                    {/* The summary row truncates the headline to one line: the whole of it is here */}
+                    <p className="mt-3 text-sm font-medium">{explanation.headline}</p>
+                    {details}
+                </div>
             </details>
         );
     }

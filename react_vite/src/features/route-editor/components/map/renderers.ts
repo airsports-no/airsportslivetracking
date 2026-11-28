@@ -12,7 +12,7 @@ import { getQuadraticBezierPoints } from '../../../../utils/bezierPoints';
 import { RoutePoint, Gate, LatLng, Polygon, Mode, SelectionType } from '../../../../types';
 import { hasDraggedPastThreshold, MID_LEG_DOT_HINT } from '../../midLegDrag';
 import { UNKNOWN_LEG_TRIGGER_TYPE } from '../../unknownLegWizard';
-import { applyLegInsert, findNearestHit, HIT_RADIUS_PX, legClickAction, type HitKind } from '../../routeEditorMapClickHelpers';
+import { applyLegInsert, findNearestHit, findPlacingModeHit, HIT_RADIUS_PX, legClickAction, type HitKind } from '../../routeEditorMapClickHelpers';
 
 // CIMA 2.A7 (Circle) default inner/outer radius bounds (metres), matching Scorecard's
 // circle_radius_min_m/max_m field defaults - see models/scorecard_and_gate_score.py. The route
@@ -114,9 +114,11 @@ export interface HitTarget {
 export interface HitRegistry {
   map: L.Map;
   targets: HitTarget[];
+  // The mode the editor is in: in a placing mode a click only selects the kinds of thing that mode places (hitKindsForMode)
+  mode: Mode;
 }
 
-export const createHitRegistry = (map: L.Map): HitRegistry => ({ map, targets: [] });
+export const createHitRegistry = (map: L.Map, mode: Mode = 'view'): HitRegistry => ({ map, targets: [], mode });
 
 // The target a mouse event on [own]'s hit area is for: the nearest of all of them to the pointer.
 export const resolveHitTarget = (registry: HitRegistry, e: L.LeafletMouseEvent, own: HitTarget): HitTarget => {
@@ -162,7 +164,19 @@ export const addHitArea = (
 
   area.on('click', (e: L.LeafletMouseEvent) => {
     stopMapEvent(e);
-    resolveHitTarget(registry, e, target).select();
+    if (registry.mode === 'view' || !e.containerPoint) {
+      resolveHitTarget(registry, e, target).select();
+      return;
+    }
+    // A placing mode selects only what it places (the same rule as the map's own click). A click on the area of anything
+    // else is a click on the map: it goes on to placement.
+    const candidates = registry.targets.map((candidate) => {
+      const point = registry.map.latLngToContainerPoint(candidate.latlng);
+      return { x: point.x, y: point.y, key: candidate.key, kind: candidate.kind, target: candidate };
+    });
+    const hit = findPlacingModeHit({ x: e.containerPoint.x, y: e.containerPoint.y }, candidates, registry.mode, HIT_RADIUS_PX);
+    if (hit) hit.target.select();
+    else registry.map.fire('click', { latlng: e.latlng, layerPoint: e.layerPoint, containerPoint: e.containerPoint, originalEvent: e.originalEvent });
   });
   area.on('mousedown', (e: L.LeafletMouseEvent) => {
     const resolved = resolveHitTarget(registry, e, target);
@@ -779,6 +793,7 @@ export const drawPolygonHandles = (
           polyId: poly.id,
           vertexIndex: idx,
           startLatLng: e.latlng,
+          initialPoints: poly.points,
           hasMoved: false,
         };
         map.on('mousemove', handleDragMove);
