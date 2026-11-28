@@ -212,6 +212,7 @@ def serialize_contestant(c: "Contestant") -> dict:
         "adaptive_start": c.adaptive_start,
         "gate_times": c.gate_times,
         "has_crossed_starting_line": c.has_crossed_starting_line,
+        "is_test_flight": c.is_test_flight,
     }
 
 

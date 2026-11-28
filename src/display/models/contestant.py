@@ -230,6 +230,11 @@ class Contestant(models.Model):
         default=False,
         help_text="If true, the contestant's timing should not be modified by the scheduling algorithm.",
     )
+    is_test_flight = models.BooleanField(
+        default=False,
+        help_text="A contestant made by the organiser's test flight tool: a generated flight that exercises the scoring of the task. "
+        "It is scored like any contestant but does not count against the contest's pilot limit and never uses a token.",
+    )
 
     class Meta:
         unique_together = ("navigation_task", "contestant_number")

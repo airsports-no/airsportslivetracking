@@ -250,7 +250,7 @@ class ContestantTrack(models.Model):
                     is_owner_team = self.contestant.team.crew.member1_id == contest.created_by.person.id
                 except Exception:
                     is_owner_team = False
-            if not is_owner_team:
+            if not is_owner_team and not self.contestant.is_test_flight:
                 pilot = self.contestant.team.crew.member1
                 ContestUsageLedger.objects.get_or_create(
                     contest=contest,

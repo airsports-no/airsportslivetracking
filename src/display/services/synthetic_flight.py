@@ -133,6 +133,8 @@ class Knot:
     t: float
     name: Optional[str] = None
     width_m: float = 0.0
+    # Set on the point flown straight on past the named gate `overfly_of` (see build_plan's `overfly_turns_deg`).
+    overfly_of: Optional[str] = None
 
 
 class Plan:
@@ -156,6 +158,10 @@ class Plan:
             if self.knots[candidate].name is not None:
                 return candidate
         return len(self.knots) - 1
+
+    def overfly_knots(self, name: str) -> list[Knot]:
+        """The points that carry the aircraft straight on past the named gate before a sharp turn (usually none)."""
+        return [knot for knot in self.knots if knot.overfly_of == name]
 
     def segment_direction(self, index: int) -> tuple[float, float]:
         """Unit direction of the segment starting at knot `index`."""
@@ -269,7 +275,9 @@ class SkipGate(Deviation):
     phase = 20
 
     def apply(self, plan: Plan):
+        overflown = plan.overfly_knots(self.gate)
         del plan.knots[plan.index_of(self.gate)]
+        plan.knots[:] = [knot for knot in plan.knots if all(knot is not other for other in overflown)]
         plan.validate()
 
 
@@ -284,8 +292,9 @@ class LateralOffset(Deviation):
     def apply(self, plan: Plan):
         index = plan.index_of(self.gate)
         normal = _right(plan.tangent(index))
-        plan.knots[index].x += normal[0] * self.metres
-        plan.knots[index].y += normal[1] * self.metres
+        for knot in [plan.knots[index], *plan.overfly_knots(self.gate)]:
+            knot.x += normal[0] * self.metres
+            knot.y += normal[1] * self.metres
 
 
 @dataclass
@@ -312,7 +321,8 @@ class TimeOffset(Deviation):
     phase = 40
 
     def apply(self, plan: Plan):
-        plan.knots[plan.index_of(self.gate)].t += self.seconds
+        for knot in [plan.knots[plan.index_of(self.gate)], *plan.overfly_knots(self.gate)]:
+            knot.t += self.seconds
         plan.validate()
 
 
@@ -531,16 +541,54 @@ class SidewaysExcursion(Deviation):
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+OVERFLY_SECONDS = 2.0
+
+
+def _with_overflights(knots: list[Knot], threshold_deg: float, seconds: float) -> list[Knot]:
+    """`knots` with a point straight on past every interior knot where the turn exceeds `threshold_deg`. Two seconds is
+    about 70 m at 70 kt: more than one sample interval, so that a sample of the track lies beyond the gate line and the
+    crossing is seen, and little enough not to reach the next gate line of a short leg."""
+    result = [knots[0]]
+    for index in range(1, len(knots) - 1):
+        before, knot, after = knots[index - 1], knots[index], knots[index + 1]
+        result.append(knot)
+        incoming = _bearing_deg(knot.x - before.x, knot.y - before.y)
+        outgoing = _bearing_deg(after.x - knot.x, after.y - knot.y)
+        if abs(_signed_bearing_change(incoming, outgoing)) <= threshold_deg:
+            continue
+        dt = min(seconds, 0.5 * (after.t - knot.t))
+        speed = math.hypot(knot.x - before.x, knot.y - before.y) / (knot.t - before.t)
+        direction = _unit(knot.x - before.x, knot.y - before.y)
+        result.append(
+            Knot(
+                knot.x + direction[0] * speed * dt,
+                knot.y + direction[1] * speed * dt,
+                knot.t + dt,
+                overfly_of=knot.name,
+            )
+        )
+    result.append(knots[-1])
+    return result
+
+
 def build_plan(
     waypoints: Sequence,
     gate_times: dict,
     projector: Projector,
     lead_in_s: float = 60.0,
     lead_out_s: float = 60.0,
+    overfly_turns_deg: Optional[float] = None,
+    overfly_s: float = OVERFLY_SECONDS,
 ) -> Plan:
     """The undisturbed flight: lead-in, every waypoint at its gate time, lead-out.
 
     Waypoints without a gate time (e.g. curve points) are timed by distance between their timed neighbours.
+
+    Gate lines are perpendicular to the inbound leg, so a track that turns by more than 90 degrees exactly on a
+    waypoint touches the gate line and goes back without crossing it. With `overfly_turns_deg` the flight continues
+    straight on the inbound heading for `overfly_s` seconds (at most half the time to the next waypoint) past every
+    waypoint where the turn is sharper than that many degrees, and turns from there to the next waypoint; the crossing
+    time of every gate is unchanged. Without it the flight turns exactly on the waypoints.
     """
     if len(waypoints) < 2:
         raise ValueError("At least two waypoints are needed")
@@ -579,6 +627,8 @@ def build_plan(
     for first, second in zip(knots, knots[1:]):
         if second.t <= first.t:
             raise ValueError(f"Gate times are not increasing between {first.name} and {second.name}")
+    if overfly_turns_deg is not None:
+        knots = _with_overflights(knots, overfly_turns_deg, overfly_s)
     first_direction = _unit(knots[1].x - knots[0].x, knots[1].y - knots[0].y)
     first_speed = math.hypot(knots[1].x - knots[0].x, knots[1].y - knots[0].y) / (knots[1].t - knots[0].t)
     last_direction = _unit(knots[-1].x - knots[-2].x, knots[-1].y - knots[-2].y)
@@ -645,6 +695,8 @@ def generate_track(
     lead_out_s: float = 60.0,
     interval_s: float = 1.0,
     sample_offset_s: float = 0.5,
+    overfly_turns_deg: Optional[float] = None,
+    overfly_s: float = OVERFLY_SECONDS,
 ) -> list[SimPosition]:
     """Generate a flight over `waypoints` that crosses each gate at `gate_times[name]`, with `deviations` applied.
 
@@ -652,7 +704,7 @@ def generate_track(
     `get_effective_route_waypoints`. `altitude` is a number, an `AltitudeProfile` or a function of the time.
     """
     projector = projector or Projector(waypoints[0].latitude, waypoints[0].longitude)
-    plan = build_plan(waypoints, gate_times, projector, lead_in_s, lead_out_s)
+    plan = build_plan(waypoints, gate_times, projector, lead_in_s, lead_out_s, overfly_turns_deg, overfly_s)
     for deviation in sorted(deviations, key=lambda item: item.phase):
         deviation.apply(plan)
     plan.validate()
@@ -742,6 +794,22 @@ def circle_flight(
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def _standstill(x: float, y: float, start_t: float, end_t: float, *, ending_at_rest_point: bool) -> list[Knot]:
+    """The knots of an aircraft standing at (x, y) from `start_t` to `end_t`, as a GPS receiver reports it: the position
+    wobbles by up to 1.5 m a second (at most 3 knots, far below any take-off speed) because a receiver never repeats a
+    position exactly, and the application drops a position that repeats the one before it, which would remove the
+    standstill. A knot every second with offsets 0, 0.5, 1, 1.5, 0, ... m, sampled half a second off the knots, gives
+    positions that never equal the one before. The knot at the rest point itself (the last one before the take-off, the
+    first one after the landing) is exactly on the point."""
+    count = max(1, round(end_t - start_t))
+    step = (end_t - start_t) / count
+    knots = []
+    for index in range(count + 1):
+        offset = 0.5 * ((index - count) % 4 if ending_at_rest_point else index % 4)
+        knots.append(Knot(x + offset, y, start_t + index * step))
+    return knots
+
+
 def duration_flight(
     start_point: tuple[float, float],
     landing_point: tuple[float, float],
@@ -771,10 +839,10 @@ def duration_flight(
         chain.append((projected.projected_x, projected.projected_y))
     chain.append(end)
     total = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(chain, chain[1:]))
-    knots = [Knot(0.0, 0.0, -hold_before_s), Knot(0.0, 0.0, 0.0)]
+    knots = [*_standstill(0.0, 0.0, -hold_before_s, 0.0, ending_at_rest_point=True)]
     travelled = 0.0
     for previous, point in zip(chain, chain[1:-1]):
         travelled += math.hypot(point[0] - previous[0], point[1] - previous[1])
         knots.append(Knot(point[0], point[1], airborne_s * travelled / total))
-    knots.extend([Knot(end[0], end[1], airborne_s), Knot(end[0], end[1], airborne_s + hold_after_s)])
+    knots.extend(_standstill(end[0], end[1], airborne_s, airborne_s + hold_after_s, ending_at_rest_point=False))
     return sample_plan(Plan(knots, projector, takeoff_time), altitude, interval_s, sample_offset_s)

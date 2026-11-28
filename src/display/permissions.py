@@ -275,6 +275,20 @@ class NavigationTaskManagerPermissions(permissions.BasePermission):
         return request.user.has_perm("display.change_contest", obj.contest)
 
 
+class NavigationTaskChangeContestPermissions(permissions.BasePermission):
+    """Organiser tools of a navigation task whose every method, DELETE too, only needs change_contest of the contest."""
+
+    def has_permission(self, request, view):
+        pk = view.kwargs.get("contest_pk")
+        if not pk:
+            return True
+        contest = get_object_or_404(Contest, pk=pk)
+        return request.user.has_perm("display.change_contest", contest)
+
+    def has_object_permission(self, request, view, obj):
+        return request.user.has_perm("display.change_contest", obj.contest)
+
+
 class NavigationTaskParticipantPermissions(permissions.BasePermission):
     """Registering and cancelling one's own flight: anybody who may see the task may take part in it."""
 

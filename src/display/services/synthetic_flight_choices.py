@@ -66,6 +66,11 @@ APPROACH_M = 1500.0
 ROLL_OUT_M = 300.0
 PATTERN_WIDTH_M = 800.0
 PATTERN_LENGTH_AFTER_M = 1000.0
+# A gate line is perpendicular to the inbound leg, so an aircraft that turns by more than 90 degrees exactly on a
+# point touches the line and goes back without crossing it (a real one overflies the point). The flight carries on
+# straight past every point where the turn is sharper than this (60 degrees is well under 90 and leaves the gentle
+# turns of a normal route alone) before it turns to the next one: see synthetic_flight.build_plan.
+OVERFLY_TURNS_DEG = 60.0
 
 
 class SyntheticFlightError(ValueError):
@@ -85,6 +90,16 @@ class FlightOptions:
     airborne_minutes: Optional[float] = None
     altitude: float = DEFAULT_ALTITUDE_M
     rounds: int = 1
+    # Contract (2.A3) and hunts: catalogue points the declaration must contain (a fresh declaration is chosen around them).
+    include_points: Sequence[str] = ()
+    # Circle (2.A7): the radius varies between (Rmin, Rmax) metres over the circle, and the circle is flown around a
+    # point `centre_shift_m` beyond the centre along the run in (more than the radius: beside the centre).
+    radius_range_m: Optional[tuple[float, float]] = None
+    centre_shift_m: float = 0.0
+    # Duration (2.B3): come to rest outside the landing area.
+    landing_outside_area: bool = False
+    # Poker run: the gates that are not flown through (their cards are not collected).
+    skip_gates: Sequence[str] = ()
 
 
 @dataclass
@@ -239,6 +254,7 @@ def _track_over(
             deviations=context.options.deviations,
             altitude=context.options.altitude,
             projector=context.projector,
+            overfly_turns_deg=OVERFLY_TURNS_DEG,
         )
     except ValueError as error:
         raise SyntheticFlightError(f"The flight cannot be made: {error}") from error
@@ -314,18 +330,34 @@ def _catalogue_points(contestant, projector: Projector) -> dict[str, tuple[float
     return points
 
 
+def _sample_points(available: Sequence[str], count: int, include: Sequence[str], rng: random.Random) -> list[str]:
+    """`count` of `available` at random, always with the names in `include` (so more than `count` if need be)."""
+    unknown = [name for name in include if name not in available]
+    if unknown:
+        raise SyntheticFlightError(
+            f"{', '.join(map(repr, unknown))} is not a catalogue point of this task. "
+            f"The points that can be used are: {', '.join(sorted(available))}."
+        )
+    forced = list(dict.fromkeys(include))
+    others = [name for name in sorted(available) if name not in forced]
+    missing = max(0, min(count, len(available)) - len(forced))
+    return forced + rng.sample(others, min(missing, len(others)))
+
+
 def _choose_contract_sequence(
     sp: tuple[float, float],
     mp: tuple[float, float],
     fp: tuple[float, float],
     points: dict[str, tuple[float, float]],
     rng: random.Random,
+    include: Sequence[str] = (),
 ) -> tuple[list[str], list[str], float, float]:
     """A random subset of 2 or 3 points (fewer if the catalogue has fewer), placed before and after MP and ordered so
     that the longer of the two halves is as short as possible (the period T is the same for both), then the whole path.
     Returns the points before MP, the points after MP and the lengths of the two halves."""
     count = min(rng.choice([2, 3]), len(points))
-    chosen = rng.sample(sorted(points), count)
+    chosen = _sample_points(sorted(points), count, include, rng)
+    count = len(chosen)
     best = None
     for mask in range(2**count):
         before_names = [name for index, name in enumerate(chosen) if mask >> index & 1]
@@ -355,7 +387,9 @@ def _contract(contestant, context: _Context) -> SyntheticFlight:
         points = _catalogue_points(contestant, context.projector)
         if not points:
             raise SyntheticFlightError("The task has no catalogue turn points to declare.")
-        before, after, first, second = _choose_contract_sequence(sp, mp, fp, points, context.rng)
+        before, after, first, second = _choose_contract_sequence(
+            sp, mp, fp, points, context.rng, context.options.include_points
+        )
         t_seconds = _whole_seconds(max(first, second) / context.speed_ms)
         sequence = [*before, "MP", *after, "FP"]
         declaration_created = _declare(contestant, {"declared_sequence": sequence, "declared_t_seconds": t_seconds})
@@ -393,60 +427,31 @@ def _hunt_points(contestant, projector: Projector) -> tuple[dict, dict]:
     return compulsory, targets
 
 
-# The application scores a gate it is flown over after a sharp turn as missed (found with a path of two targets in a row
-# that turned 94 and 140 degrees: both were reported missed although each gate line was crossed once, in the right
-# direction), so the targets are chosen for a path without sharp turns at them.
-MAXIMUM_TURN_AT_TARGET_DEG = 80.0
-TARGET_ATTEMPTS = 25
-
-
-def _turn_deg(before: tuple[float, float], at: tuple[float, float], after: tuple[float, float]) -> float:
-    incoming = math.degrees(math.atan2(at[0] - before[0], at[1] - before[1]))
-    outgoing = math.degrees(math.atan2(after[0] - at[0], after[1] - at[1]))
-    return abs((outgoing - incoming + 180.0) % 360.0 - 180.0)
-
-
 def _insert_targets(
     order: list[str],
     positions: dict[str, tuple[float, float]],
     available: Sequence[str],
     count: int,
     rng: random.Random,
+    include: Sequence[str] = (),
 ) -> tuple[list[str], list[str]]:
-    """`count` random targets of `available` put into `order` (the compulsory points, in flight order), each between the
-    first and the last point where it adds least to the path. Several random choices are tried and the first without a
-    sharp turn at a target is taken (else the one with the gentlest sharpest turn). Returns the new order and the
-    targets."""
-    best = None
-    for _ in range(TARGET_ATTEMPTS):
-        chosen = rng.sample(sorted(available), min(count, len(available)))
-        candidate = list(order)
-        for name in chosen:
-            costs = []
-            for index in range(1, len(candidate)):
-                before, after = positions[candidate[index - 1]], positions[candidate[index]]
-                costs.append(
-                    (
-                        _distance(before, positions[name])
-                        + _distance(positions[name], after)
-                        - _distance(before, after),
-                        index,
-                    )
+    """`count` random targets of `available` (and those named in `include`) put into `order` (the compulsory points, in
+    flight order), each between the first and the last point where it adds least to the path. Returns the new order and
+    the targets."""
+    chosen = _sample_points(sorted(available), count, [name for name in include if name in available], rng)
+    candidate = list(order)
+    for name in chosen:
+        costs = []
+        for index in range(1, len(candidate)):
+            before, after = positions[candidate[index - 1]], positions[candidate[index]]
+            costs.append(
+                (
+                    _distance(before, positions[name]) + _distance(positions[name], after) - _distance(before, after),
+                    index,
                 )
-            candidate.insert(min(costs)[1], name)
-        sharpest = max(
-            (
-                _turn_deg(positions[candidate[i - 1]], positions[candidate[i]], positions[candidate[i + 1]])
-                for i in range(1, len(candidate) - 1)
-                if candidate[i] in chosen
-            ),
-            default=0.0,
-        )
-        if best is None or sharpest < best[0]:
-            best = (sharpest, candidate, chosen)
-        if sharpest <= MAXIMUM_TURN_AT_TARGET_DEG:
-            break
-    return best[1], best[2]
+            )
+        candidate.insert(min(costs)[1], name)
+    return candidate, chosen
 
 
 def _choose_hunt_order(
@@ -454,13 +459,14 @@ def _choose_hunt_order(
     targets: dict[str, tuple[float, float]],
     count: int,
     rng: random.Random,
+    include: Sequence[str] = (),
 ) -> tuple[list[str], list[str]]:
     """The compulsory points in the order that makes the shortest path, and `count` random free targets each put
     between the first and the last compulsory point. Returns the flown order and the names of the targets."""
     best = min(
         itertools.permutations(sorted(compulsory)), key=lambda order: _path_length([compulsory[n] for n in order])
     )
-    return _insert_targets(list(best), {**compulsory, **targets}, sorted(targets), count, rng)
+    return _insert_targets(list(best), {**compulsory, **targets}, sorted(targets), count, rng, include)
 
 
 def _hunt(contestant, context: _Context) -> SyntheticFlight:
@@ -480,7 +486,7 @@ def _hunt(contestant, context: _Context) -> SyntheticFlight:
             raise SyntheticFlightError("The task has no free catalogue targets to fly.")
         count = context.rng.choice([2, 3])
         while True:
-            order, chosen = _choose_hunt_order(compulsory, targets, count, context.rng)
+            order, chosen = _choose_hunt_order(compulsory, targets, count, context.rng, context.options.include_points)
             positions = {**compulsory, **targets}
             lengths = [0.0]
             for a, b in zip(order, order[1:]):
@@ -498,6 +504,10 @@ def _hunt(contestant, context: _Context) -> SyntheticFlight:
             if deadline is None or max(times.values()) <= deadline or not chosen:
                 break
             count = len(chosen) - 1  # drop a target until the flight ends inside the maximum duration
+            if count < len(set(context.options.include_points)):
+                raise SyntheticFlightError(
+                    "The flight over the points asked for is longer than the task's maximum duration."
+                )
         ordered = sorted(times.items(), key=lambda item: item[1])
         for (_, first), (name, second) in zip(ordered, ordered[1:]):
             if second <= first:
@@ -532,7 +542,9 @@ def _hunt(contestant, context: _Context) -> SyntheticFlight:
             }
             ordered = sorted(compulsory_times, key=lambda name: compulsory_times[name])
             if targets:
-                flown, chosen = _insert_targets(ordered, positions, targets, context.rng.choice([2, 3]), context.rng)
+                flown, chosen = _insert_targets(
+                    ordered, positions, targets, context.rng.choice([2, 3]), context.rng, context.options.include_points
+                )
                 choices["free_targets"] = chosen
             else:
                 flown = ordered
@@ -566,15 +578,27 @@ def _circle(contestant, context: _Context) -> SyntheticFlight:
     if missing:
         raise SyntheticFlightError(f"The route lacks the circle markers: {', '.join(missing)}.")
     config = CimaScoringConfig.from_scorecard(contestant.navigation_task.scorecard)
-    if context.options.radius_m is None:
+    radius_range = context.options.radius_range_m
+    if radius_range is not None:
+        rmin, rmax = float(radius_range[0]), float(radius_range[1])
+        if not 0 < rmin <= rmax:
+            raise SyntheticFlightError("Rmin must be above zero and not above Rmax.")
+        middle, amplitude = (rmin + rmax) / 2.0, (rmax - rmin) / 2.0
+
+        def radius(angle):
+            # One whole period every 360 degrees, so any full turn of the circle has exactly this Rmin and Rmax
+            return middle + amplitude * math.cos(math.radians(angle))
+
+        lowest, highest = rmin, rmax
+    elif context.options.radius_m is None:
         # A margin inside the limits: the samples are a second apart, so the flown circle is a polygon that dips a
         # fraction of a metre inside its radius and a radius exactly at the limit would be flown outside it.
-        radius = min(
+        radius = lowest = highest = min(
             max(DEFAULT_CIRCLE_RADIUS_M, config.circle_radius_min_m + RADIUS_LIMIT_MARGIN_M),
             config.circle_radius_max_m - RADIUS_LIMIT_MARGIN_M,
         )
     else:
-        radius = float(context.options.radius_m)
+        radius = lowest = highest = float(context.options.radius_m)
     if context.options.direction not in ("left", "right"):
         raise SyntheticFlightError("The direction must be left or right.")
     start, centre, exit_ = markers[CIRCLE_START], markers[CIRCLE_CENTER], markers[CIRCLE_EXIT]
@@ -587,18 +611,21 @@ def _circle(contestant, context: _Context) -> SyntheticFlight:
         start_time=start_time,
         direction=context.options.direction,
         radius_m=radius,
+        centre_shift_m=context.options.centre_shift_m,
         speed_kt=context.speed_kt,
         altitude=context.options.altitude,
     )
-    if not config.circle_radius_min_m <= radius <= config.circle_radius_max_m:
+    if not config.circle_radius_min_m <= lowest or not highest <= config.circle_radius_max_m:
         context.notes.append(
-            f"The radius {radius:g} m is outside the scorecard's {config.circle_radius_min_m:g}-"
+            f"The radius {lowest:g}-{highest:g} m is outside the scorecard's {config.circle_radius_min_m:g}-"
             f"{config.circle_radius_max_m:g} m, so the circle will be penalised."
         )
     if context.options.direction == "right":
         context.notes.append("A circle flown to the right is penalised as a clockwise circle.")
+    if context.options.centre_shift_m > highest:
+        context.notes.append("The circle is flown beside the centre, which is penalised.")
     choices = {
-        "radius_m": radius,
+        "radius_m": lowest if lowest == highest else f"{lowest:g}-{highest:g}",
         "direction": context.options.direction,
         "altitude_m": context.options.altitude,
         "markers": {kind: markers[kind].name for kind in (CIRCLE_START, CIRCLE_ENTRY, CIRCLE_CENTER, CIRCLE_EXIT)},
@@ -632,7 +659,8 @@ def _towards(normal: tuple[float, float], origin: tuple[float, float], target: O
     )
 
 
-def _landing_area_centre(contestant, projector: Projector) -> Optional[tuple[float, float]]:
+def _landing_area_ring(contestant, projector: Projector) -> list[tuple[float, float]]:
+    """The corners of the landing area (the first landing area polygon of the task) as metric points, empty without one."""
     ring = None
     from display.models import ContestantTaskConfiguration
 
@@ -646,11 +674,40 @@ def _landing_area_centre(contestant, projector: Projector) -> Optional[tuple[flo
         if polygons:
             ring = polygons[0].get("geometry", {}).get("coordinates", [[]])[0]
     if not ring:
-        return None
+        return []
     points = [_xy(projector, point[1], point[0]) for point in ring]
     if len(points) > 1 and points[0] == points[-1]:
         points = points[:-1]
+    return points
+
+
+def _landing_area_centre(contestant, projector: Projector) -> Optional[tuple[float, float]]:
+    points = _landing_area_ring(contestant, projector)
+    if not points:
+        return None
     return sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+
+
+def _inside(point: tuple[float, float], ring: Sequence[tuple[float, float]]) -> bool:
+    """Whether `point` is inside the polygon `ring` (ray casting)."""
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, [*ring[1:], ring[0]]):
+        if (y1 > point[1]) != (y2 > point[1]) and point[0] < (x2 - x1) * (point[1] - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def _outside_the_area(
+    point: tuple[float, float], direction: tuple[float, float], ring: Sequence[tuple[float, float]]
+) -> tuple[float, float]:
+    """`point`, or the first point beyond it on `direction` (in steps of 250 m, a margin of 150 m more) that is outside
+    the landing area."""
+    candidate = point
+    for _ in range(80):
+        if not _inside(candidate, ring):
+            return _moved(candidate, direction, 150.0)
+        candidate = _moved(candidate, direction, 250.0)
+    raise SyntheticFlightError("No point outside the landing area could be found to land at.")
 
 
 def _default_airborne_minutes(contestant) -> float:
@@ -695,6 +752,15 @@ def _duration(contestant, context: _Context) -> SyntheticFlight:
         takeoff_normal = _towards(takeoff_normal, takeoff_gate_centre, stop or landing_gate_centre)
     if stop is None:
         stop = _moved(takeoff_gate_centre, takeoff_normal, 3000.0)
+    if context.options.landing_outside_area:
+        ring = _landing_area_ring(contestant, projector)
+        if not ring:
+            raise SyntheticFlightError("The task has no landing area to land outside of.")
+        # Straight on beyond the landing gate (or, without one, the way the take-off gate points) until clear of the area
+        outside_direction = landing_normal or takeoff_normal or (1.0, 0.0)
+        if _inside(stop, ring):
+            stop = _outside_the_area(stop, outside_direction, ring)
+        context.notes.append("The aircraft comes to rest outside the landing area, which is penalised.")
 
     length_needed = speed * airborne_s
     if takeoff_gate is not None:
@@ -755,11 +821,11 @@ def _duration(contestant, context: _Context) -> SyntheticFlight:
         "airborne_minutes": airborne_s / 60.0,
         "take_off": "the take-off gate" if takeoff_gate is not None else "inferred from the speed",
         "landing": "the landing gate" if landing_gate is not None else "inferred from the speed",
-        "landing_in_area": "yes"
-        if area_centre is not None and stop == area_centre
-        else "no area"
+        "landing_in_area": "no area"
         if area_centre is None
-        else "no",
+        else "no"
+        if context.options.landing_outside_area or stop != area_centre
+        else "yes",
         "speed_kt": flight_speed / KNOT_IN_MS,
     }
     return SyntheticFlight(track, context.definition.key, context.seed, choices)
@@ -781,6 +847,17 @@ def _poker(contestant, context: _Context) -> SyntheticFlight:
     ]
     if not gates:
         raise SyntheticFlightError("The route has no gates to collect cards at.")
+    skipped = list(dict.fromkeys(context.options.skip_gates))
+    unknown = [name for name in skipped if name not in [gate.name for gate in gates]]
+    if unknown:
+        raise SyntheticFlightError(
+            f"{', '.join(map(repr, unknown))} is not a gate of this flight. "
+            f"The gates that can be used are: {', '.join(gate.name for gate in gates)}."
+        )
+    # The skipped gates are left out of the flight, which goes straight on to the next one
+    gates = [gate for gate in gates if gate.name not in skipped]
+    if not gates:
+        raise SyntheticFlightError("At least one gate must be flown through.")
     points = [_xy(context.projector, gate.latitude, gate.longitude) for gate in gates]
     if len(points) == 1:
         points = [(points[0][0] - 1500.0, points[0][1]), points[0], (points[0][0] + 1500.0, points[0][1])]
@@ -797,6 +874,8 @@ def _poker(contestant, context: _Context) -> SyntheticFlight:
     ]
     track = sample_plan(Plan(knots, context.projector, context.start_time), context.options.altitude)
     choices = {"gates": [gate.name for gate in gates], "gates_to_collect": len(gates)}
+    if skipped:
+        choices["gates_skipped"] = skipped
     return SyntheticFlight(track, context.definition.key, context.seed, choices)
 
 
@@ -894,6 +973,11 @@ def synthetic_flight_for(
     airborne_minutes: Optional[float] = None,
     altitude: float = DEFAULT_ALTITUDE_M,
     rounds: int = 1,
+    include_points: Sequence[str] = (),
+    radius_range_m: Optional[tuple[float, float]] = None,
+    centre_shift_m: float = 0.0,
+    landing_outside_area: bool = False,
+    skip_gates: Sequence[str] = (),
 ) -> SyntheticFlight:
     """A flight that the contestant's task should score as a perfect one (with `deviations` applied), and what was chosen.
 
@@ -902,6 +986,11 @@ def synthetic_flight_for(
     declaration is flown and left alone unless `redeclare` is true. A `seed` makes the random choices repeatable (the
     seed used is in the result). `radius_m` and `direction` are for the circle, `airborne_minutes` for the duration
     task and `rounds` for the landing task; `deviations` cannot be combined with those.
+
+    Errors that are not deviations of a gate time or position: `include_points` (contract, hunts) makes the chosen
+    declaration contain those catalogue points, `radius_range_m` (Rmin, Rmax) and `centre_shift_m` fly the circle with a
+    radius that varies and around a point beside the centre, `landing_outside_area` comes to rest outside the landing
+    area of the duration task, `skip_gates` leaves gates of the poker run out of the flight.
     """
     actual_seed = seed if seed is not None else random.SystemRandom().randrange(2**31)
     options = FlightOptions(
@@ -913,6 +1002,11 @@ def synthetic_flight_for(
         airborne_minutes=airborne_minutes,
         altitude=altitude,
         rounds=rounds,
+        include_points=tuple(include_points),
+        radius_range_m=radius_range_m,
+        centre_shift_m=centre_shift_m,
+        landing_outside_area=landing_outside_area,
+        skip_gates=tuple(skip_gates),
     )
     definition = task_type_definition(contestant)
     generator = generator_for(definition)
