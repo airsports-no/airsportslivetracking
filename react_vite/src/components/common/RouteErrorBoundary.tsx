@@ -2,6 +2,7 @@ import React from 'react';
 import * as Sentry from '@sentry/react';
 import { Link } from 'react-router-dom';
 import routes from '../../routes.json';
+import { reloadOnceForStaleBuild } from '../../utils/staleBuildReload';
 
 interface RouteErrorBoundaryProps {
     children: React.ReactNode;
@@ -19,41 +20,19 @@ function isChunkLoadError(error: unknown): boolean {
     return CHUNK_LOAD_ERROR_PATTERN.test(message);
 }
 
-const CHUNK_RELOAD_GUARD_KEY = 'aslt-chunk-reload-attempted';
-// A reload is not repeated within this long: a reload that did not help would otherwise loop. Later it is allowed
-// again, as the next deploy of the tab's life makes its chunks stale in the same way.
-const CHUNK_RELOAD_GUARD_MS = 60_000;
 // Set when the guard declined to reload, so the fallback offers a button instead of waiting for a reload that is not coming.
 let staleReloadDeclined = false;
 
 /**
- * A dynamic import() 404ing means this tab's HTML/JS still references a chunk hash from a
- * since-replaced deploy (vite.config.js's emptyOutDir wipes and re-hashes assets_vite on every
- * build) - no in-place retry fixes that, only a fresh page load that picks up the current
- * release's chunk hashes. Seen twice in production on different pages (Sentry
- * JAVASCRIPT-REACT-X, JAVASCRIPT-REACT-15) as the generic "Something went wrong, reload" fallback
- * below, which the user has to notice and click themselves - do it for them instead.
- *
- * The guard is the time of the last automatic reload (not a flag that stays set for the tab's life, which left a
- * tab that had reloaded once stuck on "Updating..." at every later deploy). sessionStorage can be null (or throw)
- * when DOM storage is disabled - seen in production elsewhere already (JAVASCRIPT-REACT-Y, see
- * ContestantScheduling.tsx). Without a persistent guard we can't tell "stale build, one reload fixes it" apart from
- * "reload didn't help, this will just loop forever" - so without storage, skip the auto-reload entirely and fall back
- * to the normal fallback UI rather than risking a reload loop.
+ * A dynamic import() 404ing means this tab references a chunk hash from a since-replaced deploy; only a fresh page
+ * load fixes it. The `vite:preloadError` listener (utils/staleBuildReload.ts) handles Vite's own preload failures;
+ * this covers the ones that still reach the boundary (e.g. Safari's "Importing a module script failed"). Both share
+ * one reload guard, so together they reload at most once per minute and fall back to the button when that did not help.
  */
 function reloadOnceForStaleChunk(): void {
-    try {
-        const last = Number(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY));
-        if (last && Date.now() - last < CHUNK_RELOAD_GUARD_MS) {
-            staleReloadDeclined = true;
-            return;
-        }
-        sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
-    } catch {
+    if (!reloadOnceForStaleBuild()) {
         staleReloadDeclined = true;
-        return;
     }
-    window.location.reload();
 }
 
 /**
