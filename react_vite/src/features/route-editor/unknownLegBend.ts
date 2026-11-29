@@ -1,6 +1,6 @@
 import shared from './unknownLegBend.json';
 import type { LatLng, RoutePoint } from '../../types';
-import { getAngleDiff, getBearing, getDestinationPoint, getDistance, toRad } from '../../utils/geoUtils';
+import { getAngleDiff, getBearing } from '../../utils/geoUtils';
 import { hasControl } from './curveControl';
 import { UNKNOWN_LEG_TRIGGER_TYPE } from './unknownLegWizard';
 
@@ -13,12 +13,6 @@ import { UNKNOWN_LEG_TRIGGER_TYPE } from './unknownLegWizard';
 // Below this many degrees the line counts as passing straight through the point: a point clicked by hand is never exactly
 // on the line. The value, and why, is in display/services/unknown_leg_bend.py; the file is shared with it.
 export const UNKNOWN_LEG_BEND_TOLERANCE_DEGREES: number = shared.toleranceDegrees;
-
-// A click this close to the continuation of the leg (on the screen) is put on it.
-export const CONTINUATION_SNAP_PIXELS = 8;
-
-// A snapped extension waypoint is at least this far from the point, so that it never lies on top of it.
-const MINIMUM_EXTENSION_METRES = 100;
 
 const sameLocation = (a: LatLng, b: LatLng): boolean => a.lat === b.lat && a.lng === b.lng;
 
@@ -51,13 +45,6 @@ export const extensionsOf = (triggerId: string, standalonePoints: RoutePoint[]):
 
 // The unknown-leg point at [index] of the route and the leg that arrives at it: null for the first point.
 const previousOf = (routePoints: RoutePoint[], index: number): RoutePoint | null => (index > 0 ? routePoints[index - 1] : null);
-
-// The direction of the line at the unknown-leg point [triggerId] as it arrives, or null when it has no leg before it.
-export const continuationBearing = (routePoints: RoutePoint[], triggerId: string): number | null => {
-  const index = routePoints.findIndex((point) => point.id === triggerId);
-  const previous = previousOf(routePoints, index);
-  return previous ? inboundBearing(previous, routePoints[index]) : null;
-};
 
 export interface UnknownLegBend {
   triggerId: string;
@@ -100,42 +87,10 @@ export const unknownLegBends = (
 
 // What is wrong, why it matters and how to fix it. The words of the backend's warning (unknown_leg_bend_message).
 export const unknownLegBendMessage = (name: string, bendDegrees: number): string => (
-  `The segment bends ${bendDegrees.toFixed(0)} degrees at the unknown-leg point "${name}". Contestants can see where the segment bends, `
-  + 'and that shows them where the point is. Move the first extension waypoint onto the continuation of the leg, or curve the leg.'
+  `The segment turns ${bendDegrees.toFixed(0)} degrees at the unknown-leg point "${name}", so contestants can see where it is. `
+  + 'Choose a place where the segment runs straight on or curves smoothly.'
 );
 
 export const unknownLegBendWarnings = (bends: UnknownLegBend[]): string[] => (
   bends.map((bend) => unknownLegBendMessage(bend.name, bend.bendDegrees))
 );
-
-// The size of a screen pixel on the ground, in metres, at [latitude] and web map zoom [zoom] (256 pixel tiles).
-export const metersPerPixel = (latitude: number, zoom: number): number => (
-  (40075016.686 * Math.cos(toRad(latitude))) / (256 * 2 ** zoom)
-);
-
-export interface Continuation {
-  snapped: boolean;
-  // Where the extension waypoint goes: on the continuation when snapped, otherwise where it was clicked.
-  point: LatLng;
-}
-
-// A click for the first extension waypoint of the unknown-leg point at [from], whose line arrives travelling [bearing]
-// degrees: put on the continuation of that line when it is within [snapPixels] screen pixels (at [metresPerPixel]) of it
-// and ahead of the point, otherwise left where it was clicked.
-export const snapToContinuation = (
-  from: LatLng,
-  bearing: number,
-  click: LatLng,
-  metresPerPixel: number,
-  snapPixels: number = CONTINUATION_SNAP_PIXELS,
-): Continuation => {
-  const distance = getDistance(from, click);
-  // The angle between the line and the way to the click gives the distance along the line and the distance off it
-  const angle = toRad(getAngleDiff(getBearing(from, click), bearing));
-  const along = distance * Math.cos(angle);
-  const across = Math.abs(distance * Math.sin(angle));
-  if (along < MINIMUM_EXTENSION_METRES || across > snapPixels * metresPerPixel) {
-    return { snapped: false, point: click };
-  }
-  return { snapped: true, point: getDestinationPoint(from, along, bearing) };
-};

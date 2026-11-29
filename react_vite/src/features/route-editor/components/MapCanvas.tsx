@@ -14,6 +14,7 @@ import { RoutePoint, Gate, ObservationMarker, Polygon, LatLng, SelectionType, Mo
 import { fetchEditableRouteMapSources, fetchGlobalEditableRouteMapSources, MapSourceFetchError } from '../api';
 import { MapSource } from '../types';
 import { previousOnDummyBranch } from '../unknownLegWizard';
+import type { SegmentMark } from '../unknownLegSegments';
 import { findPlacingModeHit, HIT_RADIUS_PX } from '../routeEditorMapClickHelpers';
 import { isPlacing } from '../modeBanner';
 
@@ -81,12 +82,10 @@ interface MapCanvasProps {
     onConnectClick?: (latlng: LatLng) => void;
     // A click on an unknown leg while a further unknown-leg point is being chosen
     onChainClick?: (latlng: LatLng) => void;
-    // 2.A5: the faint continuation of the leg into an unknown-leg point whose first extension waypoint is being placed, and
-    // the unknown-leg points where the line the contestants see bends
-    continuationGuide?: Renderers.ContinuationGuide | null;
+    // 2.A5: the unknown-leg points where the segment the contestants see turns
     unknownLegBends?: Renderers.BentUnknownLeg[];
-    activeTriggerId?: string | null;
-    emphasizeUnknownLegTriggers?: boolean;
+    // 2.A5: the first and the last point of each segment (marked on the map)
+    segmentMarks?: Map<string, SegmentMark>;
     setRoutePoints: React.Dispatch<React.SetStateAction<RoutePoint[]>>;
     setStandalonePoints: React.Dispatch<React.SetStateAction<RoutePoint[]>>;
     setGates: React.Dispatch<React.SetStateAction<Gate[]>>;
@@ -125,10 +124,8 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
   onNotice,
   onConnectClick,
   onChainClick,
-  continuationGuide,
   unknownLegBends,
-  activeTriggerId,
-  emphasizeUnknownLegTriggers,
+  segmentMarks,
   setRoutePoints,
   setStandalonePoints,
   setGates,
@@ -614,14 +611,13 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
     );
 
     // --- RENDERER: UNKNOWN-LEG GUIDES (2.A5) ---
-    Renderers.drawUnknownLegGuides(map, polylinesRef, continuationGuide, unknownLegBends);
+    Renderers.drawUnknownLegGuides(map, polylinesRef, unknownLegBends);
 
     // --- RENDERER: DRAW POINTS ---
-    Renderers.drawPoints(map, routePoints, mode, selectedId, markersRef, dragRef, handleDragMove, handleDragEnd, hideLabels, setSelectedId, setSelectionType, setMode, 'point', { activeTriggerId, emphasizeUnknownLegTriggers, hits });
+    Renderers.drawPoints(map, routePoints, mode, selectedId, markersRef, dragRef, handleDragMove, handleDragEnd, hideLabels, setSelectedId, setSelectionType, setMode, 'point', { hits, segmentMarks });
     Renderers.drawPoints(map, standalonePoints, mode, selectedId, markersRef, dragRef, handleDragMove, handleDragEnd, hideLabels, setSelectedId, setSelectionType, setMode, 'standalone_point', {
-      activeTriggerId,
-      emphasizeUnknownLegTriggers,
       hits,
+      segmentMarks,
       previousOf: (point) => previousOnDummyBranch(point, routePoints, standalonePoints),
     });
 
@@ -727,8 +723,8 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
     routePoints, standalonePoints, gates, tempGatePoint, showCorridor, observationMarkers, 
     polygons, tempPolygonPoints, selectedId, selectionType, mode,
     setRoutePoints, setStandalonePoints, setGates, setObservationMarkers, setPolygons, 
-    setSelectedId, setSelectionType, setMode, setTempPolygonPoints, hideLabels, activeTriggerId, emphasizeUnknownLegTriggers, legInsertType, onEdit, onDragGestureStart, onNotice,
-    onConnectClick, onChainClick, continuationGuide, unknownLegBends
+    setSelectedId, setSelectionType, setMode, setTempPolygonPoints, hideLabels, legInsertType, onEdit, onDragGestureStart, onNotice,
+    onConnectClick, onChainClick, unknownLegBends, segmentMarks
   ]);
 
   return (

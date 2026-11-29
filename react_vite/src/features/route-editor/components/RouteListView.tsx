@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle, Camera, Hexagon, Clock, Crosshair, Ruler } from 'lucide-react';
 import { RoutePoint, Gate, ObservationMarker, Polygon, SelectionType } from '../../../types';
+import { classifyRoute } from '../unknownLegSegments';
 
 interface RouteListViewProps {
     routePoints: RoutePoint[];
@@ -11,6 +12,11 @@ interface RouteListViewProps {
     validationErrors: string[];
     // Worth knowing, but the route is still valid (a bend at an unknown-leg point)
     validationWarnings?: string[];
+    // What the task the route is made for still needs, in plain words ("Not finished: connect the segments"): the route is
+    // not "valid" while it is not empty
+    unfinished?: string[];
+    // 2.A5: the points are listed by segment, with the unknown legs between them
+    groupBySegment?: boolean;
     onSelect: (id: string, type: SelectionType) => void;
 }
 
@@ -22,11 +28,13 @@ const RouteListView: React.FC<RouteListViewProps> = ({
   polygons,
   validationErrors, 
   validationWarnings = [],
+  unfinished = [],
+  groupBySegment = false,
   onSelect 
 }) => {
   const orderedRoutePoints = routePoints.filter((p) => (p.featureType || 'route_waypoint') === 'route_waypoint');
   const unknownLegTriggerOptions = orderedRoutePoints.filter((p) => p.type === 'ul');
-  const dummyBranchPoints = standalonePoints.filter((p) => p.featureType === 'dummy_branch_waypoint');
+  const pastThePoint = standalonePoints.filter((p) => p.featureType === 'dummy_branch_waypoint');
   const catalogueTurnpoints = standalonePoints.filter((p) => p.featureType === 'catalogue_turnpoint');
   const timedTurnpoints = standalonePoints.filter((p) => p.type === 'timed_turnpoint');
   const circleMarkers = standalonePoints.filter((p) => (
@@ -51,17 +59,92 @@ const RouteListView: React.FC<RouteListViewProps> = ({
     }
   };
 
+  // 2.A5: the points by segment, with the unknown legs between the segments
+  interface PointGroup {
+    key: string;
+    kind: 'segment' | 'unknown' | 'gap';
+    title: string;
+    note?: string;
+    points: Array<{ point: RoutePoint; index: number }>;
+    past: RoutePoint[];
+  }
+  const segmentGroups: PointGroup[] = [];
+  if (groupBySegment) {
+    const { segments } = classifyRoute(routePoints, standalonePoints);
+    const indexOf = new Map(routePoints.map((point, index) => [point.id, index]));
+    const entry = (point: RoutePoint) => ({ point, index: indexOf.get(point.id) ?? 0 });
+    segments.forEach((segment, position) => {
+      segmentGroups.push({
+        key: `segment-${segment.index}`,
+        kind: 'segment',
+        title: `Segment ${segment.index + 1}`,
+        points: segment.points.map(entry),
+        past: segment.extension,
+      });
+      const next = segments[position + 1];
+      if (!next) return;
+      if (segment.connected) {
+        segmentGroups.push({
+          key: `unknown-${segment.index}`,
+          kind: 'unknown',
+          title: 'Unknown leg',
+          note: `From the unknown-leg point to the start of segment ${next.index + 1}${segment.connection.length > 0 ? ', through:' : ''}`,
+          points: segment.connection.map(entry),
+          past: [],
+        });
+      } else {
+        segmentGroups.push({
+          key: `gap-${segment.index}`,
+          kind: 'gap',
+          title: 'Not connected yet',
+          note: `Nothing joins segment ${segment.index + 1} to segment ${next.index + 1}: connect the segments.`,
+          points: [],
+          past: [],
+        });
+      }
+    });
+  }
+
+  const renderRoutePoint = (p: RoutePoint, i: number) => (
+    <li 
+      key={p.id} 
+      className="flex items-center justify-between p-2 bg-base-100 border rounded hover:bg-base-200 cursor-pointer text-sm gap-2"
+      onClick={() => onSelect(p.id, 'point')}
+    >
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <span className="font-mono text-[10px] w-4 opacity-50 flex-shrink-0 text-right">{i + 1}</span>
+        <span className="font-medium truncate" title={p.name}>{p.name}</span>
+        <div className="flex items-center gap-1 flex-shrink-0 opacity-70 border-l pl-1 border-base-300 ml-1">
+          {p.isTiming && <Clock size={11} className="text-primary" />}
+          {p.isPassing && <Crosshair size={11} className="text-secondary" />}
+          <Ruler size={11} />
+          <span className="text-[9px] font-bold">{(p.width / 1852).toFixed(1)}NM</span>
+        </div>
+      </div>
+      <span className={`badge badge-sm flex-shrink-0 uppercase text-[9px] h-4 leading-none font-bold ${
+        (p.type === 'sp') ? 'badge-success' :
+        (p.type === 'fp') ? 'badge-error' :
+        p.type === 'secret' ? 'badge-ghost' :
+        p.type === 'ul' ? 'badge-accent' :
+        'badge-info'
+      }`}>
+        {p.type}
+      </span>
+    </li>
+  );
+
   return (
     <div className="space-y-6">
-      <div className={`alert ${validationErrors.length > 0 ? 'alert-warning' : 'alert-success'} shadow-sm text-sm py-2`}>
+      <div className={`alert ${validationErrors.length > 0 || unfinished.length > 0 ? 'alert-warning' : 'alert-success'} shadow-sm text-sm py-2`}>
+        <div className="w-full">
         <div className="flex items-center space-x-2 mb-2">
-          {validationErrors.length > 0 ? (
+          {validationErrors.length > 0 || unfinished.length > 0 ? (
             <AlertTriangle className="text-amber-500" size={20} />
           ) : (
             <CheckCircle className="text-green-500" size={20} />
           )}
-          <h3 className={`font-semibold ${validationErrors.length > 0 ? 'text-amber-800' : 'text-green-800'}`}>
-            {validationErrors.length > 0 ? "Route Issues" : "Route Valid"}
+          <h3 className={`font-semibold ${validationErrors.length > 0 || unfinished.length > 0 ? 'text-amber-800' : 'text-green-800'}`}>
+            {validationErrors.length > 0 ? "Route Issues" : unfinished.length > 0 ? "Not finished" : "Route Valid"}
           </h3>
         </div>
         {validationErrors.length > 0 && (
@@ -69,6 +152,12 @@ const RouteListView: React.FC<RouteListViewProps> = ({
             {validationErrors.map((e, i) => <li key={i}>{e}</li>)}
           </ul>
         )}
+        {unfinished.length > 0 && (
+          <ul className="list-disc pl-5 text-xs text-amber-800 space-y-1" data-testid="route-unfinished">
+            {unfinished.map((item) => <li key={item}>{item}</li>)}
+          </ul>
+        )}
+        </div>
       </div>
 
       {validationWarnings.length > 0 && (
@@ -84,6 +173,33 @@ const RouteListView: React.FC<RouteListViewProps> = ({
         </div>
       )}
 
+      {groupBySegment ? (
+        <div className="space-y-3" data-testid="route-segments">
+          <h3 className="text-xs font-bold text-gray-500 uppercase">Route</h3>
+          {segmentGroups.length === 0 && <p className="text-sm text-gray-400 italic">No route points added yet.</p>}
+          {segmentGroups.map((group) => (
+            <div key={group.key} data-group={group.kind}>
+              <h4 className={`text-[11px] font-bold uppercase mb-1 ${group.kind === 'segment' ? 'text-indigo-700' : group.kind === 'unknown' ? 'text-amber-700' : 'text-gray-400'}`}>
+                {group.title}
+              </h4>
+              {group.note && <p className="text-[11px] text-gray-400 mb-1">{group.note}</p>}
+              <ul className="space-y-1">
+                {group.points.map(({ point, index }) => renderRoutePoint(point, index))}
+                {group.past.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center justify-between p-2 bg-base-100 border border-dashed rounded hover:bg-base-200 cursor-pointer text-sm gap-2 opacity-75"
+                    onClick={() => onSelect(p.id, 'standalone_point')}
+                  >
+                    <span className="font-medium truncate" title={p.name}>{p.name}</span>
+                    <span className="text-[10px] text-gray-500 flex-shrink-0">past the unknown-leg point</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : (
       <div>
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-xs font-bold text-gray-500 uppercase">Route Backbone</h3>
@@ -92,44 +208,20 @@ const RouteListView: React.FC<RouteListViewProps> = ({
           <p className="text-sm text-gray-400 italic">No route backbone points added yet.</p>
         ) : (
           <ul className="space-y-1">
-            {orderedRoutePoints.map((p, i) => (
-              <li 
-                key={p.id} 
-                className="flex items-center justify-between p-2 bg-base-100 border rounded hover:bg-base-200 cursor-pointer text-sm gap-2"
-                onClick={() => onSelect(p.id, 'point')}
-              >
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <span className="font-mono text-[10px] w-4 opacity-50 flex-shrink-0 text-right">{i + 1}</span>
-                  <span className="font-medium truncate" title={p.name}>{p.name}</span>
-                  <div className="flex items-center gap-1 flex-shrink-0 opacity-70 border-l pl-1 border-base-300 ml-1">
-                    {p.isTiming && <Clock size={11} className="text-primary" />}
-                    {p.isPassing && <Crosshair size={11} className="text-secondary" />}
-                    <Ruler size={11} />
-                    <span className="text-[9px] font-bold">{(p.width / 1852).toFixed(1)}NM</span>
-                  </div>
-                </div>
-                <span className={`badge badge-sm flex-shrink-0 uppercase text-[9px] h-4 leading-none font-bold ${
-                  (p.type === 'sp') ? 'badge-success' :
-                  (p.type === 'fp') ? 'badge-error' :
-                  p.type === 'secret' ? 'badge-ghost' :
-                  p.type === 'ul' ? 'badge-accent' :
-                  'badge-info'
-                }`}>
-                  {p.type}
-                </span>
-              </li>
-            ))}
+            {orderedRoutePoints.map((p, i) => renderRoutePoint(p, i))}
           </ul>
         )}
       </div>
+      )}
 
+      {!groupBySegment && (
       <div>
-        <h3 className="text-xs font-bold text-gray-500 uppercase mb-2">Extensions</h3>
-        {dummyBranchPoints.length === 0 ? (
-          <p className="text-sm text-gray-400 italic">No extension waypoints.</p>
+        <h3 className="text-xs font-bold text-gray-500 uppercase mb-2">Past an unknown-leg point</h3>
+        {pastThePoint.length === 0 ? (
+          <p className="text-sm text-gray-400 italic">No waypoints past an unknown-leg point.</p>
         ) : (
           <ul className="space-y-1">
-            {dummyBranchPoints.map((p) => (
+            {pastThePoint.map((p) => (
               <li
                 key={p.id}
                 className="p-2 bg-base-100 border rounded hover:bg-base-200 cursor-pointer text-sm space-y-1"
@@ -137,16 +229,17 @@ const RouteListView: React.FC<RouteListViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium truncate" title={p.name}>{p.name}</span>
-                  <span className="badge badge-sm badge-neutral uppercase text-[9px] h-4 leading-none font-bold">extension</span>
+                  <span className="badge badge-sm badge-neutral uppercase text-[9px] h-4 leading-none font-bold">past the point</span>
                 </div>
                 <div className="text-[11px] text-gray-500">
-                  Trigger {(unknownLegTriggerOptions.find((trigger) => trigger.id === p.triggerPointId)?.name) || p.triggerPointId || 'unassigned'} · branch step {(p.branchSequence ?? 0) + 1}
+                  After the unknown-leg point {(unknownLegTriggerOptions.find((trigger) => trigger.id === p.triggerPointId)?.name) || 'unassigned'}
                 </div>
               </li>
             ))}
           </ul>
         )}
       </div>
+      )}
 
       <div>
         <h3 className="text-xs font-bold text-gray-500 uppercase mb-2">Timed Turnpoints</h3>

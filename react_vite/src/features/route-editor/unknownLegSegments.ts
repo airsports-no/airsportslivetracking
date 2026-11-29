@@ -126,6 +126,28 @@ export const chainedPointIds = (routePoints: RoutePoint[]): Set<string> => {
 // How many segments are not yet connected to the next one (the backend's unconnected_segment_break fact).
 export const unconnectedBreakCount = (routePoints: RoutePoint[]): number => routePoints.filter((point) => point.startsNewSegment).length;
 
+// ---- Where a segment begins and ends -----------------------------------------------------------------------------------
+
+export interface SegmentMark {
+  role: 'start' | 'end';
+  // The segment's number as the user counts them: 1, 2, ...
+  segment: number;
+}
+
+// The first and the last point of each segment as the contestants see it, by point id (route points and the points past an
+// unknown-leg point alike). The last point of a connected segment is its last point past the unknown-leg point, or the
+// unknown-leg point itself when the pilot leaves at the end of the drawn segment.
+export const segmentMarks = (routePoints: RoutePoint[], standalonePoints: RoutePoint[]): Map<string, SegmentMark> => {
+  const marks = new Map<string, SegmentMark>();
+  segmentsOf(routePoints, standalonePoints).forEach((segment) => {
+    const drawn = [...segment.points, ...segment.extension];
+    if (drawn.length === 0) return;
+    marks.set(drawn[0].id, { role: 'start', segment: segment.index + 1 });
+    if (drawn.length > 1) marks.set(drawn[drawn.length - 1].id, { role: 'end', segment: segment.index + 1 });
+  });
+  return marks;
+};
+
 // ---- Starting a segment ---------------------------------------------------------------------------------------------
 
 // A segment needs a point to leave it by, so the next one can only be started after the current last one has two points.
@@ -318,6 +340,14 @@ const join = (first: string | undefined, second: string | undefined): string | u
  */
 export const connectAtWaypoint = (routePoints: RoutePoint[], standalonePoints: RoutePoint[], pointId: string): SegmentChange => {
   const classified = classifyRoute(routePoints, standalonePoints);
+  // A waypoint past the unknown-leg point of a connected segment: the organiser chooses the place again, there
+  const past = classified.segments.find((item) => item.connected && item.extension.some((point) => point.id === pointId));
+  if (past) {
+    const prepared = prepare(routePoints, standalonePoints, past.index);
+    if ('notice' in prepared) return { kind: 'notice', message: prepared.notice };
+    const result = connectAtWaypoint(prepared.routePoints, prepared.standalonePoints, pointId);
+    return result.kind === 'changed' ? { ...result, note: join(prepared.note, result.note) } : result;
+  }
   const index = routePoints.findIndex((point) => point.id === pointId);
   if (index === -1) return { kind: 'notice', message: NOT_ON_A_SEGMENT_NOTICE };
   const segment = classified.segments[classified.segmentOf[index]];
@@ -526,8 +556,9 @@ export const settleRoute = (
         && hasControl(now.turnOff) && hasControl(now.extension);
       const straight = now.turnOff.segmentType !== 'curved' && now.extension.segmentType !== 'curved';
       if (!curved && !straight) return;
-      // Only P itself was dragged (it moved, nothing around it did): it slides along the segment
-      const draggedAlone = !samePlace(old.turnOff, now.turnOff) && !moved.before && !moved.extension;
+      // Only P itself was dragged (it moved, and so did the handles of the curves into and out of it, which a drag carries
+      // along; nothing else did): it slides along the segment
+      const draggedAlone = !samePlace(old.turnOff, now.turnOff) && !moved.before && samePlace(old.extension, now.extension);
 
       let location: LatLng;
       let turnOffControl: LatLng | undefined;

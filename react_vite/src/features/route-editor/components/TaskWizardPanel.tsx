@@ -1,5 +1,5 @@
-import React from 'react';
-import { AlertTriangle, CheckCircle2, Circle, CircleDot, Wand2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Circle, CircleDot, Wand2, X } from 'lucide-react';
 import { getVisibleTaskTemplates, groupTemplates, getTaskTemplateById } from '../taskTemplates';
 import type { RouteRequirementResult, RouteRequirementTool } from '../api';
 import { type CompatibilityStatus, type WizardChecklist, type WizardStepState } from '../taskRequirements';
@@ -65,6 +65,12 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
   );
   const grouped = groupTemplates(visibleTemplates);
   const activeStep = checklist ? findStep(checklist.steps, activeTool) : undefined;
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const toggleHelp = (key: string) => setExpanded((previous) => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
 
   const renderButtons = (state: WizardStepState) => {
     if (activeStep?.key === state.key) {
@@ -102,6 +108,12 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
   const renderStep = (state: WizardStepState, index: number | null) => {
     const active = activeStep?.key === state.key;
     const complete = state.required && state.met;
+    // The help of the step that is not the current one is folded away, to keep the list short
+    const helpShown = active || expanded.has(state.key);
+    const count = checklist?.confirmed && state.primary
+      ? describeLimits(state.primary)
+      : state.primary?.maximum === 0 ? '' : `${state.count} placed`;
+    const action = stepActions?.[state.key];
     return (
       <div
         key={state.key}
@@ -109,52 +121,62 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
         data-active={active ? 'true' : undefined}
         className={`p-3 rounded-lg border bg-base-50 ${active ? 'border-primary ring-1 ring-primary bg-primary/5' : 'border-base-300'}`}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              {active ? (
-                <CircleDot size={16} className="text-primary" />
-              ) : complete ? (
-                <CheckCircle2 size={16} className="text-success" />
-              ) : (
-                <Circle size={16} className="text-gray-400" />
-              )}
-              <span className="font-medium text-sm">{index !== null ? `${index + 1}. ` : ''}{state.label}</span>
+        <div className="flex items-start gap-2">
+          <span className="mt-0.5 shrink-0">
+            {active ? (
+              <CircleDot size={16} className="text-primary" />
+            ) : complete ? (
+              <CheckCircle2 size={16} className="text-success" />
+            ) : (
+              <Circle size={16} className="text-gray-400" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-sm leading-snug">{index !== null ? `${index + 1}. ` : ''}{state.label}</div>
+            <div className="flex items-center gap-2 flex-wrap mt-0.5">
               {active && <span className="badge badge-primary badge-xs">Current step</span>}
               {!state.required && <span className="badge badge-ghost badge-xs">Optional</span>}
+              {count && <span className="text-[11px] text-gray-400">{count}</span>}
             </div>
-            {state.help && <p className="text-xs text-gray-500 mt-1 ml-6">{state.help}</p>}
-            <p className="text-[11px] text-gray-400 mt-1 ml-6">
-              {checklist?.confirmed && state.primary
-                ? describeLimits(state.primary)
-                : state.primary?.maximum === 0 ? '' : `${state.count} placed`}
-            </p>
-            {state.message && (
-              <p className="text-[11px] text-warning mt-1 ml-6">{state.message}</p>
-            )}
-            {(stepWarnings?.[state.key] ?? []).map((warning) => (
-              <p key={warning} role="alert" className="text-[11px] text-red-700 mt-1 ml-6 flex items-start gap-1">
-                <AlertTriangle size={12} className="shrink-0 mt-0.5" />
-                <span>{warning}</span>
-              </p>
-            ))}
-            {active && stepActions?.[state.key] && (
-              <div className="mt-2 ml-6">
-                <button
-                  type="button"
-                  onClick={stepActions[state.key]?.onClick}
-                  disabled={stepActions[state.key]?.disabled}
-                  title={stepActions[state.key]?.title}
-                  aria-pressed={stepActions[state.key]?.pressed}
-                  className={`btn btn-xs ${stepActions[state.key]?.pressed ? 'btn-primary' : 'btn-outline'}`}
-                >
-                  {stepActions[state.key]?.label}
-                </button>
-              </div>
-            )}
           </div>
-          <div className="shrink-0">{renderButtons(state)}</div>
+          {state.help && !active && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs btn-square shrink-0"
+              aria-expanded={helpShown}
+              aria-label={helpShown ? `Hide the help for ${state.label}` : `Show the help for ${state.label}`}
+              title={helpShown ? 'Hide the help' : 'Show the help'}
+              onClick={() => toggleHelp(state.key)}
+            >
+              {helpShown ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+          )}
         </div>
+        {state.help && helpShown && <p className="text-xs text-gray-500 mt-2">{state.help}</p>}
+        {state.message && (
+          <p className="text-[11px] text-warning mt-1">{state.message}</p>
+        )}
+        {(stepWarnings?.[state.key] ?? []).map((warning) => (
+          <p key={warning} role="status" className="text-[11px] text-red-700 mt-1 flex items-start gap-1">
+            <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+            <span>{warning}</span>
+          </p>
+        ))}
+        {active && action && (
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={action.onClick}
+              disabled={action.disabled}
+              title={action.title}
+              aria-pressed={action.pressed}
+              className={`btn btn-xs h-auto min-h-6 w-full whitespace-normal py-1 leading-snug ${action.pressed ? 'btn-primary' : 'btn-outline'}`}
+            >
+              {action.label}
+            </button>
+          </div>
+        )}
+        <div className="mt-2 flex justify-end">{renderButtons(state)}</div>
       </div>
     );
   };

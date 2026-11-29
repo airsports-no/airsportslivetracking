@@ -151,7 +151,7 @@ class TaskCompiler:
                 continue
             dummy_branch_by_trigger.setdefault(trigger_id, []).append(feature)
         for branch_items in dummy_branch_by_trigger.values():
-            branch_items.sort(key=lambda item: item.get("properties", {}).get("branchSequence", 0))
+            branch_items.sort(key=lambda item: item.get("properties", {}).get("branchSequence") or 0)
 
         def append_actual_name(name: str):
             if not actual_route_names or actual_route_names[-1] != name:

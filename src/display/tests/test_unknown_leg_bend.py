@@ -148,6 +148,15 @@ class BendOfAStraightLegTest(TestCase):
     def test_a_point_without_an_extension_has_nothing_to_compare(self):
         self.assertEqual([], unknown_leg_bends(route_of(precision_route_geojson(unknown_legs={"TP1": []}))))
 
+    def test_a_null_branch_sequence_counts_as_zero(self):
+        geojson = precision_route_geojson(unknown_legs={"TP1": [(125.0, 3000.0), (90.0, 2000.0)]})
+        for feature in geojson["features"]:
+            if feature["properties"].get("featureType") == "dummy_branch_waypoint":
+                feature["properties"]["branchSequence"] = None
+        # Both sort as zero, in the order they come: the first one decides, as before
+        (bend,) = unknown_leg_bends(route_of(geojson))
+        self.assertEqual("TP1", bend.point_name)
+
     def test_a_route_without_unknown_legs_has_no_bends(self):
         self.assertEqual([], unknown_leg_bends(route_of(precision_route_geojson())))
         self.assertEqual([], unknown_leg_bends(None))
@@ -155,9 +164,10 @@ class BendOfAStraightLegTest(TestCase):
 
     def test_the_message_says_what_is_wrong_why_it_matters_and_what_to_do(self):
         message = unknown_leg_bend_message("TP1", 35.2)
-        self.assertIn('bends 35 degrees at the unknown-leg point "TP1"', message)
-        self.assertIn("Contestants can see where the segment bends", message)
-        self.assertIn("Move the first extension waypoint onto the continuation of the leg, or curve the leg.", message)
+        self.assertIn('turns 35 degrees at the unknown-leg point "TP1"', message)
+        self.assertIn("so contestants can see where it is", message)
+        self.assertIn("Choose a place where the segment runs straight on or curves smoothly.", message)
+        self.assertNotIn("extension", message)
 
     def test_the_warning_is_reported_with_the_route_and_is_not_a_failed_requirement(self):
         route = route_of(precision_route_geojson(unknown_legs={"TP1": [(125.0, 3000.0)]}))
@@ -173,7 +183,7 @@ class BendOfAStraightLegTest(TestCase):
 
 
 def warning_degrees(warning) -> float:
-    return float(warning.message.split("bends ")[1].split(" degrees")[0])
+    return float(warning.message.split("turns ")[1].split(" degrees")[0])
 
 
 class BendOfACurvedLegTest(TestCase):
@@ -255,7 +265,7 @@ class TaskCompatibilityApiWarningsTest(TestCase):
         (warning,) = payload["warnings"]
         self.assertEqual("unknown_leg_bend", warning["key"])
         self.assertEqual(["TP1"], warning["points"])
-        self.assertIn("Contestants can see where the segment bends", warning["message"])
+        self.assertIn("so contestants can see where it is", warning["message"])
         unknown_legs = next(entry for entry in payload["subtypes"] if entry["key"] == UNKNOWN_LEGS)
         self.assertTrue(unknown_legs["compatible"])
         self.assertEqual([], unknown_legs["missing_reasons"])

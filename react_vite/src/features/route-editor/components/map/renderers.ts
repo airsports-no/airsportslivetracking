@@ -13,7 +13,7 @@ import { RoutePoint, Gate, LatLng, Polygon, Mode, SelectionType } from '../../..
 import { hasDraggedPastThreshold, MID_LEG_DOT_HINT } from '../../midLegDrag';
 import { UNKNOWN_LEG_TRIGGER_TYPE } from '../../unknownLegWizard';
 import { routeRuns, type DrawnLeg } from '../../routeRuns';
-import { classifyRoute } from '../../unknownLegSegments';
+import { classifyRoute, type SegmentMark } from '../../unknownLegSegments';
 import { selectPointByClick } from '../../pointSelection';
 import { applyLegInsert, findNearestHit, findPlacingModeHit, HIT_RADIUS_PX, legClickAction, type HitKind } from '../../routeEditorMapClickHelpers';
 
@@ -47,9 +47,9 @@ type PointMarkerStyle = {
 
 export const getRoutePointMarkerStyle = (
   point: RoutePoint,
-  options: { activeTriggerId?: string | null; emphasizeTriggers?: boolean } = {},
+  options: { activeTriggerId?: string | null; emphasizeTriggers?: boolean; segmentRole?: 'start' | 'end' } = {},
 ): PointMarkerStyle => {
-  const { activeTriggerId = null, emphasizeTriggers = false } = options;
+  const { activeTriggerId = null, emphasizeTriggers = false, segmentRole } = options;
 
   let color = '#3b82f6';
   let radius = 6;
@@ -80,17 +80,30 @@ export const getRoutePointMarkerStyle = (
     };
   }
 
+  // 2.A5: the first point of a segment has a solid ring, the last one a dotted ring (the unknown-leg point has its own)
+  if (segmentRole) {
+    return {
+      color,
+      radius,
+      ring: { color: SEGMENT_RING_COLOR, weight: 3, dashArray: segmentRole === 'end' ? '1 5' : undefined },
+    };
+  }
+
   return { color, radius };
 };
 
-const getPointTooltipLabel = (point: RoutePoint, index: number) => {
+export const SEGMENT_RING_COLOR = '#4338ca';
+
+const getPointTooltipLabel = (point: RoutePoint, index: number, mark?: SegmentMark) => {
+  const where = mark
+    ? `<br><span style="font-size:10px;font-weight:600;color:${SEGMENT_RING_COLOR}">${mark.role} of segment ${mark.segment}</span>`
+    : '';
   if (point.type === UNKNOWN_LEG_TRIGGER_TYPE) {
-    return `${index + 1}. ⚑ UL ${point.name}`;
+    return `${index + 1}. ⚑ ${point.name}${where}`;
   }
-  if (point.featureType === 'dummy_branch_waypoint') {
-    return `${index + 1}. ${point.name} (extension)`;
-  }
-  return `${index + 1}. ${point.name}`;
+  // The points past an unknown-leg point are part of the segment (muted on the map): no number of their own
+  if (point.featureType === 'dummy_branch_waypoint') return `${point.name}${where}`;
+  return `${index + 1}. ${point.name}${where}`;
 };
 
 /**
@@ -295,11 +308,17 @@ export const drawRouteLine = (
   }
 
   if (runs.unknownLegs.length > 0) {
-    const unknownLine = L.polyline(runs.unknownLegs.map((run) => runLatLngs(run, true)), {
+    const unknownLatLngs = runs.unknownLegs.map((run) => runLatLngs(run, true));
+    const dashed = L.polyline(unknownLatLngs, {
       color: '#f59e0b',
       weight: 3,
       dashArray: '10 8',
+      interactive: false,
     }).addTo(map);
+    polylinesRef.current.push(dashed);
+    // A dashed line is only hit on its dashes: the clicks go to a solid line over it that is not drawn (and wider, so that a
+    // click near a leg is a click on it)
+    const unknownLine = L.polyline(unknownLatLngs, { color: '#f59e0b', weight: 12, opacity: 0 }).addTo(map);
     unknownLine.on('click', (e: L.LeafletMouseEvent) => {
       if (legInsertType === UNKNOWN_LEG_TRIGGER_TYPE) {
         if (!onChainClick) return;
@@ -456,6 +475,8 @@ export const drawPoints = (
     previousOf?: (point: RoutePoint, index: number) => RoutePoint | undefined;
     // Where the points' hit areas are registered (see HitRegistry)
     hits?: HitRegistry;
+    // 2.A5: the first and the last point of each segment
+    segmentMarks?: Map<string, SegmentMark>;
   } = {},
 ) => {
   const hits = options.hits ?? createHitRegistry(map);
@@ -464,6 +485,8 @@ export const drawPoints = (
     const style = getRoutePointMarkerStyle(p, {
       activeTriggerId: options.activeTriggerId,
       emphasizeTriggers: options.emphasizeUnknownLegTriggers,
+      // A point that has its own ring (the unknown-leg point) keeps it
+      segmentRole: p.type === UNKNOWN_LEG_TRIGGER_TYPE ? undefined : options.segmentMarks?.get(p.id)?.role,
     });
 
     const pointGroup = L.featureGroup().addTo(map);
@@ -561,7 +584,7 @@ export const drawPoints = (
           map.on('mouseup', handleDragEnd);
         },
     }, {
-      tooltip: { text: getPointTooltipLabel(p, index), options: { permanent: !hideLabels, direction: 'right', offset: [10, 0] } },
+      tooltip: { text: getPointTooltipLabel(p, index, options.segmentMarks?.get(p.id)), options: { permanent: !hideLabels, direction: 'right', offset: [10, 0] } },
       lockMapWhileHovered: { mode, dragRef },
     });
 
@@ -856,14 +879,6 @@ export const drawPolygonHandles = (
 };
 
 // How far the faint continuation of the leg into an unknown-leg point is drawn: far beyond any extension that fits a map.
-const CONTINUATION_GUIDE_METRES = 100_000;
-
-export interface ContinuationGuide {
-  // The unknown-leg point, and the direction the line travels as it arrives there.
-  from: LatLng;
-  bearing: number;
-}
-
 export interface BentUnknownLeg {
   triggerId: string;
   name: string;
@@ -873,27 +888,14 @@ export interface BentUnknownLeg {
 }
 
 /**
- * What helps the organiser keep the line the contestants see straight through an unknown-leg point (2.A5): while the
- * point's first extension waypoint is placed, a faint line from the point along the continuation of the leg into it, and
- * on every unknown-leg point where the segment bends a red ring and a label with the bend.
+ * What helps the organiser keep the segment the contestants see free of a corner at an unknown-leg point (2.A5): a red
+ * ring and a label with the turn on every unknown-leg point where the segment turns.
  */
 export const drawUnknownLegGuides = (
   map: L.Map,
   polylinesRef: React.MutableRefObject<L.Layer[]>,
-  continuation: ContinuationGuide | null | undefined,
   bends: BentUnknownLeg[] | undefined,
 ) => {
-  if (continuation) {
-    const end = getDestinationPoint(continuation.from, CONTINUATION_GUIDE_METRES, continuation.bearing);
-    const guide = L.polyline([[continuation.from.lat, continuation.from.lng], [end.lat, end.lng]], {
-      color: '#f59e0b',
-      weight: 2,
-      opacity: 0.55,
-      dashArray: '2 8',
-      interactive: false,
-    }).addTo(map);
-    polylinesRef.current.push(guide);
-  }
   (bends ?? []).forEach((bend) => {
     const ring = L.circleMarker([bend.lat, bend.lng], {
       radius: 17,
@@ -907,7 +909,7 @@ export const drawUnknownLegGuides = (
     const label = L.marker([bend.lat, bend.lng], {
       icon: L.divIcon({
         className: 'bg-transparent',
-        html: `<div class="transform -translate-x-1/2 translate-y-[24px] bg-red-600 text-white px-1.5 py-0.5 rounded text-[10px] font-bold shadow whitespace-nowrap pointer-events-none w-max" title="Contestants can see where the segment bends at ${bend.name.replace(/[<>&"]/g, '')}">&#9888; line bends ${bend.bendDegrees.toFixed(0)}&deg;</div>`,
+        html: `<div class="transform -translate-x-1/2 translate-y-[24px] bg-red-600 text-white px-1.5 py-0.5 rounded text-[10px] font-bold shadow whitespace-nowrap pointer-events-none w-max" title="The segment turns at ${bend.name.replace(/[<>&"]/g, '')}, so contestants can see where the point is">&#9888; segment turns ${bend.bendDegrees.toFixed(0)}&deg;</div>`,
       }),
       interactive: false,
     }).addTo(map);

@@ -41,7 +41,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
   { id: 'cima_a2', backendKey: 'precision_navigation', label: '2.A2 Precision navigation', group: 'CIMA', subtype: 'precision_navigation', description: 'A precision route scored on its hidden gates.' },
   { id: 'cima_a3', backendKey: 'contract_navigation_time_controls', label: '2.A3 Contract navigation with time controls', group: 'CIMA', subtype: 'contract_navigation_time_controls', description: 'SP, MP and FP, with free catalogue turn points.' },
   { id: 'cima_a4', backendKey: 'known_circuit', label: '2.A4 Navigation over a known circuit', group: 'CIMA', subtype: 'known_circuit', description: 'A known circuit with time gates, hidden gates or photos.' },
-  { id: 'cima_a5', backendKey: 'unknown_legs', label: '2.A5 Navigation with unknown legs', group: 'CIMA', subtype: 'unknown_legs', description: 'A true route with unknown-leg points and extension waypoints.' },
+  { id: 'cima_a5', backendKey: 'unknown_legs', label: '2.A5 Navigation with unknown legs', group: 'CIMA', subtype: 'unknown_legs', description: 'Segments the contestants see, joined by unknown legs that start where the pilot leaves a segment.' },
   { id: 'cima_a6', backendKey: 'turnpoint_hunt', label: '2.A6 Turnpoint hunt', group: 'CIMA', subtype: 'turnpoint_hunt', description: 'No route: three timed turn points and free catalogue turn points.' },
   { id: 'cima_a7', backendKey: 'circle', label: '2.A7 Circle', group: 'CIMA', subtype: 'circle', description: 'Circle start, centre, entry and exit markers.' },
   { id: 'cima_a8', backendKey: 'anr_catalogue', label: '2.A8 Precision navigation ANR', group: 'CIMA', subtype: 'anr_catalogue', description: 'Precision navigation on an air navigation race route.' },

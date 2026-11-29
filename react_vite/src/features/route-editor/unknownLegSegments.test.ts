@@ -13,11 +13,13 @@ import {
   disconnectSegment,
   LAST_SEGMENT_NOTICE,
   SEGMENT_START_NOTICE,
+  segmentMarks,
   segmentsOf,
   settleRoute,
   unconnectedBreakCount,
 } from './unknownLegSegments';
 import { nearestCurveParameter, curvePointAt } from './curveSplit';
+import { createHistory, recordSnapshot, undo, redo, type RouteSnapshot } from './routeHistory';
 
 const point = (id: string, lat: number, lng: number, extra: Partial<RoutePoint> = {}): RoutePoint => ({
   id, name: id, lat, lng, type: 'tp', featureType: 'route_waypoint', segmentType: 'straight', width: 1852, isTiming: true, isPassing: true, ...extra,
@@ -372,6 +374,36 @@ describe('moving the points of a segment that carries a turn-off', () => {
     expect(settled.routePoints[1].segmentType).toBe('curved');
   });
 
+  it('lets a turn-off on a curve slide along the curve when it is dragged the way the editor drags it', () => {
+    const start = [
+      point('SP', 60, 10, { type: 'sp' }),
+      point('B', 60, 10.2, { segmentType: 'curved', controlLat: 60.05, controlLng: 10.1 }),
+      asSegmentStart(point('C', 60.2, 10.1)),
+      point('FP', 60.2, 10.3, { type: 'fp' }),
+    ];
+    const connected = expectOk(connectAtLeg(start, [], { lat: 60.0375, lng: 10.1 }));
+    const state = { routePoints: connected.routePoints, standalonePoints: connected.standalonePoints };
+    // The drag carries the handles of the curves into and out of the point along with it (useDragHandlers)
+    const dLat = -0.02;
+    const dLng = 0.03;
+    const dragged = {
+      routePoints: state.routePoints.map((item) => (item.type === 'ul'
+        ? { ...item, lat: item.lat + dLat, lng: item.lng + dLng, controlLat: (item.controlLat as number) + dLat, controlLng: (item.controlLng as number) + dLng }
+        : item)),
+      standalonePoints: state.standalonePoints.map((item) => ({
+        ...item, controlLat: (item.controlLat as number) + dLat, controlLng: (item.controlLng as number) + dLng,
+      })),
+    };
+    const settled = settleRoute(state, dragged);
+    const turnOff = settled.routePoints[1];
+    // On the curve the segment had: the curve through SP, the point and B is still that curve
+    const original = { lat: 60.05, lng: 10.1 };
+    const t = nearestCurveParameter(start[0], original, start[1], turnOff);
+    const onCurve = curvePointAt(start[0], original, start[1], t);
+    expect(getDistance(turnOff, onCurve)).toBeLessThan(1);
+    expect(unknownLegBends(settled.routePoints, settled.standalonePoints)).toEqual([]);
+  });
+
   it('removes the hidden gates of the unknown leg when its point moves along the segment', () => {
     const state = middle();
     const routePoints = [...state.routePoints];
@@ -390,6 +422,100 @@ describe('moving the points of a segment that carries a turn-off', () => {
     const stale = { ...connected, routePoints: connected.routePoints.map((item) => (item.id === 'C' ? { ...item, startsNewSegment: true } : item)) };
     expect(settleRoute(null, stale).routePoints.find((item) => item.id === 'C')?.startsNewSegment).toBeUndefined();
     void before;
+  });
+});
+
+describe('undoing a move of the points next to an unknown-leg point', () => {
+  // A curved segment SP-B with the unknown-leg point on the curve, a hidden gate on the unknown leg
+  const curved = () => {
+    const start = [
+      point('SP', 60, 10, { type: 'sp' }),
+      point('B', 60, 10.2, { segmentType: 'curved', controlLat: 60.05, controlLng: 10.1 }),
+      asSegmentStart(point('C', 60.2, 10.1)),
+      point('FP', 60.2, 10.3, { type: 'fp' }),
+    ];
+    const connected = expectOk(connectAtLeg(start, [], { lat: 60.0375, lng: 10.1 }));
+    const routePoints = [...connected.routePoints];
+    routePoints.splice(2, 0, secret('G', 60.1, 10.12));
+    return { routePoints, standalonePoints: connected.standalonePoints };
+  };
+  const snapshot = (state: { routePoints: RoutePoint[]; standalonePoints: RoutePoint[] }): RouteSnapshot => (
+    { ...state, gates: [], observationMarkers: [], polygons: [] }
+  );
+  // What the editor does for a change of the points: settle against the state before it (a drag arrives as many changes)
+  const settledDrag = (from: ReturnType<typeof curved>, steps: Array<Partial<RoutePoint>>) => {
+    let state = from;
+    steps.forEach((patch) => {
+      const moved = { ...state, standalonePoints: state.standalonePoints.map((item, index) => (index === 0 ? { ...item, ...patch } : item)) };
+      const settled = settleRoute(state, moved);
+      state = { routePoints: settled.routePoints, standalonePoints: settled.standalonePoints };
+    });
+    return state;
+  };
+
+  it('puts back the route exactly as it was, the unknown-leg point and the hidden gate included', () => {
+    const before = curved();
+    const after = settledDrag(before, [{ lat: 59.99, lng: 10.22 }, { lat: 59.97, lng: 10.25 }, { lat: 59.96, lng: 10.27 }]);
+    // The drag moved the point along with the waypoint and took the hidden gate with it
+    expect(after.routePoints.some((item) => item.id === 'G')).toBe(false);
+    expect(after.routePoints[1].lat).not.toBe(before.routePoints[1].lat);
+
+    let history = createHistory(snapshot(before));
+    history = recordSnapshot(history, snapshot(after), { key: 'gesture-1' });
+    const undone = undo(history).present.snapshot;
+    expect(undone.routePoints).toEqual(before.routePoints);
+    expect(undone.standalonePoints).toEqual(before.standalonePoints);
+    // ... and redo puts back the dragged route exactly as well
+    const redone = redo(undo(history)).present.snapshot;
+    expect(redone.routePoints).toEqual(after.routePoints);
+    expect(redone.standalonePoints).toEqual(after.standalonePoints);
+  });
+
+  it('is not settled again: a restored route is the reference of the settling, so nothing moves', () => {
+    const before = curved();
+    const after = settledDrag(before, [{ lat: 59.99, lng: 10.22 }, { lat: 59.96, lng: 10.27 }]);
+    const settledOnRestore = settleRoute(before, before);
+    expect(settledOnRestore.routePoints).toBe(before.routePoints);
+    expect(settledOnRestore.standalonePoints).toBe(before.standalonePoints);
+    expect(settledOnRestore.removedGates).toEqual([]);
+    // What went wrong: settling the restored route against the route it replaces reads the undo as a move of the
+    // waypoints and puts the unknown-leg point at the place it had on the dragged route
+    const wrong = settleRoute(after, before);
+    expect(wrong.routePoints).not.toEqual(before.routePoints);
+  });
+});
+
+describe('choosing a waypoint past the unknown-leg point', () => {
+  it('chooses the place again at that waypoint', () => {
+    const route = [point('SP', 60, 10, { type: 'sp' }), point('A', 60, 10.1), point('B', 60, 10.2), point('B2', 60.05, 10.3), asSegmentStart(point('C', 60.1, 10.1)), point('FP', 60.1, 10.3, { type: 'fp' })];
+    const first = expectOk(connectAtWaypoint(route, [], 'A'));
+    expect(extensionsOf('A', first.standalonePoints).map((item) => item.id)).toEqual(['B', 'B2']);
+    const again = expectOk(connectAtWaypoint(first.routePoints, first.standalonePoints, 'B'));
+    expect(names(again.routePoints)).toEqual(['SP', 'A', 'B', 'C', 'FP']);
+    expect(again.routePoints.find((item) => item.id === 'B')?.type).toBe('ul');
+    expect(again.routePoints.find((item) => item.id === 'A')?.type).toBe('tp');
+    expect(extensionsOf('B', again.standalonePoints).map((item) => item.id)).toEqual(['B2']);
+    expect(again.standalonePoints.some((item) => item.id === 'A')).toBe(false);
+  });
+});
+
+describe('where the segments begin and end', () => {
+  it('marks the first and the last point of each segment of a half-built route', () => {
+    expect([...segmentMarks(halfBuilt(), [])]).toEqual([
+      ['SP', { role: 'start', segment: 1 }],
+      ['B', { role: 'end', segment: 1 }],
+      ['C', { role: 'start', segment: 2 }],
+      ['FP', { role: 'end', segment: 2 }],
+    ]);
+  });
+
+  it('ends a connected segment at the last point past the unknown-leg point, or at the point itself', () => {
+    const past = expectOk(connectAtLeg(halfBuilt(), [], { lat: 60.0004, lng: 10.15 }));
+    const marks = segmentMarks(past.routePoints, past.standalonePoints);
+    expect(marks.get('B')).toEqual({ role: 'end', segment: 1 });
+    expect(marks.get(past.turnOffId)).toBeUndefined();
+    const atEnd = expectOk(connectAtWaypoint(halfBuilt(), [], 'B'));
+    expect(segmentMarks(atEnd.routePoints, atEnd.standalonePoints).get('B')).toEqual({ role: 'end', segment: 1 });
   });
 });
 

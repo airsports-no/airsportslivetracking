@@ -80,11 +80,11 @@ const EditPointView: React.FC<EditPointViewProps> = ({ point, updatePoint, delet
         >
           <option value="sp">Start Point</option>
           <option value="tp">Visible Turning Point</option>
-          <option value="secret">Secret Point</option>
+          <option value="secret">Hidden gate</option>
           <option value="fp">Finish Point</option>
-          <option value="dummy">Extension Point</option>
+          <option value="dummy">Past the unknown-leg point</option>
           <option value="timed_turnpoint">Timed Turnpoint (standalone)</option>
-          <option value="ul">Unknown Leg</option>
+          <option value="ul">Unknown-leg point</option>
           <option value="catalogue_turnpoint">Catalogue Turnpoint</option>
           <option value="circle_center">Circle Center</option>
           <option value="circle_start">Circle Start</option>
@@ -93,7 +93,7 @@ const EditPointView: React.FC<EditPointViewProps> = ({ point, updatePoint, delet
         </select>
         {point.type === 'secret' && (
           <p className="text-xs text-amber-600 mt-1">
-            Must be on a straight line between adjacent points.
+            Must be on a straight leg between the points next to it.
           </p>
         )}
       </div>

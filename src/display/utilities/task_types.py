@@ -813,6 +813,7 @@ _DEFINITIONS = (
                 "Connect the segments with unknown legs",
                 key=rr.UNKNOWN_LEG,
                 tool=rr.TOOL_UNKNOWN_LEG_POINT,
+                message="Connect the segments: click on a segment where the pilot leaves it.",
                 help=(
                     "Connect the segments with unknown legs. For each segment except the last, click on the segment "
                     "where the pilot leaves it: from just after the last regular gate to the end of the drawn segment. "

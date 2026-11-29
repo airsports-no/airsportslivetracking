@@ -119,21 +119,22 @@ export const TOOL_ACTIONS: Record<RouteRequirementTool, ToolAction> = {
   unknown_leg_point: {
     buttonLabel: 'Connect segments',
     shortLabel: 'Unknown-leg point',
-    prompt: 'Click on a segment where the pilot leaves it: anywhere from just after the last regular gate to the end of the drawn segment. The unknown leg runs from there to the start of the next segment.',
+    prompt: 'Click on a segment where the pilot leaves it. The unknown leg then runs to the start of the next segment.',
     step: { kind: 'point', pointType: 'ul', featureType: 'route_waypoint', placement: 'route_insert' },
   },
   // 2.A5: click on an unknown leg to add a further unknown-leg point to it (see addChainedPoint).
   chained_unknown_leg_point: {
     buttonLabel: 'Add a further point',
     shortLabel: 'Further unknown-leg point',
-    prompt: 'Click on an unknown leg (dashed) to add a further unknown-leg point: the pilot flies the new course after recognising its photo. Nothing is drawn there for the contestants.',
+    prompt: 'Click on an unknown leg (dashed) to add a further unknown-leg point. Nothing is drawn there for the contestants.',
     step: { kind: 'point', pointType: 'ul', featureType: 'route_waypoint', placement: 'route_insert' },
   },
-  // Started through the unknown-leg flow (beginDummyBranchStep): pick the amber point, then click for each waypoint.
+  // Not a step of any task any more (the editor keeps the rest of a segment past its unknown-leg point itself); the registry
+  // still names the tool, so there is an entry.
   extension_waypoint: {
-    buttonLabel: 'Place extensions',
-    shortLabel: 'Extension waypoint',
-    prompt: 'Click an amber unknown-leg point, then click the map for each extension waypoint. A faint line shows how to continue the leg without a bend.',
+    buttonLabel: 'Place waypoints',
+    shortLabel: 'Waypoint past the unknown-leg point',
+    prompt: 'Click the map for each waypoint of the segment past the unknown-leg point.',
     step: { kind: 'point', pointType: 'dummy', featureType: 'dummy_branch_waypoint', placement: 'free_map' },
   },
   // No placing tool: a leg is made curved in the point editor (or with the curve option while placing waypoints).

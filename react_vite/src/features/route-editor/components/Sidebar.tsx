@@ -19,6 +19,7 @@ import { TaskCompatibilityResult } from '../api';
 import type { CompatibilityStatus, WizardChecklist } from '../taskRequirements';
 import type { RouteRequirementTool } from '../api';
 import { isTaskSubtypeVisible } from '../taskTemplates';
+import { unfinishedSteps } from '../guideProgress';
 
 interface SidebarProps {
   routePoints: RoutePoint[];
@@ -33,6 +34,8 @@ interface SidebarProps {
   validationWarnings?: string[];
   // Buttons of a guide step that are not a tool of their own (2.A5: Start a new segment)
   stepActions?: Partial<Record<RouteRequirementTool, StepAction>>;
+  // 2.A5: the route is listed by segment
+  groupBySegment?: boolean;
   showCorridor: boolean;
   setShowCorridor: (show: boolean) => void;
   hideLabels: boolean;
@@ -81,6 +84,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   validationErrors,
   validationWarnings = [],
   stepActions,
+  groupBySegment = false,
   showCorridor,
   setShowCorridor,
   hideLabels,
@@ -295,6 +299,8 @@ const Sidebar: React.FC<SidebarProps> = ({
       polygons={polygons}
       validationErrors={validationErrors}
       validationWarnings={validationWarnings}
+      unfinished={unfinishedSteps(wizardChecklist)}
+      groupBySegment={groupBySegment}
       onSelect={(id: string, type: SelectionType) => { setSelectedId(id); setSelectionType(type); }}
     />;
   };

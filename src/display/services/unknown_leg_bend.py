@@ -57,9 +57,8 @@ def chained_unknown_legs(editable_route) -> list[dict]:
 def unknown_leg_bend_message(point_name: str, bend_degrees: float) -> str:
     """What is wrong, why it matters and how to fix it, in the words the route editor uses as well."""
     return (
-        f'The segment bends {bend_degrees:.0f} degrees at the unknown-leg point "{point_name}". Contestants can see '
-        "where the segment bends, and that shows them where the point is. Move the first extension waypoint onto the "
-        "continuation of the leg, or curve the leg."
+        f'The segment turns {bend_degrees:.0f} degrees at the unknown-leg point "{point_name}", so contestants can see '
+        "where it is. Choose a place where the segment runs straight on or curves smoothly."
     )
 
 
@@ -144,7 +143,7 @@ def unknown_leg_bends(
         if index == 0 or properties.get("pointType") != UNKNOWN_LEG or not properties.get("id"):
             continue
         branch = sorted(
-            extensions.get(properties["id"], []), key=lambda item: item["properties"].get("branchSequence", 0)
+            extensions.get(properties["id"], []), key=lambda item: item["properties"].get("branchSequence") or 0
         )
         if not branch:
             continue

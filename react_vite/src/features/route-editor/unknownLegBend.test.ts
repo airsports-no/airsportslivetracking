@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { LatLng, RoutePoint } from '../../types';
-import { getAngleDiff, getBearing, getDestinationPoint, getDistance } from '../../utils/geoUtils';
+import { getAngleDiff, getBearing, getDestinationPoint } from '../../utils/geoUtils';
 import {
-  CONTINUATION_SNAP_PIXELS,
-  continuationBearing,
   inboundBearing,
-  metersPerPixel,
   outboundBearing,
-  snapToContinuation,
   UNKNOWN_LEG_BEND_TOLERANCE_DEGREES,
   unknownLegBendMessage,
   unknownLegBends,
@@ -119,8 +115,8 @@ describe('unknownLegBends with a straight leg into the point', () => {
 
   it('gives the same words as the backend', () => {
     expect(unknownLegBendMessage('TP1', 35.2)).toBe(
-      'The segment bends 35 degrees at the unknown-leg point "TP1". Contestants can see where the segment bends, and that shows them where '
-      + 'the point is. Move the first extension waypoint onto the continuation of the leg, or curve the leg.',
+      'The segment turns 35 degrees at the unknown-leg point "TP1", so contestants can see where it is. '
+      + 'Choose a place where the segment runs straight on or curves smoothly.',
     );
     expect(unknownLegBendWarnings(bendsFor(EAST + 40))).toEqual([unknownLegBendMessage('ul', bendsFor(EAST + 40)[0].bendDegrees)]);
   });
@@ -187,68 +183,5 @@ describe('unknownLegBends with a curved leg into the point', () => {
     const { route } = curveThroughThePoint(0.6);
     const withoutControl = { ...route[1], controlLat: undefined, controlLng: undefined };
     expect(inboundBearing(route[0], withoutControl)).toBeCloseTo((getBearing(withoutControl, route[0]) + 180) % 360, 9);
-  });
-});
-
-describe('continuationBearing', () => {
-  it('is the direction the line travels into the point', () => {
-    expect(continuationBearing(straightRoute(), 'ul')).toBeCloseTo(EAST, 0);
-  });
-
-  it('is nothing for a point that starts the route or is not on it', () => {
-    expect(continuationBearing(straightRoute(), 'sp')).toBeNull();
-    expect(continuationBearing(straightRoute(), 'nowhere')).toBeNull();
-  });
-});
-
-describe('snapToContinuation', () => {
-  const route = straightRoute();
-  const from = route[1];
-  const bearing = EAST;
-  const mpp = metersPerPixel(from.lat, 12);
-
-  it('has a size for a pixel', () => {
-    // At 60 degrees north and zoom 12 a pixel is about 19 m
-    expect(mpp).toBeGreaterThan(15);
-    expect(mpp).toBeLessThan(25);
-  });
-
-  it('puts a click close to the continuation on it', () => {
-    const along = getDestinationPoint(from, 3000, bearing);
-    const click = getDestinationPoint(along, (CONTINUATION_SNAP_PIXELS - 2) * mpp, bearing + 90);
-    const result = snapToContinuation(from, bearing, click, mpp);
-    expect(result.snapped).toBe(true);
-    // On the line: no bend at all with the point
-    const extensionPoint = extension('e', 'ul', result.point, 0);
-    expect(unknownLegBends(route, [extensionPoint])).toEqual([]);
-    expect(getBearing(from, result.point)).toBeCloseTo(bearing, 3);
-    expect(getDistance(from, result.point)).toBeCloseTo(3000, -1);
-  });
-
-  it('leaves a click clearly off the line where it was clicked', () => {
-    const click = getDestinationPoint(getDestinationPoint(from, 3000, bearing), 40 * mpp, bearing + 90);
-    expect(snapToContinuation(from, bearing, click, mpp)).toEqual({ snapped: false, point: click });
-  });
-
-  it('does not snap a click behind the point or on top of it', () => {
-    const behind = getDestinationPoint(from, 3000, bearing + 180);
-    expect(snapToContinuation(from, bearing, behind, mpp).snapped).toBe(false);
-    const onTop = getDestinationPoint(from, 20, bearing);
-    expect(snapToContinuation(from, bearing, onTop, mpp).snapped).toBe(false);
-  });
-
-  it('is judged in screen pixels: the same click snaps when zoomed out and not when zoomed in', () => {
-    const click = getDestinationPoint(getDestinationPoint(from, 3000, bearing), 100, bearing + 90);
-    expect(snapToContinuation(from, bearing, click, metersPerPixel(from.lat, 9)).snapped).toBe(true);
-    expect(snapToContinuation(from, bearing, click, metersPerPixel(from.lat, 15)).snapped).toBe(false);
-  });
-
-  it('snaps onto the end tangent of a curved leg', () => {
-    const { route: curved } = curveThroughThePoint(0.6);
-    const tangent = continuationBearing(curved, 'ul') as number;
-    const click = getDestinationPoint(getDestinationPoint(curved[1], 2500, tangent), 3 * mpp, tangent - 90);
-    const result = snapToContinuation(curved[1], tangent, click, mpp);
-    expect(result.snapped).toBe(true);
-    expect(unknownLegBends(curved, [extension('e', 'ul', result.point, 0)])).toEqual([]);
   });
 });

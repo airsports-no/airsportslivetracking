@@ -1,5 +1,5 @@
 import type { RouteRequirementTool } from './api';
-import { allRequiredMet, autoAdvance, doneButtonLabel, findStep, nextUnmetRequiredStep, resolveStepEnd, shouldOfferTaskChoice } from './guideProgress';
+import { allRequiredMet, autoAdvance, doneButtonLabel, findStep, nextUnmetRequiredStep, resolveStepEnd, shouldOfferTaskChoice, unfinishedSteps } from './guideProgress';
 import type { WizardChecklist, WizardStepState } from './taskRequirements';
 
 const step = (key: RouteRequirementTool, overrides: Partial<WizardStepState> = {}): WizardStepState => ({
@@ -141,5 +141,27 @@ describe('shouldOfferTaskChoice', () => {
     expect(shouldOfferTaskChoice(null)).toBe(true);
     expect(shouldOfferTaskChoice('')).toBe(true);
     expect(shouldOfferTaskChoice('42')).toBe(false);
+  });
+});
+
+describe('unfinishedSteps', () => {
+  it('names each required step that is not met, in plain words', () => {
+    const steps = [
+      step('route_waypoint', { met: true, label: 'Draw the segments' }),
+      step('unknown_leg_point', { label: 'Connect the segments with unknown legs' }),
+      step('hidden_gate', { required: false, label: 'Hidden gates' }),
+    ];
+    expect(unfinishedSteps(checklist(steps))).toEqual(['Not finished: connect the segments with unknown legs']);
+  });
+
+  it('is empty when every required step is met, and when there is no task', () => {
+    expect(unfinishedSteps(checklist([step('route_waypoint', { met: true })]))).toEqual([]);
+    expect(unfinishedSteps(null)).toEqual([]);
+  });
+
+  it('counts the requirements that no step shows only when the backend has answered for the route', () => {
+    const generic = [{ key: 'g', label: 'Route starts at SP', satisfied: false }] as WizardChecklist['generic'];
+    expect(unfinishedSteps(checklist([], generic, false))).toEqual([]);
+    expect(unfinishedSteps(checklist([], generic, true))).toEqual(['Not finished: route starts at SP']);
   });
 });

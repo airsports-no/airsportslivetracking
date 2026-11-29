@@ -42,6 +42,9 @@ export interface RouteHistoryApi {
   endGesture: () => void;
   // Runs [change] as one undoable step and gives a handle to undo exactly that step.
   runUndoableStep: (change: () => void) => UndoableStep;
+  // A handle on the latest step as it is now, for a change that was made by rendering (see settleRoute) and is already
+  // part of that step. null while there is nothing to undo.
+  latestStep: () => UndoableStep | null;
 }
 
 /**
@@ -167,6 +170,29 @@ export default function useRouteHistory(content: RouteSnapshot, restore: (snapsh
     };
   }, [endGesture, restoreTo]);
 
+  const latestStep = useCallback((): UndoableStep | null => {
+    const latest = historyRef.current;
+    if (!historyCanUndo(latest)) return null;
+    const { key } = latest.present;
+    if (key !== undefined) {
+      return {
+        undo: () => {
+          const next = undoStep(historyRef.current, key);
+          if (!next) return false;
+          restoreTo(next);
+          return true;
+        },
+        isLatest: () => isLatestStep(historyRef.current, key),
+      };
+    }
+    // A step without a key: it is the latest for as long as it is the present entry
+    const entry = latest.present;
+    return {
+      undo: () => (historyRef.current.present === entry ? undo() : false),
+      isLatest: () => historyRef.current.present === entry && historyCanUndo(historyRef.current),
+    };
+  }, [restoreTo, undo]);
+
   return {
     canUndo: historyCanUndo(history),
     canRedo: historyCanRedo(history),
@@ -177,5 +203,6 @@ export default function useRouteHistory(content: RouteSnapshot, restore: (snapsh
     beginGesture,
     endGesture,
     runUndoableStep,
+    latestStep,
   };
 }
