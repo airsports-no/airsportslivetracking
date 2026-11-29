@@ -3,7 +3,7 @@ import { computeEdit } from "../shared/edit";
 import { compositionId, INTRO_MS, OUTRO_MS, TRANSITION_MS, VIDEO } from "../shared/layout";
 import type { Timeline } from "../shared/timeline";
 import type { Timing, Voice } from "../shared/timing";
-import { AD_FPS, AD_SHAPES, AD_SIZES, adCompositionId, adFrames, adRecordings, resolveAd, type Ad } from "../shared/ad";
+import { AD_FPS, AD_SHAPES, AD_SIZES, adCompositionId, adFrames, adMediaFiles, adRecordings, MEDIA_DIR, resolveAd, type Ad, type MediaInfo } from "../shared/ad";
 import { AdVideo, type AdProps } from "./AdVideo";
 import { TutorialVideo, type TutorialProps } from "./TutorialVideo";
 
@@ -37,6 +37,15 @@ const adFiles = (
 ).context("../../ads", false, /^\.\/[^/]+\.ts$/);
 const ads = adFiles.keys().map((key) => ({ name: key.replace(/^\.\//, "").replace(/\.ts$/, ""), ad: adFiles(key).default }));
 
+const readVideo = (src: string, name: string) =>
+  new Promise<MediaInfo>((resolve, reject) => {
+    const element = document.createElement("video");
+    element.preload = "metadata";
+    element.onloadedmetadata = () => resolve({ width: element.videoWidth, height: element.videoHeight, seconds: element.duration });
+    element.onerror = () => reject(new Error(`The video file public/${MEDIA_DIR}/${name} cannot be read`));
+    element.src = src;
+  });
+
 const calculateAdMetadata: CalculateMetadataFunction<AdProps> = async ({ props }) => {
   const timelines: AdProps["timelines"] = {};
   for (const name of adRecordings(props.ad)) {
@@ -44,9 +53,12 @@ const calculateAdMetadata: CalculateMetadataFunction<AdProps> = async ({ props }
     if (!response.ok) throw new Error(`The ad ${props.name} needs the recording "${name}": npm run record -- ${name}`);
     timelines[name] = await response.json();
   }
-  const resolved = resolveAd(props.ad, timelines, props.shape);
+  // The video files of video scenes: their size and length, from the files themselves
+  const media: Record<string, MediaInfo> = {};
+  for (const file of adMediaFiles(props.ad)) media[file] = await readVideo(staticFile(`${MEDIA_DIR}/${file}`), file);
+  const resolved = resolveAd(props.ad, timelines, props.shape, undefined, media);
   if (resolved.errors.length) throw new Error(`${props.name}: ${resolved.errors.join("; ")}`);
-  return { durationInFrames: Math.max(1, adFrames(resolved, AD_FPS)), props: { ...props, timelines } };
+  return { durationInFrames: Math.max(1, adFrames(resolved, AD_FPS)), props: { ...props, timelines, media } };
 };
 
 const calculateMetadata: CalculateMetadataFunction<TutorialProps> = async ({ props }) => {

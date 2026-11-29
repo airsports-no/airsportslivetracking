@@ -1,7 +1,7 @@
 import { linearTiming, TransitionSeries } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
 import { useMemo, type ReactNode } from "react";
-import { AbsoluteFill, Audio, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Audio, Img, interpolate, OffthreadVideo, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import {
   AD_SIZES,
   clipRecording,
@@ -10,7 +10,12 @@ import {
   sceneFrames,
   transitionFrames,
   windowAt,
+  MEDIA_DIR,
+  phoneVolume,
+  videoFor,
   type Ad,
+  type MediaInfo,
+  type VideoScene,
   type AdLayout,
   type AdShape,
   type ClipScene,
@@ -37,15 +42,17 @@ export type AdProps = {
   ad: Ad;
   // The recordings the clips name (public/recordings/<name>/timeline.json), loaded by the composition
   timelines: Record<string, Timeline>;
+  // The video files the video scenes name (public/media/<file>): their size and length, read by the composition
+  media?: Record<string, MediaInfo>;
 };
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 
-export const AdVideo = ({ shape, ad, timelines }: AdProps) => {
+export const AdVideo = ({ shape, ad, timelines, media = {} }: AdProps) => {
   const { fps } = useVideoConfig();
   const layout = adLayout(shape);
   const edits = useMemo(() => new Map<string, Edit>(), [timelines]);
-  const resolved = useMemo(() => resolveAd(ad, timelines, shape, edits), [ad, timelines, shape, edits]);
+  const resolved = useMemo(() => resolveAd(ad, timelines, shape, edits, media), [ad, timelines, shape, edits, media]);
   const fadeFrames = transitionFrames(resolved, fps);
   const children: ReactNode[] = [];
   for (const item of resolved.scenes) {
@@ -57,7 +64,7 @@ export const AdVideo = ({ shape, ad, timelines }: AdProps) => {
     }
     children.push(
       <TransitionSeries.Sequence key={`s${item.index}`} durationInFrames={sceneFrames(item, fps) + (fades ? fadeFrames : 0)}>
-        <SceneView item={item} shape={shape} layout={layout} timelines={timelines} edits={edits} lengthMs={((sceneFrames(item, fps) + (fades ? fadeFrames : 0)) / fps) * 1000} />
+        <SceneView item={item} shape={shape} layout={layout} timelines={timelines} media={media} edits={edits} lengthMs={((sceneFrames(item, fps) + (fades ? fadeFrames : 0)) / fps) * 1000} />
       </TransitionSeries.Sequence>,
     );
   }
@@ -93,6 +100,7 @@ const SceneView = ({
   shape,
   layout,
   timelines,
+  media,
   edits,
   lengthMs,
 }: {
@@ -100,12 +108,14 @@ const SceneView = ({
   shape: AdShape;
   layout: AdLayout;
   timelines: Record<string, Timeline>;
+  media: Record<string, MediaInfo>;
   edits: Map<string, Edit>;
   lengthMs: number;
 }) => {
   const { scene } = item;
   if (scene.kind === "text") return <TextCard scene={scene} layout={layout} />;
   if (scene.kind === "end") return <EndCard scene={scene} layout={layout} />;
+  if (scene.kind === "video") return <VideoView scene={scene} item={item} shape={shape} layout={layout} media={media} lengthMs={lengthMs} />;
   const recording = clipRecording(scene, shape);
   const timeline = timelines[recording];
   const edit = edits.get(recording);
@@ -220,7 +230,8 @@ const ClipView = ({
     () => timeline.actions.filter((action) => !isHidden(timeline, action.t)).map((action) => ({ ...action, t: edit.toOut(action.t) })),
     [timeline, edit],
   );
-  const text = typeof scene.text === "string" ? { text: scene.text, position: "bottom" as const } : scene.text && { position: "bottom" as const, ...scene.text };
+  const shapeText = scene.textFor?.[shape] ?? scene.text;
+  const text = typeof shapeText === "string" ? { text: shapeText, position: "bottom" as const, side: undefined } : shapeText && { position: "bottom" as const, side: undefined, ...shapeText };
   return (
     <AbsoluteFill style={{ background: "#000", overflow: "hidden" }}>
       <div
@@ -248,13 +259,13 @@ const ClipView = ({
           ))}
         {scene.cursor !== false && <Cursor actions={actions} outMs={editMs} viewport={viewport} zoom={zoom} />}
       </div>
-      {text && <ClipText text={text.text} position={text.position} layout={layout} localMs={localMs} />}
+      {text && <ClipText text={text.text} position={text.position} side={text.side} layout={layout} localMs={localMs} />}
     </AbsoluteFill>
   );
 };
 
 // A big line over the footage, in the safe area, on a darkening of the edge so it reads on any map
-const ClipText = ({ text, position, layout, localMs }: { text: string; position: "top" | "bottom"; layout: AdLayout; localMs: number }) => {
+const ClipText = ({ text, position, side, layout, localMs }: { text: string; position: "top" | "bottom"; side?: "left" | "right"; layout: AdLayout; localMs: number }) => {
   const top = position === "top";
   const enter = interpolate(localMs, [200, 650], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: theme.ease });
   const edge = top ? layout.safe.top : layout.safe.bottom;
@@ -264,8 +275,8 @@ const ClipText = ({ text, position, layout, localMs }: { text: string; position:
       <div
         style={{
           position: "absolute",
-          left: 0,
-          right: 0,
+          left: side === "right" ? layout.width / 2 : 0,
+          right: side === "left" ? layout.width / 2 : 0,
           [top ? "top" : "bottom"]: 0,
           height: scrim,
           background: `linear-gradient(to ${top ? "bottom" : "top"}, rgba(10,12,16,0.88) 0%, rgba(10,12,16,0.78) ${(edge / scrim) * 100}%, rgba(10,12,16,0) 100%)`,
@@ -275,17 +286,134 @@ const ClipText = ({ text, position, layout, localMs }: { text: string; position:
       <div
         style={{
           position: "absolute",
-          left: layout.safe.left,
-          right: layout.safe.right,
+          left: side === "right" ? layout.width / 2 + 24 : layout.safe.left,
+          right: side === "left" ? layout.width / 2 + 24 : layout.safe.right,
           [top ? "top" : "bottom"]: edge,
           opacity: enter,
           transform: `translateY(${(1 - enter) * (top ? -24 : 24)}px)`,
           ...bigText(layout.line),
+          whiteSpace: "pre-line",
           textShadow: "0 4px 28px rgba(0,0,0,0.6)",
         }}
       >
         {text}
       </div>
     </>
+  );
+};
+
+// ---- a video file from elsewhere ---------------------------------------------------------------------------------
+
+// Where a phone recording sits in a shape (the screen's box in the frame, px) and the box its text has. The phone is
+// nearly the height of the vertical frame with the text above it; beside the text in wide; below the text in square.
+const phoneBox = (shape: AdShape, layout: AdLayout, aspect: number) => {
+  const { width, height } = layout;
+  const place = (h: number, y: number, x?: number) => {
+    const w = Math.round(h * aspect);
+    return { x: x ?? Math.round((width - w) / 2), y, w, h };
+  };
+  if (shape === "vertical") {
+    const screen = place(1380, 500);
+    return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: width - layout.safe.left - layout.safe.right, height: screen.y - layout.safe.top - 30, align: "flex-start" as const } };
+  }
+  if (shape === "square") {
+    const screen = place(716, 312);
+    return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: width - layout.safe.left - layout.safe.right, height: screen.y - layout.safe.top - 20, align: "flex-start" as const } };
+  }
+  const h = 900;
+  const w = Math.round(h * aspect);
+  const screen = place(h, Math.round((height - h) / 2), width - layout.safe.right - 80 - w);
+  return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: screen.x - layout.safe.left - 70, height: height - layout.safe.top - layout.safe.bottom, align: "center" as const } };
+};
+
+const VideoView = ({
+  scene,
+  item,
+  shape,
+  layout,
+  media,
+  lengthMs,
+}: {
+  scene: VideoScene;
+  item: ResolvedScene;
+  shape: AdShape;
+  layout: AdLayout;
+  media: Record<string, MediaInfo>;
+  lengthMs: number;
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const localMs = (frame / fps) * 1000;
+  const mine = videoFor(scene, shape);
+  const info = media[mine.file];
+  if (!info || !item.video) return null;
+  const size = AD_SIZES[shape];
+  const phone = mine.frame === "phone";
+  const text = typeof scene.text === "string" ? { text: scene.text, position: "bottom" as const, side: undefined } : scene.text && { position: "bottom" as const, side: undefined, ...scene.text };
+  const placed = phone ? phoneBox(shape, layout, info.width / info.height) : undefined;
+  const box = placed?.screen ?? { x: 0, y: 0, w: size.width, h: size.height };
+  const window = windowAt(mine.focus?.[shape], info, box.w / box.h, localMs / lengthMs);
+  const scale = box.w / window.width;
+  const volume = phoneVolume(scene.audio);
+  const picture = (
+    <div style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h, overflow: "hidden", background: "#000" }}>
+      <div
+        style={{
+          position: "absolute",
+          width: info.width,
+          height: info.height,
+          transformOrigin: "0 0",
+          transform: `scale(${scale}) translate(${-(window.cx - window.width / 2)}px, ${-(window.cy - window.height / 2)}px)`,
+        }}
+      >
+        <OffthreadVideo
+          src={staticFile(`${MEDIA_DIR}/${item.video.file}`)}
+          trimBefore={Math.round(item.video.from * fps)}
+          playbackRate={item.video.speed}
+          muted={volume === 0}
+          volume={volume}
+          style={{ width: info.width, height: info.height }}
+        />
+      </div>
+    </div>
+  );
+  if (!phone || !placed) {
+    return (
+      <AbsoluteFill style={{ background: "#000", overflow: "hidden" }}>
+        {picture}
+        {text && <ClipText text={text.text} position={text.position} side={text.side} layout={layout} localMs={localMs} />}
+      </AbsoluteFill>
+    );
+  }
+  // The phone: a thin dark bezel, a rounded screen, a soft shadow, on the brand's background
+  const bezel = Math.round(box.h * 0.012) + 6;
+  const enter = interpolate(localMs, [150, 600], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: theme.ease });
+  const textBox = placed.text;
+  return (
+    <AbsoluteFill style={{ background: theme.background }}>
+      <div
+        style={{
+          position: "absolute",
+          left: box.x - bezel,
+          top: box.y - bezel,
+          width: box.w + 2 * bezel,
+          height: box.h + 2 * bezel,
+          borderRadius: box.w * 0.12 + bezel,
+          background: "#0b0d12",
+          border: "2px solid rgba(255,255,255,0.14)",
+          boxShadow: "0 40px 110px rgba(0,0,0,0.65), 0 8px 24px rgba(0,0,0,0.5)",
+          opacity: enter,
+          transform: `translateY(${(1 - enter) * 30}px)`,
+          boxSizing: "border-box",
+        }}
+      >
+        <div style={{ position: "absolute", left: bezel - 2, top: bezel - 2, width: box.w, height: box.h, borderRadius: box.w * 0.12, overflow: "hidden" }}>{picture}</div>
+      </div>
+      {text && (
+        <div style={{ position: "absolute", left: textBox.left, top: textBox.top, width: textBox.width, height: textBox.height, display: "flex", flexDirection: "column", justifyContent: textBox.align }}>
+          <div style={{ ...bigText(layout.line), whiteSpace: "pre-line", opacity: enter, transform: `translateY(${(1 - enter) * -20}px)` }}>{text.text}</div>
+        </div>
+      )}
+    </AbsoluteFill>
   );
 };

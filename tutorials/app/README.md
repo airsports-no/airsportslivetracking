@@ -45,4 +45,4 @@ filmed; they sign in with a Firebase token.
 * Pre-flight shows two items to look at (battery saver, permissions kept) that are emulator artefacts.
 
 ## Using a clip in an advertisement
-See the report; `src/shared/ad.ts` has only `text`, `clip` (a recording of the site) and `end` scenes.
+Copy the clip into `public/media/` (it is small) and use a `video` scene with `frame: "phone"` (see the README's "Advertisements"); `ads/pilot-teaser.ts` uses `app-live-timer.mp4` from `from: 6.2` (the countdown to gate SP, then the seconds off).

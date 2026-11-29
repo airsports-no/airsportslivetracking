@@ -6,12 +6,16 @@ import { brand } from "../remotion/brand";
 import {
   AD_SHAPES,
   adCompositionId,
+  adMediaFiles,
   adRecordings,
+  MEDIA_DIR,
   clipRecording,
   resolveAd,
   shapeWarnings,
   type Ad,
   type AdShape,
+  type MediaInfo,
+  videoFor,
   type ResolvedAd,
 } from "../shared/ad";
 import type { Timeline } from "../shared/timeline";
@@ -56,14 +60,31 @@ for (const recording of adRecordings(ad)) {
   timelines[recording] = existsSync(timelineFile) ? JSON.parse(readFileSync(timelineFile, "utf8")) : undefined;
 }
 
+// The video files of video scenes, probed with ffprobe (size, length, whether there is sound)
+const media: Record<string, MediaInfo | undefined> = {};
+for (const name of adMediaFiles(ad)) {
+  const mediaFile = path.join(ROOT, "public", MEDIA_DIR, name);
+  if (!existsSync(mediaFile)) continue;
+  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", mediaFile], { encoding: "utf8" });
+  try {
+    const data = JSON.parse(probe.stdout) as { streams: { codec_type: string; width?: number; height?: number }[]; format: { duration: string } };
+    const video = data.streams.find((stream) => stream.codec_type === "video");
+    if (video?.width && video.height) {
+      media[name] = { width: video.width, height: video.height, seconds: Number(data.format.duration), hasAudio: data.streams.some((stream) => stream.codec_type === "audio") };
+    }
+  } catch {
+    // reported below as a file that cannot be read
+  }
+}
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-const resolvedBy = new Map<AdShape, ResolvedAd>(shapes.map((shape) => [shape, resolveAd(ad, timelines, shape)]));
+const resolvedBy = new Map<AdShape, ResolvedAd>(shapes.map((shape) => [shape, resolveAd(ad, timelines, shape, undefined, media)]));
 const errors = new Set<string>();
 const warnings = new Set<string>();
 for (const [shape, resolved] of resolvedBy) {
   resolved.errors.forEach((error) => errors.add(error));
   resolved.warnings.forEach((warning) => warnings.add(warning));
-  shapeWarnings(ad, shape, timelines).forEach((warning) => warnings.add(warning));
+  shapeWarnings(ad, shape, timelines, media).forEach((warning) => warnings.add(warning));
 }
 if (ad.music !== false) {
   const musicFile = path.join(ROOT, "public", ad.music ?? brand.music.file);
@@ -80,7 +101,10 @@ for (const item of first.scenes) {
       ? scene.lines.map((line) => `"${line}"`).join(" / ")
       : scene.kind === "end"
         ? `"${scene.line}"`
-        : `${[...new Set(shapes.map((shape) => clipRecording(scene, shape)))].join(" / ")}` +
+        : scene.kind === "video"
+          ? `${[...new Set(shapes.map((shape) => videoFor(scene, shape).file))].join(" / ")}` +
+            `${scene.frame === "phone" ? ", in a phone" : ""}${scene.audio ? ", with its sound" : ""}${scene.text ? `, text "${typeof scene.text === "string" ? scene.text : scene.text.text}"` : ""}`
+          : `${[...new Set(shapes.map((shape) => clipRecording(scene, shape)))].join(" / ")}` +
           (item.clip ? `, ${seconds(item.clip.endMs - item.clip.startMs)} of footage${item.clip.speed !== 1 ? ` at ${item.clip.speed}x` : ""}` : "") +
           (scene.text ? `, text "${typeof scene.text === "string" ? scene.text : scene.text.text}"` : "");
   console.log(`  ${String(item.index + 1).padStart(2)}  ${scene.kind.padEnd(5)} ${seconds(item.durationMs).padStart(7)}  ${item.index > 0 ? item.transition.padEnd(4) : "    "}  ${detail}`);

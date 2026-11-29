@@ -131,6 +131,16 @@ site when written.)
 - Labels on the map call hidden gates "Secret n"; the documentation says "hidden gate". Use the documentation's word in
   narration and expect the other on screen.
 
+- **Live map shots for ads (checked 2026-11-29).** `?time=<ISO UTC>` sets the replay clock (the page shows local time, GMT+1); with
+  `?contestant=<id>` the map follows that pilot, opens the score log (planned vs actual time, offset, points) and shows a popup
+  "<gate> <name> <offset>" at each gate. The replay of "Starmoen Open" has all ten pilots in the air between 09:14 and 09:20 UTC,
+  first take-off 09:00 UTC; scores there run 0 to 100 and reorder at the gates. Replay buttons: `getByRole("button", { name: "Play",
+  exact: true })` / "Pause" / "Back to the start"; slider `getByRole("slider", { name: "Replay time" })` (value in epoch ms,
+  React reads a native-setter + `input` event). The phone layout (540x960) has no side panel until its top-left toggle (click at
+  about 30, 56) is pressed; then the ranking lists above the map. Pilots #11 and #12 ("Ace Demo", the account) are listed as "Not
+  started yet" in the ranking at that time of the replay. Contestants API: `/api/v1/contests/<c>/navigationtasks/<t>/contestants/`
+  has `contestant_number`, `gate_times` (planned), `id`.
+
 ## 2.A3 Contract navigation (checked 2026-11-29, making the 2.A3 tutorial)
 
 - Route: choose `getByRole('button', { name: /2\.A3 Contract navigation/ })`. The guide has two required steps: exactly

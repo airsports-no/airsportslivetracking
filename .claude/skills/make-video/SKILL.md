@@ -149,6 +149,14 @@ definition renders vertical, square and wide with `npm run ad -- <name>` (`--che
 work is in `references/ads.md`. Read it before shooting one: the first sample taught that footage recorded for a
 tutorial is rarely good ad footage.
 
+Footage from elsewhere (generated mood shots, clips of the mobile app) goes in `tutorials/public/media/` and into an
+ad as a `video` scene; `ads/pilot-teaser.ts` is a finished ad to start from. For an ad, judge frames of every scene in
+every shape: the listening review has nothing to say about a film without narration.
+
+Generated video (the `gemini-omni-flash-api` skill, key in `tutorials/.env.local`) is for mood footage of flying only,
+never for anything presented as the product. It costs money per clip: reuse what is in `public/media/`, and ask the
+owner before generating more than a couple of shots.
+
 ## When the task is a different kind of video
 
 The same method holds for a feature tour, a release note clip or an organiser walkthrough: storyboard, learn the page,

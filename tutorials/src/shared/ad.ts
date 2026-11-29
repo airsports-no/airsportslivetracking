@@ -27,7 +27,8 @@ export type Focus = { x: number; y: number; width: number; height: number; px?: 
 // Two focuses: a slow move from the first to the second over the scene (push-in or pan), eased at both ends
 export type FocusMove = Focus | [Focus, Focus];
 
-export type ClipText = string | { text: string; position?: "top" | "bottom" };
+// side: keep the text to one half of the frame ("right": over the right half, for a picture whose subject is on the left)
+export type ClipText = string | { text: string; position?: "top" | "bottom"; side?: "left" | "right" };
 
 export type TextScene = {
   kind: "text";
@@ -57,12 +58,41 @@ export type ClipScene = {
   // Seconds in the ad: the stretch's length divided by speed by default; shorter cuts it, longer holds its last picture
   seconds?: number;
   text?: ClipText;
+  // Another placement of the text in some shapes ({ text, position: "top", side: "right" })
+  textFor?: Partial<Record<AdShape, ClipText>>;
   // How the page is framed in each shape. Without: the whole page, which in vertical and square is a crop of its middle
   focus?: Partial<Record<AdShape, FocusMove>>;
   // The drawn cursor and click ripples (on by default)
   cursor?: boolean;
   // The recording's highlights (dimmed page around an element): on by default
   highlights?: boolean;
+  transition?: "fade" | "cut";
+};
+
+// A video file from elsewhere (generated footage, a phone recording): public/media/<file>, a stretch of it, framed per shape
+// like a clip. Muted unless `audio` is given: the ad's music is the sound.
+export type VideoScene = {
+  kind: "video";
+  // The file in public/media/ (committed to git: an ad cannot be rendered without its source clips, so keep them small)
+  file: string;
+  // Where in the file it starts (seconds, 0 by default)
+  from?: number;
+  // Playback speed (0.5: slow motion)
+  speed?: number;
+  // Seconds in the ad: the stretch from `from` to the end of the file divided by speed by default. Longer than the file
+  // allows is an error (the clip would freeze)
+  seconds?: number;
+  text?: ClipText;
+  // How the picture is framed in each shape (fractions of the video's picture, or px of it). Without: the whole picture
+  // covers the frame, cropped in the middle
+  focus?: Partial<Record<AdShape, FocusMove>>;
+  // "phone": a portrait recording of a phone screen shown as a phone (rounded screen, thin bezel, soft shadow) on the
+  // brand's background, with the text above it (vertical, square) or beside it (wide)
+  frame?: "phone";
+  // Keep the clip's own sound under the music: true (half level) or a volume between 0 and 1. Muted by default
+  audio?: boolean | number;
+  // Another file, start, speed or framing in some shapes (a vertical and a wide version of the same shot)
+  override?: Partial<Record<AdShape, Partial<Pick<VideoScene, "file" | "from" | "speed" | "frame" | "focus">>>>;
   transition?: "fade" | "cut";
 };
 
@@ -77,7 +107,7 @@ export type EndScene = {
   transition?: "fade" | "cut";
 };
 
-export type AdScene = TextScene | ClipScene | EndScene;
+export type AdScene = TextScene | ClipScene | VideoScene | EndScene;
 
 export type Ad = {
   scenes: AdScene[];
@@ -97,6 +127,20 @@ export const clipRecording = (scene: ClipScene, shape: AdShape) => scene.recordi
 export const adRecordings = (ad: Ad) => [
   ...new Set(ad.scenes.flatMap((scene) => (scene.kind === "clip" ? [scene.recording, ...Object.values(scene.recordingFor ?? {})] : []))),
 ];
+
+// The video scene as it is in a shape: its own fields with the shape's override on top
+export const videoFor = (scene: VideoScene, shape: AdShape) => ({ ...scene, ...(scene.override?.[shape] ?? {}) });
+export const adMediaFiles = (ad: Ad) => [
+  ...new Set(
+    ad.scenes.flatMap((scene) =>
+      scene.kind === "video" ? [scene.file, ...Object.values(scene.override ?? {}).flatMap((item) => (item?.file ? [item.file] : []))] : [],
+    ),
+  ),
+];
+export const MEDIA_DIR = "media";
+// What a video file is like (read with ffprobe by the command, from the file in the browser by the composition)
+export type MediaInfo = { width: number; height: number; seconds: number; hasAudio?: boolean };
+export const phoneVolume = (audio: VideoScene["audio"]) => (audio === true ? 0.5 : typeof audio === "number" ? Math.min(1, Math.max(0, audio)) : 0);
 
 export const DEFAULT_SECONDS = { text: 2.4, end: 3.2 };
 
@@ -159,6 +203,7 @@ export type ResolvedScene = {
   durationMs: number;
   transition: "fade" | "cut";
   clip?: ResolvedClip;
+  video?: { file: string; from: number; speed: number };
 };
 
 // Frames: a scene lasts its own length; a fade into it adds the fade's length to it, which it overlaps with the scene
@@ -214,7 +259,13 @@ function resolveStretch(clip: ClipScene, recording: string, timeline: Timeline):
 
 // Works out every scene's length and stretch. timelines: the recordings the clips name (missing ones are errors);
 // edits: a cache of their edits, filled in here
-export function resolveAd(ad: Ad, timelines: Record<string, Timeline | undefined>, shape: AdShape, edits = new Map<string, Edit>()): ResolvedAd {
+export function resolveAd(
+  ad: Ad,
+  timelines: Record<string, Timeline | undefined>,
+  shape: AdShape,
+  edits = new Map<string, Edit>(),
+  media: Record<string, MediaInfo | undefined> = {},
+): ResolvedAd {
   const errors: string[] = [];
   const warnings: string[] = [];
   const transitionMs = ad.transitionMs ?? AD_DEFAULT_TRANSITION_MS;
@@ -237,7 +288,29 @@ export function resolveAd(ad: Ad, timelines: Record<string, Timeline | undefined
     const transition = index === 0 ? "cut" : (scene.transition ?? "fade");
     let durationMs = 0;
     let clip: ResolvedClip | undefined;
-    if (scene.kind === "text") {
+    let video: ResolvedScene["video"];
+    if (scene.kind === "video") {
+      const mine = videoFor(scene, shape);
+      const info = media[mine.file];
+      const from = mine.from ?? 0;
+      const speed = mine.speed ?? 1;
+      video = { file: mine.file, from, speed };
+      if (!(speed > 0)) errors.push(`${where}: speed must be above 0`);
+      if (!info) {
+        errors.push(`${where}: there is no video file public/${MEDIA_DIR}/${mine.file}`);
+      } else {
+        // A fade into the scene is part of its picture (it plays under the fade): it needs footage too
+        const fadeMs = index > 0 && transition === "fade" ? transitionMs : 0;
+        const available = (info.seconds - from) / speed - fadeMs / 1000;
+        if (from < 0 || from >= info.seconds) errors.push(`${where}: from ${from} s is outside ${mine.file} (${info.seconds.toFixed(2)} s)`);
+        durationMs = (scene.seconds ?? Math.max(0, available)) * 1000;
+        if (scene.seconds !== undefined && scene.seconds > available + 0.05) {
+          errors.push(
+            `${where}: ${scene.seconds} s at ${speed}x from ${from} s needs ${(from + scene.seconds * speed).toFixed(2)} s of ${mine.file}, which is ${info.seconds.toFixed(2)} s long`,
+          );
+        }
+      }
+    } else if (scene.kind === "text") {
       durationMs = (scene.seconds ?? DEFAULT_SECONDS.text) * 1000;
       if (scene.lines.length < 1 || scene.lines.length > 2) errors.push(`${where}: lines needs one or two lines`);
     } else if (scene.kind === "end") {
@@ -271,7 +344,7 @@ export function resolveAd(ad: Ad, timelines: Record<string, Timeline | undefined
     if (index > 0 && transition === "fade" && durationMs < transitionMs * 2) {
       warnings.push(`${where} is shorter than two fades (${transitionMs * 2} ms)`);
     }
-    return { scene, index, durationMs, transition, clip };
+    return { scene, index, durationMs, transition, clip, video };
   });
   const totalMs = scenes.reduce((sum, item) => sum + item.durationMs, 0);
   if (totalMs > AD_WARN_SECONDS * 1000) {
@@ -283,7 +356,12 @@ export function resolveAd(ad: Ad, timelines: Record<string, Timeline | undefined
 
 // Warnings about what will not look right in a shape: text that wraps to more than two lines, and clips without a
 // framing where the page's proportions differ from the shape's
-export function shapeWarnings(ad: Ad, shape: AdShape, timelines: Record<string, Timeline | undefined>): string[] {
+export function shapeWarnings(
+  ad: Ad,
+  shape: AdShape,
+  timelines: Record<string, Timeline | undefined>,
+  media: Record<string, MediaInfo | undefined> = {},
+): string[] {
   const layout = adLayout(shape);
   const warnings: string[] = [];
   const check = (index: number, what: string, text: string, size: number) => {
@@ -300,6 +378,23 @@ export function shapeWarnings(ad: Ad, shape: AdShape, timelines: Record<string, 
     } else if (scene.kind === "end") {
       check(index, "line", scene.line, layout.line);
       check(index, "sub-line", endSub(scene), layout.sub);
+    } else if (scene.kind === "video") {
+      const mine = videoFor(scene, shape);
+      const text = typeof scene.text === "string" ? scene.text : scene.text?.text;
+      if (text) text.split("\n").forEach((line) => check(index, "text", line, layout.line));
+      const info = media[mine.file];
+      if (info && mine.frame !== "phone" && !mine.focus?.[shape]) {
+        const picture = info.width / info.height;
+        if (Math.abs(Math.log(picture / (layout.width / layout.height))) > 0.15) {
+          warnings.push(
+            `Scene ${index + 1} (${mine.file}) has no frame or focus for ${shape}: its picture is ${info.width}x${info.height}, so only the middle of it shows`,
+          );
+        }
+      }
+      if (info && mine.frame === "phone" && info.width > info.height) {
+        warnings.push(`Scene ${index + 1} (${mine.file}) is framed as a phone but is a landscape picture (${info.width}x${info.height})`);
+      }
+      if (info && info.hasAudio === false && scene.audio) warnings.push(`Scene ${index + 1} (${mine.file}) asks for its sound, but the file has none`);
     } else {
       const text = typeof scene.text === "string" ? scene.text : scene.text?.text;
       if (text) check(index, "text", text, layout.line);

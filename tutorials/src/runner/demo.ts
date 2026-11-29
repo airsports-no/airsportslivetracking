@@ -29,3 +29,34 @@ export async function liveMapPath(page: Page, contestName: string, taskName: str
       "Make it with: docker exec tracker_daphne python manage.py seed_tutorial_data --owner tutorials@demo.invalid",
   );
 }
+
+type TeaserContestant = { id: number; contestant_number: number; gate_times: Record<string, string> };
+
+// The address of a purpose-made replay shot of the demonstration task ("Starmoen Open", "Precision navigation"): where the
+// replay clock starts and how fast it runs. `contestant` (the number on the map) follows that pilot with the score log open;
+// `gate` + `before` start the clock that many seconds before that pilot passes the gate, so a gate crossing is in the shot.
+// `time` is a UTC time of the flight day, "HH:MM:SS". Used by the ad-teaser-* recording scripts.
+export async function teaserReplayPath(
+  page: Page,
+  options: { time?: string; speed: number; contestant?: number; gate?: string; before?: number },
+): Promise<string> {
+  const base = await liveMapPath(page, "Starmoen Open", "Precision navigation");
+  const [, contest, task] = base.match(/competition-map\/(\d+)\/(\d+)/)!;
+  const response = await page.request.get(`/api/v1/contests/${contest}/navigationtasks/${task}/contestants/`);
+  if (!response.ok()) throw new Error(`The contestants of the demonstration task answer ${response.status()}`);
+  const contestants = (await response.json()) as TeaserContestant[];
+  const pilot = options.contestant === undefined ? undefined : contestants.find((item) => item.contestant_number === options.contestant);
+  if (options.contestant !== undefined && !pilot) throw new Error(`No contestant number ${options.contestant} in the demonstration task`);
+  let start: string;
+  if (pilot && options.gate) {
+    const gateTime = pilot.gate_times[options.gate];
+    if (!gateTime) throw new Error(`Contestant ${options.contestant} has no gate ${options.gate}`);
+    start = new Date(new Date(gateTime).getTime() - (options.before ?? 5) * 1000).toISOString();
+  } else {
+    const day = Object.values(contestants[0].gate_times)[0].slice(0, 10);
+    start = `${day}T${options.time}Z`;
+  }
+  const query = [`mode=playback`, `speed=${options.speed}`, `time=${start}`];
+  if (pilot) query.push(`contestant=${pilot.id}`);
+  return `${base}?${query.join("&")}`;
+}

@@ -43,3 +43,29 @@ report, and ask the owner to listen.
 
 Names on screen are the seeded fictional pilots. If the owner wants ordinary-sounding names in an ad, change them in
 the seeding command, not by recording real data.
+
+## What shooting the first real ad (the pilot teaser) taught
+
+- **Time in a replay shot.** The page's replay clock runs from the moment the page loads, and loading is a variable time. Load
+  without `autoplay`, press Play as the last step of the hidden part, and the chapter starts with the clock. A followed pilot
+  (`&contestant=<id>`) starts playing by itself, so only press Play if the button says Play.
+- **Gate times in the contestants API are planned times.** A pilot who is early or late crosses the gate at another moment:
+  look at the log for the actual time before choosing where a shot starts (`teaserReplayPath` in `src/runner/demo.ts`).
+- **Following a pilot** (`&contestant=`) gives a close, moving map with the score log, a popup "TP4 <name> -8 s" at the gate and a
+  score bar that changes: the best "gate crossing" shot, and it works at the phone page (540x960). The map zoom cannot be changed in
+  follow mode (wheel and + keys are ignored). The popup is small: record at the phone page for vertical, and give wide and square a
+  push-in (`focus` with two rectangles) onto the aircraft.
+- **Text and a full-height route fight.** At the wide page the route fills the height, so a bottom text covers it; use `textFor`
+  with `side: "left"`/`"right"` to keep the text to the half without the subject. The ranking in the side panel is a subject too.
+- **A focus window keeps the proportions of the frame**: a tall rectangle gives a big window. To magnify a narrow panel in wide,
+  give a short rectangle (the list's height), not the panel's full height.
+- **The phone layout with its side panel opened** (click the top-left toggle) shows the ranking over the map: one vertical shot
+  serves the "field" and the "leaderboard" scenes.
+- **Generated footage**: look at every frame of the five seconds (0.5 s steps). The aircraft may change its look half way
+  through (the vertical lake clip does at about 3.2 s) and lettering is garbled: cut where it is right, slow it down
+  (`speed: 0.5`) if the clean part is short, and use the other file for the other shape.
+- **Beats.** The brand's music has onsets every 0.186 s; a bar of four beats is 2.98 s (81 bpm). Scene lengths in multiples
+  of 0.744 s put the cuts on beats (2.98, 3.72, 4.46).
+- **`npm run review` on an ad** found nothing to say (no speech, music fine): it does not judge pictures or text. Look at frames.
+- Times: eight short recordings take 3 to 4 minutes; a 23 s ad renders in about 30 s per shape as a draft and 35 s at full
+  quality (about 1 min 45 s for all three).

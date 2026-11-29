@@ -387,7 +387,7 @@ tutorial's `cleanUp` routes and tasks through the API, logged in with `.auth/sta
 
 ## Advertisements
 
-A short video for social media (15 to 30 s, music, no narration) made from the same recordings, in three shapes from one
+A short video for social media (15 to 30 s, music, no narration) made from the same recordings (and, with `video` scenes, other footage), in three shapes from one
 definition: `ads/<name>.ts`. Record the footage first with `npm run record` (a script that opens the page and lets
 something happen; `scripts/ad-sample-live-map.ts` is the pattern: it finds the demonstration contest by name through the
 site's API, hides the loading, and `pause()`s while the live map replays, which keeps those seconds). Then:
@@ -418,6 +418,28 @@ export default defineAd({
   // transitionMs: 280 (a scene's transition: "cut" instead of the default "fade" makes a hard cut into it)
 });
 ```
+
+**A video from elsewhere** (`kind: "video"`): generated footage, a phone recording, any MP4. The file lives in
+`public/media/` (committed to git, unlike `out/` and `public/recordings/`: an ad cannot be rendered by someone else without its
+source clips, so keep them small, a few MB; strip the sound with `ffmpeg -an -c:v copy`). Rendered with Remotion's
+`OffthreadVideo` (frame-exact in a render), muted unless `audio` is given.
+
+```ts
+{ kind: "video", file: "app-live-timer.mp4", from: 6.2, speed: 1.2, seconds: 4.5,   // a stretch of the file
+  text: "Your phone is the stopwatch.",
+  frame: "phone",                       // a portrait phone recording shown as a phone, on the brand background
+  focus: { wide: { x: 0, y: 0.1, width: 1, height: 0.5 } },   // like a clip: fractions of the VIDEO's picture, or two for a move
+  audio: true,                          // keep the clip's sound under the music (true: half level, or a volume 0 to 1)
+  override: { vertical: { file: "teaser-lake-vertical.mp4", from: 3.4 } } }   // another file, start, speed, frame or focus in a shape
+```
+
+`seconds` defaults to what is left of the file after `from`, and more than the file has is an error (a clip would freeze; a fade
+into the scene plays under the fade and needs footage too). The phone frame sits nearly the height of the vertical shape
+with the text above it, below the text in square, and to the right of the text in wide; the screen has a thin bezel, rounded
+corners and a soft shadow, no brand and no notch. Without `frame` or `focus` a picture whose proportions differ from the shape's
+shows its middle (`--check` warns). A clip or video can also give `textFor: { wide: { text, position, side: "right" } }` to place
+its text differently in a shape (`side` keeps the text to one half of the frame, for a subject on the other half).
+`ads/pilot-teaser.ts` uses all of it.
 
 **Every video points to airsports.** The closing (`end`) scene shows the web address `brand.site` from
 `src/remotion/brand.ts` (`airsports.no`, the public site with the documentation and tutorials, rather than
@@ -464,7 +486,7 @@ npm run ad -- <name> [--shape vertical|square|wide|all] [--draft] [--check]
 ```
 
 Renders `out/ads/<name>-<shape>.mp4` (all three by default; `--draft` is half resolution). `--check` renders nothing and
-reports: the recordings exist, a closing scene is there, every chapter, step or time resolves, the length of each scene and of the ad (a warning above
+reports: the recordings and video files exist (and cover what is asked), a closing scene is there, every chapter, step or time resolves, the length of each scene and of the ad (a warning above
 30 s), text that needs more than two lines at its size, music missing, a clip without a focus where the page's proportions
 differ from the shape's. Preview in `npm run studio`: the compositions are named `Ad-<name>-<shape>`.
 
