@@ -91,6 +91,7 @@ from display.permissions import (
     EditableRoutePermission,
     IsSuperUser,
     NavigationTaskContestPermissions,
+    NavigationTaskChangeContestPermissions,
     NavigationTaskManagerPermissions,
     NavigationTaskParticipantPermissions,
     NavigationTaskPublicPermissions,
@@ -137,6 +138,7 @@ from display.serialisers import (
     GateCumulativeScoreSerialiser,
     GenerateNavigationTaskMapSerialiser,
     SpeedMapsSerialiser,
+    TestFlightsRequestSerialiser,
     GpxTrackSerialiser,
     HighlightedContestSerialiser,
     DuplicateNavigationTaskSerialiser,
@@ -2245,6 +2247,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         "update_flight_order_configuration": FlightOrderConfigurationSerialiser,
         "generate_map": GenerateNavigationTaskMapSerialiser,
         "generate_speed_maps": SpeedMapsSerialiser,
+        "test_flights": TestFlightsRequestSerialiser,
     }
     default_serialiser_class = NavigationTaskNestedTeamRouteSerialiser
     lookup_url_kwarg = "pk"
@@ -2757,6 +2760,62 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             },
             status=status.HTTP_200_OK,
         )
+
+    @action(
+        detail=True,
+        methods=["get", "post", "delete"],
+        url_path="test_flights",
+        permission_classes=[permissions.IsAuthenticated & NavigationTaskChangeContestPermissions],
+    )
+    def test_flights(self, request, *args, **kwargs):
+        """
+        Generated test flights of the task (display.services.test_flights): GET lists the errors a flight can make, the
+        gates, the defaults and the test contestants there are, POST makes a perfect flight and/or one with errors
+        (replacing the ones there are), DELETE removes them. Only for those who may change the contest.
+        """
+        from django.core.exceptions import ValidationError as CoreValidationError
+
+        from display.services import test_flights
+
+        navigation_task = self.get_object()
+        try:
+            if request.method == "GET":
+                family = test_flights.error_family(navigation_task)
+                default_start, start_note = test_flights.default_start_time(navigation_task)
+                return Response(
+                    {
+                        "family": family,
+                        "errors": test_flights.available_errors(navigation_task),
+                        "gates": test_flights.gate_names(navigation_task, family),
+                        "defaults": {
+                            "start_time": default_start,
+                            "start_time_note": start_note,
+                            "air_speed": test_flights.DEFAULT_AIR_SPEED_KT,
+                        },
+                        "flights": test_flights.test_flights_status(navigation_task),
+                    }
+                )
+            if request.method == "DELETE":
+                return Response({"deleted": test_flights.remove_test_flights(navigation_task)})
+            serialiser = self.get_serializer(data=request.data)
+            serialiser.is_valid(raise_exception=True)
+            data = serialiser.validated_data
+            created = test_flights.create_test_flights(
+                navigation_task,
+                perfect=data["perfect"],
+                with_errors=data["with_errors"],
+                errors=data["errors"],
+                start_time=data.get("start_time"),
+                air_speed=data.get("air_speed"),
+                seed=data.get("seed"),
+                created_by=request.user,
+            )
+            created["status"] = test_flights.test_flights_status(navigation_task)
+            return Response(created, status=status.HTTP_201_CREATED)
+        except CoreValidationError as error:
+            return Response({"detail": " ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        except test_flights.TestFlightsUnavailable as error:
+            return Response({"detail": str(error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @action(detail=True, methods=["post"])
     def remove_contestants(self, request, *args, **kwargs):

@@ -230,6 +230,11 @@ class Contestant(models.Model):
         default=False,
         help_text="If true, the contestant's timing should not be modified by the scheduling algorithm.",
     )
+    is_test_flight = models.BooleanField(
+        default=False,
+        help_text="A contestant made by the organiser's test flight tool: a generated flight that exercises the scoring of the task. "
+        "It is scored like any contestant but does not count against the contest's pilot limit and never uses a token.",
+    )
 
     class Meta:
         unique_together = ("navigation_task", "contestant_number")
@@ -363,7 +368,7 @@ class Contestant(models.Model):
         # (empty tracker_device_id, see Person.simulator_tracking_id's help text)
         # made a synchronous Traccar round-trip on every save, including bulk
         # scheduler writes, and could POST-create a device with an empty uniqueId.
-        if self.tracking_service == TrackingService.TRACCAR and len(self.tracker_device_id) > 0:
+        if self.tracking_service == TrackingService.TRACCAR and len(self.tracker_device_id) > 0 and not self.is_test_flight:
             traccar = get_traccar_instance()
             traccar.get_or_create_device(self.tracker_device_id, self.tracker_device_id)
         super().save(**kwargs)

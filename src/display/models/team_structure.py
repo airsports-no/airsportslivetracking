@@ -19,6 +19,10 @@ if typing.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A reserved top-level domain: no address in it can belong to a real account. The test pilots of generated test flights
+# (display.services.test_flights) use it.
+TEST_FLIGHT_EMAIL_DOMAIN = "test-flight.invalid"
+
 
 class Person(models.Model):
     """
@@ -65,6 +69,11 @@ class Person(models.Model):
     picture = models.ImageField(null=True, blank=True)
     biography = models.TextField(blank=True)
     country = CountryField(blank=True)
+
+    @property
+    def is_test_flight_person(self) -> bool:
+        """A pilot made for generated test flights: nobody ever sends positions for it, so it has no Traccar devices."""
+        return (self.email or "").lower().endswith("@" + TEST_FLIGHT_EMAIL_DOMAIN)
 
     @property
     def phone_country_prefix(self):

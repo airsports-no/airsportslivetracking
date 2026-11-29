@@ -753,7 +753,9 @@ class ContestantTickerSerialiser(serializers.ModelSerializer):
             "takeoff_time",
             "finished_by_time",
             "calculator_finished",
+            "is_test_flight",
         )
+        read_only_fields = ("is_test_flight",)
 
     def get_pilot_name(self, obj) -> str:
         return f"{obj.team.crew.member1.first_name} {obj.team.crew.member1.last_name}"
@@ -830,7 +832,30 @@ class NavigationTasksLightSerialiser(serializers.ModelSerializer):
 
     def get_contestant_count(self, obj) -> int:
         """Everyone scheduled on the task, flown or not (the contest setup checklist needs this)."""
-        return obj.contestant_set.count()
+        return obj.contestant_set.filter(is_test_flight=False).count()
+
+
+class TestFlightsRequestSerialiser(serializers.Serializer):
+    """What an organiser asks the test flights of a navigation task for (display.services.test_flights.create_test_flights)."""
+
+    __test__ = False
+
+    perfect = serializers.BooleanField(default=False, help_text="Make a contestant that flies the task perfectly")
+    with_errors = serializers.BooleanField(
+        default=False, help_text="Make a contestant that makes the chosen errors"
+    )
+    errors = serializers.ListField(
+        child=serializers.DictField(),
+        default=list,
+        help_text="The errors of the second flight: each has a key of the available errors and the values of its parameters",
+    )
+    start_time = serializers.DateTimeField(
+        required=False, allow_null=True, help_text="The time of the starting point; the task's start time when omitted"
+    )
+    air_speed = serializers.FloatField(required=False, allow_null=True, help_text="Knots; 70 when omitted")
+    seed = serializers.IntegerField(
+        required=False, allow_null=True, help_text="Makes the random choices (declaration, route) repeatable"
+    )
 
 
 class NavigationTasksSummarySerialiser(serializers.ModelSerializer):
@@ -2156,6 +2181,8 @@ class ContestantSerialiser(serializers.ModelSerializer):
     pk = serializers.ReadOnlyField()
     # Declared (flight_mode) or, for older flights, tracked by the simulator: what the simulator badge shows.
     is_simulator_flight = serializers.ReadOnlyField()
+    # A generated test flight (display.services.test_flights): the pages label it, nobody sets it through the API.
+    is_test_flight = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Contestant
@@ -2703,9 +2730,11 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
                 owner_person_id = contest.created_by.person.id
             except Exception:
                 owner_person_id = None
-        guest_created_contestants = navigation_task.contestant_set.exclude(
-            team__crew__member1_id=owner_person_id
-        ).count()
+        guest_created_contestants = (
+            navigation_task.contestant_set.filter(is_test_flight=False)
+            .exclude(team__crew__member1_id=owner_person_id)
+            .count()
+        )
         guest_started_slots = ContestUsageLedger.objects.filter(
             contest=contest,
             navigation_task=navigation_task,

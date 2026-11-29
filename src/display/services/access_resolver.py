@@ -105,6 +105,7 @@ def _backfill_missing_historical_usage(contest: Contest) -> int:
     started_contestants = Contestant.objects.filter(
         navigation_task__contest=contest,
         contestanttrack__calculator_started=True,
+        is_test_flight=False,
     ).select_related("navigation_task", "team__crew").distinct()
     owner_person_id = None
     if contest.created_by_id:

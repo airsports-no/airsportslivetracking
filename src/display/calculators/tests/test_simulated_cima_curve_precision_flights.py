@@ -38,6 +38,7 @@ from display.calculators.tests.flight_simulator import (
     build_task,
     precision_route_geojson,
 )
+from display.services.synthetic_flight_choices import synthetic_flight_for
 from display.utilities.task_types import CURVE_NAVIGATION_TIME_ESTIMATION, PRECISION_NAVIGATION
 
 BACKTRACKING = [oracle.BACKTRACKING_PENALTY]
@@ -106,6 +107,50 @@ class CurveNavigationFlightsTest(CimaScenarioCase):
         result, expected = self.fly(*late_from("TP2", LATE_TAIL, ["HG3", "HG4", "FP"]), lead_out_s=LATE_TAIL + 60)
         self.assertEqual(expected, oracle.round_half_up(1000 * (1360 - 180) / 1360))
         self.assert_final_score(result, expected, "TP2 200 s late")
+
+    def test_late_at_the_start_point_of_the_curved_first_leg(self):
+        # SP is not a time gate of 2.A1: the catalogue scores TP1 and TP2 only, and the curve points between SP and TP1
+        # keep their place on the leg, so being 30 s late at SP costs nothing
+        self.build()
+        result, expected = self.fly(TimeOffset("SP", 30))
+        crossings = self.task.crossings(self.task.generate_track([TimeOffset("SP", 30)]), ["SP", "TP1"])
+        self.assertAlmostEqual(crossings["SP"][0].error_s, 30, delta=1)
+        self.assertEqual(first_crossing_errors(crossings, ["TP1"]), [0])
+        self.assertEqual(expected, 1000)
+        self.assert_final_score(result, expected, "SP 30 s late on a curved first leg")
+
+    def test_late_at_the_turn_point_after_a_curve(self):
+        self.build()
+        result, expected = self.fly(TimeOffset("TP1", 30))
+        self.assertEqual(expected, oracle.round_half_up(1000 * (1360 - 30) / 1360))
+        self.assert_final_score(result, expected, "TP1 30 s late after the curve")
+
+    def test_early_at_a_turn_point_with_hidden_gates_on_both_sides(self):
+        self.build()
+        result, expected = self.fly(TimeOffset("TP2", -20))
+        self.assertEqual(expected, oracle.round_half_up(1000 * (1360 - 20) / 1360))
+        self.assert_final_score(result, expected, "TP2 20 s early")
+
+    def test_a_test_flight_of_the_chooser_late_at_the_start_point_and_at_the_turn_point(self):
+        # The flights the organiser's dialog makes (synthetic_flight_for, with the points flown on past sharp turns)
+        self.build()
+        self.fly_reference_pilot()
+        perfect = self.task.run(synthetic_flight_for(self.task.contestant, seed=1).positions)
+        self.assertEqual(perfect.score, 1000)
+        late_at_start = synthetic_flight_for(self.task.contestant, seed=1, deviations=[TimeOffset("SP", 30)])
+        self.assertEqual(self.task.run(late_at_start.positions).score, 1000)  # SP is not scored in 2.A1
+        late_at_turn = synthetic_flight_for(self.task.contestant, seed=1, deviations=[TimeOffset("TP1", 30)])
+        crossings = self.task.crossings(late_at_turn.positions, [*self.TIME_GATES, *HIDDEN_NAMES])
+        # The delay that was asked for was flown, and only at TP1: the oracle below takes the flown errors
+        tp1_error, tp2_error = first_crossing_errors(crossings, self.TIME_GATES)
+        self.assertAlmostEqual(tp1_error, 30, delta=1.5)
+        self.assertAlmostEqual(tp2_error, 0, delta=1.5)
+        q = oracle.q_curve_navigation(
+            4, correct_gate_count(crossings, HIDDEN_NAMES), first_crossing_errors(crossings, self.TIME_GATES)
+        )
+        expected = self.final_against_reference(q, self.PERFECT_Q)
+        self.assertLess(expected, 1000)
+        self.assert_final_score(self.task.run(late_at_turn.positions), expected, "chooser, TP1 30 s late")
 
     def test_hidden_gate_missed(self):
         self.build()

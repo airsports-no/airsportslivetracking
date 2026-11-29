@@ -175,10 +175,11 @@ class ContestantProcessor:
         )  # Used to prevent the calculator from terminating while we are waiting for initial data if it starts after-the-fact.
 
         if self.latest_recorded_time == datetime.datetime.min.replace(tzinfo=datetime.timezone.utc):
-            post_slack_competition_message(
-                str(self.contestant.navigation_task),
-                f"{'Live' if self.live_processing else 'Batch'} calculator started for {self.contestant} in navigation task <https://app.airsports.no{self.contestant.navigation_task.tracking_link}|{self.contestant.navigation_task}>",
-            )
+            if not self.contestant.is_test_flight:  # a generated test flight is not announced to the operators
+                post_slack_competition_message(
+                    str(self.contestant.navigation_task),
+                    f"{'Live' if self.live_processing else 'Batch'} calculator started for {self.contestant} in navigation task <https://app.airsports.no{self.contestant.navigation_task.tracking_link}|{self.contestant.navigation_task}>",
+                )
             self.websocket_facade.transmit_delete_contestant(self.contestant)
             self.websocket_facade.transmit_contestant(self.contestant)
 

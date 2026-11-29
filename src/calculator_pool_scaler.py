@@ -82,6 +82,7 @@ def _scheduled_contestant_pks(lead_minutes: int) -> list[int]:
             tracker_start_time__lte=horizon,
             finished_by_time__gte=now,
             contestanttrack__calculator_finished=False,
+            is_test_flight=False,  # a test flight is scored from an uploaded track, never by a live calculator
         ).values_list("pk", flat=True)
     )
 

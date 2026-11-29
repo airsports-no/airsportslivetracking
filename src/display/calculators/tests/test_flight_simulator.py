@@ -751,8 +751,13 @@ class DurationFlightTest(DistanceAssertions, SimpleTestCase):
         before = [p for p in track if p.time < START]
         flying = [p for p in track if START <= p.time <= START + datetime.timedelta(seconds=1800)]
         after = [p for p in track if p.time > START + datetime.timedelta(seconds=1800)]
-        self.assertEqual({p.speed for p in before}, {0.0})
-        self.assertEqual({p.speed for p in after}, {0.0})
+        # Standing still wobbles like a GPS receiver (a repeated position would be dropped as a duplicate): never
+        # faster than 3 knots, far below any take-off speed, and never the same position twice in a row.
+        for standing in (before, after):
+            self.assertTrue(all(p.speed < 3.5 for p in standing))
+            self.assertTrue(
+                all((a.latitude, a.longitude) != (b.latitude, b.longitude) for a, b in zip(standing, standing[1:]))
+            )
         self.assertAlmostEqual(len(before), 90, delta=1)
         self.assertAlmostEqual(len(after), 100, delta=1)
         # 18 km in 1800 s is 10 m/s, 19.4 knots.
@@ -760,11 +765,21 @@ class DurationFlightTest(DistanceAssertions, SimpleTestCase):
 
     def test_it_takes_off_at_the_takeoff_time_and_touches_down_after_the_airborne_time(self):
         track = self.flight()
-        first_moving = next(p for p in track if p.speed > 1.0)
+        # Faster than the wobble of the standstill (at most 3 knots)
+        first_moving = next(p for p in track if p.speed > 5.0)
         self.assertAlmostEqual((first_moving.time - START).total_seconds(), 0.0, delta=1.0)
-        last_moving = [p for p in track if p.speed > 1.0][-1]
+        last_moving = [p for p in track if p.speed > 5.0][-1]
         self.assertAlmostEqual((last_moving.time - START).total_seconds(), 1800.0, delta=1.0)
         self.assertDistance(self.START, (last_moving.latitude, last_moving.longitude), 18000.0)
+
+    def test_a_flight_without_a_hold_can_be_sampled_on_the_whole_second_grid(self):
+        # The touchdown at 1800 s is a sample: two knots at the same time would make the last segment a division by zero
+        for options in ({"hold_after_s": 0.0}, {"hold_before_s": 0.0}, {"hold_before_s": 0.0, "hold_after_s": 0.0}):
+            with self.subTest(**options):
+                track = self.flight(sample_offset_s=0.0, **options)
+                last = track[-1]
+                self.assertAlmostEqual((last.time - START).total_seconds(), 1800.0 + options.get("hold_after_s", 90.0))
+                self.assertTrue(all(math.isfinite(p.speed) and math.isfinite(p.course) for p in track))
 
 
 class WizardTaskHelpersTest(TestCase):

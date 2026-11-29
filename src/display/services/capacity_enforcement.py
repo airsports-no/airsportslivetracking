@@ -63,7 +63,7 @@ def scheduling_capacity_preview(navigation_task, selected_contest_team_ids, firs
     limit = resolution.contestant_limit
     owner_person_id = _get_owner_person_id(contest)
 
-    existing_contestants = navigation_task.contestant_set.all()
+    existing_contestants = navigation_task.contestant_set.filter(is_test_flight=False)
     if first_takeoff_time is not None:
         existing_contestants = existing_contestants.filter(
             finished_by_time__gte=first_takeoff_time,
@@ -148,8 +148,10 @@ def _task_reserved_guest_pilots(contest, navigation_task, current_contestant=Non
     )
     started_pilot_ids.discard(None)
 
+    # A test flight (display.services.test_flights) takes no slot
     registered_contestants = Contestant.objects.filter(
         navigation_task=navigation_task,
+        is_test_flight=False,
     )
     if current_contestant is not None and current_contestant.pk is not None:
         registered_contestants = registered_contestants.exclude(pk=current_contestant.pk)
@@ -175,6 +177,7 @@ def _contest_reserved_guest_pilots(contest, current_contestant=None):
 
     registered_contestants = Contestant.objects.filter(
         navigation_task__contest=contest,
+        is_test_flight=False,
     )
     if current_contestant is not None and current_contestant.pk is not None:
         registered_contestants = registered_contestants.exclude(pk=current_contestant.pk)
@@ -255,6 +258,9 @@ def assert_can_self_register_contestant(navigation_task, contest_team):
 
 
 def assert_can_start_contestant(contestant):
+    if contestant.is_test_flight:
+        # A test flight never takes a slot, so a contest that is full can still score one
+        return resolve_contest_access(contestant.navigation_task.contest)
     contest = contestant.navigation_task.contest
     team = contestant.team
     pilot = team.crew.member1

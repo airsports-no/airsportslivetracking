@@ -67,6 +67,8 @@ def queue_manager_notification(contestant: Contestant, kind: str) -> bool:
     Never raises, a notification must not disturb scoring. Returns whether an e-mail was queued.
     """
     try:
+        if contestant.is_test_flight:
+            return False  # a generated test flight is nobody's flight: no e-mail to the organisers
         if not _wanted(contestant, kind) or not _is_live(contestant, kind):
             return False
         # cache.add is atomic, so two calculators racing for the same contestant queue one e-mail

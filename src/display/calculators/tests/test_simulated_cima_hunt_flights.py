@@ -38,6 +38,10 @@ TARGETS = {"A": (3000, -1500, 100), "B": (9000, 1500, 100)}
 TIMED = ["CP1", "CP2", "CP3"]
 SEQUENCE = ["CP1", "A", "CP2", "B", "CP3"]
 SEQUENCE_BONUS = 250
+# A late CP2 re-times the target before it (A moves 12.5 s, to 99.5 s: the instant of a sample, which are half a second
+# off the whole seconds), so that the track has a sample exactly on the turn at A, which touches the gate line without
+# crossing it. Samples a quarter of a second off the whole seconds keep clear of every re-timed point of these routes.
+SAMPLE_OFFSET_S = 0.25
 MAX_DURATION_MINUTES = 15  # from take-off at 08:05: the deadline is 08:20:00, CP3 is crossed at 08:20:48
 
 
@@ -141,7 +145,7 @@ class TurnpointHuntFlightsTest(CimaScenarioCase):
 
     def test_a_timing_gate_twenty_five_seconds_off_costs_ten_points_per_second_beyond_the_tolerance(self):
         self.build()
-        result, expected = self.fly(TimeOffset("CP2", 25))
+        result, expected = self.fly(TimeOffset("CP2", 25), sample_offset_s=SAMPLE_OFFSET_S)
         self.assertEqual(expected, oracle.round_half_up(1000 * (1050 - 150) / 1050))
         self.assert_final_score(result, expected, "CP2 25 s late")
 
@@ -228,7 +232,7 @@ class LimitedFuelTurnpointHuntFlightsTest(CimaScenarioCase):
 
     def test_a_timing_gate_twenty_five_seconds_off(self):
         self.build()
-        result, expected = self.fly(TimeOffset("CP2", 25))
+        result, expected = self.fly(TimeOffset("CP2", 25), sample_offset_s=SAMPLE_OFFSET_S)
         self.assertEqual(expected, oracle.round_half_up(1000 * (800 - 150) / 800))
         self.assert_final_score(result, expected, "CP2 25 s late")
 

@@ -25,6 +25,8 @@ export interface ContestantRow {
   pk: number;
   contestant_number: number;
   is_simulator_flight?: boolean;
+  /** A generated test flight: labelled in the list. */
+  is_test_flight?: boolean;
   blocked_positions_at?: string | null;
   mock_positions_at?: string | null;
   team: TeamDisplay;
