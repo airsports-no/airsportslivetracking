@@ -63,19 +63,20 @@ hand: every recording then starts from the same state.
    chapter, `npm run make -- <name> --from "<chapter>"` re-records only the tail. The wording of a `say()` is frozen
    in the recording: after changing it, re-record, or override the line's `text` in `scripts/<name>.timing.ts`;
    `--no-record` alone keeps the old words.
-6. **Look at the result.** Extract several frames per chapter with ffmpeg, tile them into contact sheets (about 640
+6. **Look at the result.** Read the lint first, then look at frames, among them the moments the lint's numbers
+   cover (a click and its result, a page after a hidden part, a replay that was slowed or sped up). Extract several frames per chapter with ffmpeg, tile them into contact sheets (about 640
    px per frame) and read the images. A script that replays is not a
    video that works: check that the right thing is on screen, readable, not covered by a caption or dialog, and that a
    "before/after" pair really differs. Fix and re-render until the frames are right.
 7. **Have the draft listened to**: `npm run review -- <name>` (a few minutes; it sends the draft to an outside AI
-   reviewer that can hear it, which you cannot) and read `out/<name>-review.md`. It compares what the voice says with
-   the script lines and lists mispronounced codes, the voice's accent, music over the voice, and places where words
-   and picture do not match, each with a video time and the script line. Treat the mismatch reports as leads, not
-   verdicts: about one in ten is wrong, and its reading of small on-screen text is not to be trusted. Fix what is
-   real before reporting. Two cautions: a finding near a boundary between the reviewer's 50-second pieces (0:50, 1:34,
-   2:18, ...) that says words are missing or changed is usually the cut, not the video, so re-check it with
-   `review --from/--to` around that time before changing anything; and do not iterate until the reviewer is silent,
-   because repeated runs on the same picture give different findings.
+   reviewer that can hear it, which you cannot) and read `out/<name>-review.md`. How far each action is from its words
+   is already measured by the edit (the report's "Tied lines" table): the reviewer is for what code cannot know:
+   pronunciation, accent, music over the voice, a picture that contradicts the words. A "not heard" or "heard
+   differently" line is reported only when it repeats on a re-check, so one that is reported is worth acting on. A
+   words/picture mismatch is marked "agrees with the edit's own numbers" (act on it), "not supported by the edit"
+   (look at the frames: usually the reviewer, but it can be a result the edit does not model, such as a dialog that
+   opens after an untied click: tie that click) or "not checkable" (an untied line: check against the frames). Do not
+   iterate until the reviewer is silent: repeated runs on the same picture give different mismatch findings.
 8. **Report** to the owner: the draft's path and length, the chapter list, the listening review's summary and what you could
    not check, and every place where the website misbehaved for you. Do not render `--final` until they have seen the
    draft.
@@ -89,20 +90,44 @@ report it. Recreating the 2.A5 tutorial found three such faults; that is part of
 
 **Narration.** Plain, calm instructor language in British spelling, sentences of 8 to 22 words, in the terms of the
 user documentation. Say what the viewer cannot see on screen (why, what to watch for), not the text of the button the
-highlight is already showing. A line spoken with `wait: false` runs over the following steps; if those steps are
-shorter than the line, the picture freezes until it ends, so shorten the line or put it before more steps. Check
-`tutorials/pronunciations.json` for task codes and names the voice would mangle.
+highlight is already showing. Check `tutorials/pronunciations.json` for task codes and names the voice would mangle.
+
+**Lines and actions: you state the link, the tool keeps them in step.** You cannot watch the video play, so do not
+try to time narration by hand; the edit does it from the recording.
+- Tie every line that announces or explains an action to it:
+  `await narrate("Press {Connect segments}, then click {on the segment}.", async () => { ...the steps it is about... })`.
+  A `{marked phrase}` is the moment the matching step is seen (marks and steps pair up in order; extra steps follow the
+  last mark; more marks than steps is an error). Without marks the first step lands about a second into the sentence
+  (`anchor: "end"` or a number of milliseconds changes that). Do not write `wait`, `pause()` or `delayMs` to line a
+  click up with its sentence.
+- One sentence per action. Two steps cannot be seen closer than about 2.3 s (about 3 s on a running replay, longer for
+  typing), so a sentence naming two actions in a row ("open the menu and untick the box") is split at the action.
+- The tie is on the click, not on its result. A page that needs a moment after the click shows its result about a
+  second later: mark the words BEFORE the ones that name the result; for a dialog, tie a `highlight()` of it as the
+  block's first step and put the click before the block.
+- A line about nothing on the screen (an introduction, an explanation of a result, a closing remark) is
+  `say(text, { aside: true })`. Over a running replay: `say(text, { wait: false, aside: true })` followed by
+  `pause(ms)` for as long as the replay should run. That pause is footage, not alignment: the edit never freezes a
+  replay for a tied line, but it cannot invent footage.
+- Never hand-tune `delayMs` in the timing file for a line's position. If a line and its action are out of step, change
+  the script (tie it, split it, add the aside's pause).
+- After recording, run `npm run steps -- <name> --lint` (`make` and `render` print it too). It must be clean, or each
+  warning explained in your report: `no-action` (a line over no action that is not an aside), `tie-offset` (an action
+  more than 0.5 s from its words), `talks-over` (a line still being said when another line's step is seen or the video
+  jumps), `frozen-replay` (a line held over a moving page), `two-actions`, `before-page` (a line starting before the
+  page after a hidden part has faded in), `nudged-tie`.
 
 **Timing with the tool's automation.** The dead-time cutter removes still stretches and the camera zooms to where the
-action is. Use `pause(ms)` where the viewer must be given time to look (a map after it is revealed, a replay running:
-make the pause at least as long as the line spoken over it), and `camera("wide")` where the whole page matters. Put a
-short `pause(600)` between a `say` and a following `startHidden()`, or the line is cut with the hidden part. A caption
-covers the bottom of the frame: follow a line about a map or a PDF with a pause so it is seen clean.
+action is. Use `pause(ms)` where the viewer must be given time to look at a result or where a replay should run, and
+`camera("wide")` where the whole page matters. A caption covers the bottom of the frame: follow a line about a map or a
+PDF with an aside or a pause so it is seen clean.
 
 **Hidden parts.** Page loads of heavy pages give a blank stretch; wrap the `goto` and the wait for the page in a hidden
 part, and start one straight after clicking a button that loads a new page (creating a task shows a white page for a
 second). Everything a viewer does not need to watch (logging in, generating flights, waiting for a PDF) goes there
-too. Hidden parts do not nest: a second `startHidden()` inside one is accepted silently and cuts more than you meant.
+too. Hidden parts do not nest: a second `startHidden()` inside one is accepted silently and cuts more than you meant. A tied line or an
+aside right after `endHidden()` starts only once the new page has faded in, and a line right before `startHidden()`
+is finished before the picture jumps: do not delay or pad them by hand.
 
 **Replay speed.** Pick the speed from the flight's length so that the part you narrate fits the lines: a 14-minute
 flight is 70 seconds at 12x and 42 at 20x. Say what is visible at that moment of the replay; a line about the finish
@@ -141,6 +166,10 @@ frontend (a half-written change breaks pages mid-recording), and never run a bui
 
 **`cleanUp` deletes what earlier runs made.** If an older route or task is worth looking at first (to see how
 something used to be built, or to test opening old data), look before the first run.
+
+**Record on a quiet machine.** Under load a recording captures many more frames and steps time out; `render` stops
+with a clear message when `public/` nears the renderer's 10,000-file limit. Do not record while other heavy jobs run,
+and never two recordings at once.
 
 **Waiting for a long command.** Run `make` in the foreground and wait for it. If you must poll, look for its last
 line in the output; a process search for the command's name matches the waiting shell itself and never ends.

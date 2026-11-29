@@ -29,70 +29,90 @@ export default defineTutorial({
   async run() {
     await say(
       "This tutorial makes a route for task 2.A3, contract navigation with time controls. Then it follows the task to a pilot's declaration, the flight order and the flight.",
+      { aside: true },
     );
 
     // ── Phase: Choose the task ──
     await chapter("Choose the task");
-    // Said before the click: the line that announces the choice is finished while the window is still there
-    await say("A new route starts by asking what it is for.");
-    await say("Choose 2.A3, contract navigation.", { wait: false });
-    await page.getByRole("button", { name: /2\.A3 Contract navigation/ }).click();
+    await say("A new route starts by asking what it is for.", { aside: true });
+    await narrate("Choose {2.A3, contract navigation}.", async () => {
+      await page.getByRole("button", { name: /2\.A3 Contract navigation/ }).click();
+    });
 
     // ── Phase: The three points ──
     await chapter("The three points");
     await map.view(...VIEW);
-    await say(
-      "In this task the pilot picks the route, so yours is only three points: the start point, the middle point and the finish point.",
-      { wait: false },
+    await narrate(
+      "In this task the pilot picks the route, so yours is only {three points}: the start point, the middle point and the finish point.",
+      async () => {
+        await highlight(page.locator('[data-step="route_waypoint"]'), { label: "Exactly three waypoints", durationMs: 3500 });
+      },
     );
-    await highlight(page.locator('[data-step="route_waypoint"]'), { label: "Exactly three waypoints", durationMs: 3500 });
-    await say("Click them in the order they are flown. The editor names them SP, MP and FP.", { wait: false });
-    await map.click(...SP);
-    await map.click(...MP);
-    await map.click(...FP);
-    await pause(1500);
+    // The three clicks follow each other at the pace they were recorded, about as the names are said
+    await narrate("{Click them} in the order they are flown. The editor names them SP, MP and FP.", async () => {
+      await map.click(...SP);
+      await map.click(...MP);
+      await map.click(...FP);
+    });
 
     // ── Phase: Catalogue points ──
     await chapter("Catalogue points");
-    await say(
+    // The first point is placed a moment into the sentence, the next four follow at the pace they were recorded: the fifth about as
+    // "five" is said
+    await narrate(
       "Next comes the catalogue: free turn points the pilots may choose to fly. Place at least one. Here we place five.",
-      { wait: false },
+      async () => {
+        await map.click(...C1);
+        await map.click(...C2);
+        await map.click(...C3);
+        await map.click(...C4);
+        await map.click(...C5);
+      },
     );
-    await map.click(...C1);
-    await map.click(...C2);
-    await map.click(...C3);
-    await map.click(...C4);
-    await map.click(...C5);
-    await say("A pilot may fly any of them, before or after the middle point, but each only once.", { wait: false });
-    await pause(2500);
+    await say("A pilot may fly any of them, before or after the middle point, but each only once.", { aside: true });
     await page.getByTestId("map-mode-banner").getByRole("button", { name: "Done, next step" }).click();
 
     // ── Phase: Save ──
     await chapter("Save the route");
-    await say("Give the route a name and save it.", { wait: false });
-    await page.getByRole("textbox", { name: "Route Name" }).fill(ROUTE);
-    await page.getByRole("button", { name: "Save Route" }).click();
+    await narrate("Give the route {a name}.", async () => {
+      await page.getByRole("textbox", { name: "Route Name" }).fill(ROUTE);
+    });
+    await narrate("Then {save it}.", async () => {
+      await page.getByRole("button", { name: "Save Route" }).click();
+    });
     await page.waitForURL(/\/routeeditor\/edit\/\d+/);
 
     // ── Phase: Create the task ──
     await chapter("Create the task");
-    await say("A route becomes a task in the route list. Find the route, and press Create task.", { wait: false });
-    await page.getByRole("link", { name: "Back" }).click();
-    await page.getByRole("searchbox", { name: "Search routes by name" }).fill(ROUTE);
-    await page.getByRole("button", { name: "Create task" }).click();
-    await say("Then choose the task type.", { wait: false });
-    await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
-    await page.getByRole("option", { name: "2.A3 Contract navigation with time controls", exact: true }).click();
-    await say("Choose the contest.", { wait: false });
-    await page.getByRole("combobox", { name: /Contest/ }).click();
-    await page.getByRole("option", { name: CONTEST }).click();
-    await say("Then name the task and set its times.", { wait: false });
-    await page.getByRole("textbox", { name: "Name" }).fill(ROUTE);
-    // Early today: the generated flights must be in the past
-    await page.getByRole("textbox", { name: "Start time" }).fill(`${day(0)}T06:00`);
-    await page.getByRole("textbox", { name: "Finish time" }).fill(`${day(0)}T18:00`);
-    await say("The task gets the CIMA scorecard, and a box explains in words how it is scored.", { wait: false });
-    await highlight(page.getByText("How this task is scored", { exact: true }), { durationMs: 4000 });
+    // The route list takes a moment to appear after the click: it is seen as "the route list" is said
+    await narrate("{A route becomes a task} in the route list.", async () => {
+      await page.getByRole("link", { name: "Back" }).click();
+    });
+    await narrate("{Find the route}.", async () => {
+      await page.getByRole("searchbox", { name: "Search routes by name" }).fill(ROUTE);
+    });
+    await narrate("Then {press Create task}.", async () => {
+      await page.getByRole("button", { name: "Create task" }).click();
+    });
+    await narrate("Then {choose the task type}.", async () => {
+      await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
+      await page.getByRole("option", { name: "2.A3 Contract navigation with time controls", exact: true }).click();
+    });
+    await narrate("{Choose the contest}.", async () => {
+      await page.getByRole("combobox", { name: /Contest/ }).click();
+      await page.getByRole("option", { name: CONTEST }).click();
+    });
+    await narrate("Then {name the task}.", async () => {
+      await page.getByRole("textbox", { name: "Name" }).fill(ROUTE);
+    });
+    await narrate("And {set its times}.", async () => {
+      // Early today: the generated flights must be in the past
+      await page.getByRole("textbox", { name: "Start time" }).fill(`${day(0)}T06:00`);
+      await page.getByRole("textbox", { name: "Finish time" }).fill(`${day(0)}T18:00`);
+    });
+    await narrate("The task gets the {CIMA scorecard}, and a box explains in words how it is scored.", async () => {
+      await highlight(page.getByText("How this task is scored", { exact: true }), { durationMs: 4000 });
+    });
     await page.getByRole("button", { name: "Create navigation task" }).click();
     // The page is blank for a moment after the click: hide it
     await startHidden();
@@ -110,12 +130,12 @@ export default defineTutorial({
 
     // ── Phase: Contestants ──
     await chapter("Contestants");
-    await say(
-      "Now the task has contestants. You add them yourself, or the pilots book their own start. Two fictional pilots are added here.",
-      { wait: false },
+    await narrate(
+      "Now the task has {contestants}. You add them yourself, or the pilots book their own start. Two fictional pilots are added here.",
+      async () => {
+        await highlight(page.getByRole("table"), { label: "One row for each contestant", durationMs: 4000 });
+      },
     );
-    await highlight(page.getByRole("table"), { label: "One row for each contestant", durationMs: 4000 });
-    await pause(5000);
 
     // ── Phase: The declaration ──
     await chapter("The declaration");
@@ -125,38 +145,37 @@ export default defineTutorial({
     await endHidden();
     await say(
       "Before take-off the pilot declares a plan on this page, made for a phone. The declaration is required in this task.",
-      { wait: false },
+      { aside: true },
     );
-    await pause(3500);
     const lanes = page.locator("section").filter({ has: page.getByRole("heading", { name: "Your turn points, in order" }) });
-    await say(
-      "The pilot taps the catalogue points to fly, in order, in two lanes: before the middle point and after it.",
-      { wait: false },
+    await narrate(
+      "The pilot {taps the catalogue points} to fly, in order, in two lanes: before the middle point and after it.",
+      async () => {
+        await lanes.getByRole("button", { name: "Add a point" }).last().click();
+        // Tap one of the points offered (which ones are free depends on what the pilot declared; nothing is saved)
+        await lanes.getByRole("group", { name: /^Points to add/ }).getByRole("button").first().click();
+        await lanes.getByRole("button", { name: "Add a point" }).last().click();
+      },
     );
-    // The taps are made while the line about tapping is spoken; the highlight and the line about the score follow
-    await lanes.getByRole("button", { name: "Add a point" }).last().click();
-    await pause(1200);
-    // Tap one of the points offered (which ones are free depends on what the pilot declared; nothing is saved)
-    await lanes.getByRole("group", { name: /^Points to add/ }).getByRole("button").first().click();
-    await pause(2500);
-    await lanes.getByRole("button", { name: "Add a point" }).last().click();
-    await say("More points can earn more, but a declared point that is not flown takes one off.", { wait: false });
-    await highlight(lanes, { label: "Chosen turn points", durationMs: 5000 });
+    await narrate("More points can earn more, but a declared point that is not flown takes one off.", async () => {
+      await highlight(lanes, { label: "Chosen turn points", durationMs: 5000 });
+    });
     const period = page.locator("section").filter({ has: page.getByRole("heading", { name: "Your period T" }) });
-    await say(
-      "The pilot also chooses the period T. The middle point is flown T after the start point, and the finish point two T after it.",
-      { wait: false },
+    await narrate(
+      "The pilot also chooses {the period T}. The middle point is flown T after the start point, and the finish point two T after it.",
+      async () => {
+        await period.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await highlight(period, { label: "Period T", durationMs: 5000 });
+      },
     );
-    await period.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await highlight(period, { label: "Period T", durationMs: 5000 });
     // The save is not pressed (it would make the flight order again, and the one shown next is the one from the declaration as it
     // is): the button is shown where the pilot presses it
-    await say("When the pilot presses Save, the flight order is made from the declaration. You can also edit it for a pilot.", {
-      wait: false,
-    });
-    await highlight(page.getByRole("button", { name: /Save declaration/ }), { label: "The pilot saves here", durationMs: 4000 });
-    await pause(3500);
-    await pause(600);
+    await narrate(
+      "When the pilot presses {Save}, the flight order is made from the declaration. You can also edit it for a pilot.",
+      async () => {
+        await highlight(page.getByRole("button", { name: /Save declaration/ }), { label: "The pilot saves here", durationMs: 4000 });
+      },
+    );
 
     // ── Phase: Flight order ──
     // The 20 MB flight order takes a while to draw, and each showPdf is a blank pane until it has: load it hidden, so that
@@ -166,24 +185,24 @@ export default defineTutorial({
     await endHidden();
     await chapter("Flight order");
     await say("This is the real flight order for the first pilot. It shows the declared route, so declarations come first.", {
-      wait: false,
+      aside: true,
     });
-    await highlight(await pdfRegion(3, { x: 0.04, y: 0.03, width: 0.66, height: 0.17 }), {
-      label: "The declared points and gate times",
-      durationMs: 5000,
-    });
-    await say(
-      "The table lists the declared turn points with their leg times, and the times at SP, MP and FP that the pilot must hit.",
+    await narrate(
+      "The {table} lists the declared turn points with their leg times, and the times at SP, MP and FP that the pilot must hit.",
+      async () => {
+        await highlight(await pdfRegion(3, { x: 0.04, y: 0.03, width: 0.66, height: 0.17 }), {
+          label: "The declared points and gate times",
+          durationMs: 5000,
+        });
+      },
     );
-    await pause(600);
     await startHidden();
     await showPdf(flown.contestants[0].flight_order_path, { pages: [4], width: "page" });
     await endHidden();
-    await say("The map shows the pilot's own declared route, with the planned time at each point.", { wait: false });
-    await pause(1500);
-    await zoomPdf(4, { y: 0.295, height: 0.37, x: 0.035, width: 0.93 });
-    await say("The pilot flies this route, and nothing else is on the map.");
-    await pause(2500);
+    await narrate("The {map} shows the pilot's own declared route, with the planned time at each point.", async () => {
+      await zoomPdf(4, { y: 0.295, height: 0.37, x: 0.035, width: 0.93 });
+    });
+    await say("The pilot flies this route, and nothing else is on the map.", { aside: true });
 
     // ── Phase: The flight ──
     await chapter("The flight");
@@ -191,23 +210,24 @@ export default defineTutorial({
     await page.goto(`${flown.replay_path}&speed=20`);
     await page.locator(".leaflet-container").waitFor();
     await endHidden();
+    // The replay runs while these are said: the pauses keep it playing
     await say(
       "On the live map, replay shows the flight. Before anyone is selected, the map shows only the three points of the route, SP, MP and FP.",
-      { wait: false },
+      { wait: false, aside: true },
     );
+    // The replay is footage: it runs for as long as the line before is said, then the click
     await pause(6000);
-    // A click while the replay runs happens about five seconds after its step starts (the page never stands still): the
-    // line is started later in scripts/task2.a3.timing.ts so that the click and the route that appears fall inside it
-    await say("Select the pilot, and the declared route is drawn, with the time the pilot should be at each point.", {
-      wait: false,
-    });
-    await page.getByRole("list", { name: "Ranking" }).getByRole("button", { name: flown.contestants[0].name }).click();
-    await pause(6000);
-    await say("The log on the left lists the gates and the time error at each, in seconds.", { wait: false });
-    await pause(22000);
+    await narrate(
+      "{Select the pilot}, and the declared route is drawn, with the time the pilot should be at each point.",
+      async () => {
+        await page.getByRole("list", { name: "Ranking" }).getByRole("button", { name: flown.contestants[0].name }).click();
+      },
+    );
+    await say("The log on the left lists the gates and the time error at each, in seconds.", { wait: false, aside: true });
+    await pause(23500);
     // Said when the aircraft is over the finish, not before
-    await say("This pilot hit all three time gates exactly, and scores the full thousand.", { wait: false });
+    await say("This pilot hit all three time gates exactly, and scores the full thousand.", { wait: false, aside: true });
     await pause(9000);
-    await say("That is task 2.A3, from route to flight.");
+    await say("That is task 2.A3, from route to flight.", { aside: true });
   },
 });

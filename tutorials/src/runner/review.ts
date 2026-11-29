@@ -3,20 +3,25 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { addedSays, computeEdit } from "../shared/edit";
+import { addedSays, computeEdit, stepSeenMoment } from "../shared/edit";
+import { isHidden } from "../shared/timeline";
 import { INTRO_MS, TRANSITION_MS } from "../shared/layout";
 import {
   ANSWER_SCHEMA,
   clock,
   compareNarration,
+  judgeMismatch,
   mergeAnswers,
   parseAnswer,
   planPieces,
+  planPiecesAtSilences,
+  type EditJudgement,
   quoted,
   reviewPrompt,
   words,
   type ExpectedLine,
   type LineResult,
+  type LineStatus,
   type Piece,
   type PieceAnswer,
 } from "../shared/review";
@@ -102,7 +107,8 @@ if (!(rangeTo - rangeFrom > 1)) fail(`Nothing to review between ${rangeFrom} and
 // ---------------------------------------------------------------------------------------------------------------
 // What the narration is supposed to say
 
-type Source = { lines: ExpectedLine[]; source: string; notes: string[] };
+// actions: every moment something is seen in the video according to the edit (seconds), for judging the reviewer's reports
+type Source = { lines: ExpectedLine[]; source: string; notes: string[]; actions: { seconds: number; label: string }[] };
 
 const OFFSET_SECONDS = (INTRO_MS - TRANSITION_MS) / 1000;
 const rel = (file: string) => path.relative(ROOT, file);
@@ -123,13 +129,14 @@ function readSrt(file: string): { start: number; end: number; text: string }[] {
 
 async function expectedNarration(): Promise<Source> {
   if (isAd) {
-    return { lines: [], source: "advertisements have no narration: any speech heard is reported as unexpected", notes: [] };
+    return { lines: [], source: "advertisements have no narration: any speech heard is reported as unexpected", notes: [], actions: [] };
   }
   const srtFile = path.join(OUT_DIR, `${base}.srt`);
   const srt = existsSync(srtFile) ? readSrt(srtFile) : [];
   const fromSubtitles = (note: string): Source => ({
     source: `${rel(srtFile)} (the subtitles of the render: one entry per caption part, so a long line is several entries)`,
     notes: [note],
+    actions: [],
     lines: srt.map((cue, index) => ({
       step: `subtitle ${index + 1}`,
       start: cue.start,
@@ -143,7 +150,7 @@ async function expectedNarration(): Promise<Source> {
   const scriptFile = path.join(SCRIPTS_DIR, `${base}.ts`);
   if (!existsSync(scriptFile) || !existsSync(path.join(RECORDINGS_DIR, base, "timeline.json"))) {
     if (srt.length) return fromSubtitles(`There is no script and recording called ${base}: the subtitles are the only source.`);
-    return { lines: [], source: "none: neither a recording nor subtitles were found", notes: ["There is nothing to compare the voice with, so only what the reviewer heard and saw is reported."] };
+    return { lines: [], source: "none: neither a recording nor subtitles were found", notes: ["There is nothing to compare the voice with, so only what the reviewer heard and saw is reported."], actions: [] };
   }
   const timeline = loadTimeline(base);
   const timing = await loadTiming(base);
@@ -162,8 +169,39 @@ async function expectedNarration(): Promise<Source> {
         : scriptLine
           ? `${rel(scriptFile)}:${scriptLine}`
           : `${rel(scriptFile)} (step "${line.step}")`;
-    return { step: line.step, start: OFFSET_SECONDS + line.start / 1000, durationSeconds: line.durationMs / 1000, text: line.text, spoken, where };
+    return {
+      step: line.step,
+      start: OFFSET_SECONDS + line.start / 1000,
+      durationSeconds: line.durationMs / 1000,
+      text: line.text,
+      spoken,
+      where,
+      ...(line.aside ? { aside: true } : {}),
+      ...(line.tie
+        ? {
+            tie: {
+              nudgeMs: line.tie.nudgeMs,
+              actions: line.tie.actions.map((action) => ({
+                step: action.step,
+                label: action.label,
+                seenSeconds: OFFSET_SECONDS + action.seenOutMs / 1000,
+                targetSeconds: OFFSET_SECONDS + action.targetOutMs / 1000,
+                offsetSeconds: action.errorMs / 1000,
+                anchor: action.anchor,
+                ...(action.word ? { word: action.word } : {}),
+              })),
+            },
+          }
+        : {}),
+    };
   });
+  // Everything the edit shows happening: each step that is an action, where it is seen
+  const sayIds = new Set(timeline.says.map((say) => say.step));
+  const actions = timeline.steps.flatMap((step, index) =>
+    sayIds.has(step.id) || step.label.startsWith("pause(") || isHidden(timeline, step.t)
+      ? []
+      : [{ seconds: OFFSET_SECONDS + edit.toOut(stepSeenMoment(timeline, index)) / 1000, label: `${step.id} (${step.label.slice(0, 50)})` }],
+  );
   const notes: string[] = [];
   // The render's own subtitles must say the same, or the video was made from other narration than the recording now has
   if (srt.length) {
@@ -179,6 +217,7 @@ async function expectedNarration(): Promise<Source> {
   }
   return {
     lines,
+    actions,
     source: `the recording's say() lines placed by the same edit the render uses (public/recordings/${base}/timeline.json and voice.json with scripts/${base}.timing.ts), spoken form from say(spoken) or pronunciations.json; verified word for word against ${base}.srt, which the render wrote`,
     notes,
   };
@@ -396,6 +435,10 @@ type Finding = {
   step?: string;
   where?: string;
   note: string;
+  // not_heard / heard_differently: checked once more with a short clip centred on the line before being reported
+  recheck?: "confirmed" | "not_possible";
+  // Mismatches the reviewer reported, against what the edit itself measured
+  judgement?: EditJudgement;
 };
 
 const TIMING_TOLERANCE_SECONDS = 3;
@@ -419,8 +462,14 @@ const nearestLine = (lines: ExpectedLine[], time: number) =>
 const started = Date.now();
 const expected = await expectedNarration();
 const inRange = expected.lines.filter((line) => line.start >= rangeFrom - 0.5 && line.start + line.durationSeconds <= rangeTo + 0.5);
-const pieces = planPieces(rangeFrom, rangeTo, PIECE_SECONDS, OVERLAP_SECONDS);
-console.log(`Reviewing ${path.relative(process.cwd(), video)} (${clock(videoSeconds)}) in ${pieces.length} piece${pieces.length === 1 ? "" : "s"} of up to ${PIECE_SECONDS} s, model ${model}${parallel > 1 ? `, ${parallel} at a time` : ""}`);
+// With the tool's own narration the cuts are made in the silences between its lines, never inside a sentence; a video without
+// (an advertisement, or one only the subtitles are known of) is cut into overlapping pieces
+const lineEnds = [...expected.lines].sort((a, b) => a.start - b.start);
+const silences = lineEnds.slice(0, -1).map((line, index) => ({ from: line.start + line.durationSeconds, to: lineEnds[index + 1].start })).filter((gap) => gap.to > gap.from);
+const hasOwnLines = expected.lines.length > 0 && expected.actions.length > 0;
+const pieces = hasOwnLines ? planPiecesAtSilences(rangeFrom, rangeTo, PIECE_SECONDS, silences) : planPieces(rangeFrom, rangeTo, PIECE_SECONDS, OVERLAP_SECONDS);
+const cutInSpeech = pieces.filter((piece) => piece.cutInSpeech).length;
+console.log(`Reviewing ${path.relative(process.cwd(), video)} (${clock(videoSeconds)}) in ${pieces.length} piece${pieces.length === 1 ? "" : "s"} of up to ${PIECE_SECONDS} s${hasOwnLines ? `, cut in the silences between narration lines${cutInSpeech ? ` (${cutInSpeech} piece${cutInSpeech === 1 ? "" : "s"} touch a cut that had to be made in speech)` : ""}` : ""}, model ${model}${parallel > 1 ? `, ${parallel} at a time` : ""}`);
 
 let runs: PieceRun[] = [];
 let loginProblem = false;
@@ -448,19 +497,58 @@ const pronounce = (value: string) => applyPronunciations(value);
 const transcriptSentences = merged.transcript.filter((sentence) => !unreadable(sentence.time));
 const comparison = compareNarration(checkedLines, transcriptSentences, pronounce);
 
+// A line reported as not heard, or heard differently, is checked once more with a short clip centred on it (a second or three of
+// the lines around it), and reported only if it repeats: the first answer can come from a cut, or from the reviewer mishearing
+const RECHECK_MARGIN_SECONDS = 2.5;
+type Recheck = { line: LineResult; result: "confirmed" | "not_confirmed" | "failed"; heard?: string; differences?: LineResult["differences"]; status?: LineResult["status"]; share?: number };
+const suspects = comparison.lines.filter((line) => line.status === "not_heard" || line.status === "heard_differently");
+let recheckIndex = 0;
+const rechecks: Recheck[] = suspects.length
+  ? await pool(suspects, parallel, async (line): Promise<Recheck> => {
+      const piece: Piece = {
+        index: 100 + recheckIndex++,
+        start: Math.max(0, line.start - RECHECK_MARGIN_SECONDS),
+        end: Math.min(videoSeconds, line.start + line.durationSeconds + RECHECK_MARGIN_SECONDS),
+        from: Math.max(0, line.start - RECHECK_MARGIN_SECONDS),
+        to: Math.min(videoSeconds, line.start + line.durationSeconds + RECHECK_MARGIN_SECONDS),
+      };
+      const run = await reviewPiece(piece);
+      if (!run.answer) return { line, result: "failed" };
+      const again = mergeAnswers([{ piece, answer: run.answer }]);
+      const second = compareNarration([{ ...line }], again.transcript, pronounce).lines[0];
+      const confirmed = second.status === "not_heard" || second.status === "heard_differently";
+      console.log(`  re-check of ${clock(line.start)} (${line.step}): ${confirmed ? "confirmed" : "not confirmed"}`);
+      return { line, result: confirmed ? "confirmed" : "not_confirmed", heard: second.heard, differences: second.differences, status: second.status, share: second.matchedShare };
+    })
+  : [];
+if (!keep) rmSync(work, { recursive: true, force: true });
+const recheckOf = new Map(rechecks.map((item) => [item.line.step, item]));
+const unconfirmed = rechecks.filter((item) => item.result === "not_confirmed");
+// The table of every line shows the result after the re-check
+const finalStatus = (line: LineResult): LineStatus => (recheckOf.get(line.step)?.result === "not_confirmed" ? "as_written" : recheckOf.get(line.step)?.status ?? line.status);
+
 const findings: Finding[] = [];
 for (const line of comparison.lines) {
   const common = { time: line.start, step: line.step, where: line.where };
-  if (line.status === "not_heard") {
-    findings.push({ ...common, type: "not_heard", severity: "high", expected: line.text, heard: line.heard || undefined, note: "The line was not heard (or too little of it)." });
-  } else if (line.status === "heard_differently") {
+  const check = recheckOf.get(line.step);
+  if (check?.result === "not_confirmed") continue;
+  const recheck = check ? (check.result === "confirmed" ? ("confirmed" as const) : ("not_possible" as const)) : undefined;
+  const confirmedNote = recheck === "confirmed" ? " Confirmed on re-check (a clip centred on the line)." : recheck === "not_possible" ? " The re-check could not be made." : "";
+  const status = check?.result === "confirmed" ? check.status! : line.status;
+  const heard = check?.result === "confirmed" ? check.heard! : line.heard;
+  const differences = check?.result === "confirmed" ? check.differences! : line.differences;
+  const share = check?.result === "confirmed" ? check.share! : line.matchedShare;
+  if (status === "not_heard") {
+    findings.push({ ...common, type: "not_heard", severity: "high", expected: line.text, heard: heard || undefined, recheck, note: `The line was not heard (or too little of it).${confirmedNote}` });
+  } else if (status === "heard_differently") {
     findings.push({
       ...common,
       type: "heard_differently",
-      severity: line.matchedShare < 0.7 ? "high" : "medium",
+      severity: share < 0.7 ? "high" : "medium",
       expected: line.text,
-      heard: line.heard,
-      note: `Heard differently: ${line.differences.map((item) => `${quoted(item.expected || "(nothing)")} became ${quoted(item.heard || "(nothing)")}`).join("; ")}.`,
+      heard,
+      recheck,
+      note: `Heard differently: ${differences.map((item) => `${quoted(item.expected || "(nothing)")} became ${quoted(item.heard || "(nothing)")}`).join("; ")}.${confirmedNote}`,
     });
   }
   if (line.offsetSeconds !== undefined && Math.abs(line.offsetSeconds) > TIMING_TOLERANCE_SECONDS) {
@@ -488,13 +576,16 @@ for (const item of merged.mispronounced) {
 }
 for (const item of merged.mismatches) {
   const line = nearestLine(expected.lines, item.time);
+  // What the edit itself knows: the reviewer is only listened to for what the code cannot know
+  const judgement = hasOwnLines ? judgeMismatch(item, line, expected.actions) : undefined;
   findings.push({
     time: item.time,
     type: "mismatch",
-    severity: "low",
+    severity: judgement?.verdict === "not_supported" ? "low" : "low",
     step: line?.step,
     where: line?.where,
     context: line?.text,
+    judgement,
     note: `${item.kind.replace("_", " ")}: ${quoted(item.note)}`,
   });
 }
@@ -533,7 +624,7 @@ findings.sort((a, b) => a.time - b.time);
 // ---------------------------------------------------------------------------------------------------------------
 // The report
 
-const count = (status: LineResult["status"]) => comparison.lines.filter((line) => line.status === status).length;
+const count = (status: LineResult["status"]) => comparison.lines.filter((line) => finalStatus(line) === status).length;
 const byType = (type: Finding["type"]) => findings.filter((finding) => finding.type === type).length;
 const wallSeconds = (Date.now() - started) / 1000;
 const accentText = distinctAccents.length ? distinctAccents.join("; ") : merged.speechPresent ? "not stated" : "no speech";
@@ -554,6 +645,10 @@ const summary = {
   heardDifferently: count("heard_differently"),
   notHeard: count("not_heard"),
   unchecked: count("unchecked"),
+  rechecked: rechecks.length,
+  recheckConfirmed: rechecks.filter((item) => item.result === "confirmed").length,
+  recheckNotConfirmed: unconfirmed.length,
+  recheckFailed: rechecks.filter((item) => item.result === "failed").length,
   unscriptedSpeech: comparison.extras.length,
   pronunciationReports: byType("pronunciation"),
   timingReports: byType("timing"),
@@ -564,11 +659,16 @@ const summary = {
   findings: findings.length,
 };
 
+const tiedLines = expected.lines.filter((line) => line.tie);
+const tiedActions = tiedLines.flatMap((line) => line.tie!.actions);
+const tiedSummary = `Tied lines (from the edit's own numbers): ${tiedLines.length} lines, ${tiedActions.length} actions, ${tiedActions.filter((action) => Math.abs(action.offsetSeconds) <= 0.5).length} within 0.5 s of their words, largest offset ${tiedActions.length ? Math.max(...tiedActions.map((action) => Math.abs(action.offsetSeconds))).toFixed(1) : "0.0"} s`;
 const summaryLines = [
   `${summary.video}: ${clock(videoSeconds)}, ${summary.pieces} piece${summary.pieces === 1 ? "" : "s"} (${summary.piecesCached} cached, ${summary.piecesFailed} failed), reviewed in ${wallSeconds.toFixed(0)} s by ${model}`,
   isAd
     ? `Speech: ${merged.speechPresent ? `heard ${merged.transcript.length} sentences in a video that has no narration` : "none, as expected"}`
     : `Narration lines ${summary.narrationLines}: ${summary.heardAsWritten} heard as written, ${summary.heardDifferently} heard differently, ${summary.notHeard} not heard${summary.unchecked ? `, ${summary.unchecked} unchecked` : ""}; ${summary.unscriptedSpeech} stretches of speech nobody scripted`,
+  ...(rechecks.length ? [`Re-checked with a short clip centred on the line: ${summary.recheckConfirmed} of ${rechecks.length} confirmed, ${summary.recheckNotConfirmed} not confirmed (dropped: the cut or the reviewer's hearing)${summary.recheckFailed ? `, ${summary.recheckFailed} could not be re-checked` : ""}`] : []),
+  ...(hasOwnLines ? [tiedSummary] : []),
   `Voice accent: ${accentText}${accent ? ` (the configured voice should be ${accent})` : ""}`,
   `Music over the voice: ${merged.musicMasksVoice ? "the reviewer says it makes the voice hard to follow" : "no problem reported"}`,
   `Reported by the reviewer: ${summary.pronunciationReports} pronunciations, ${summary.mismatchReports} words/picture mismatches, ${summary.timingReports} timing differences (computed here)`,
@@ -581,14 +681,14 @@ markdown.push(`# Listening review: ${base}`, "");
 markdown.push("```", ...summaryLines, "```", "");
 markdown.push(
   `- Video: \`${summary.video}\`, ${clock(videoSeconds)}${rangeFrom > 0 || rangeTo < videoSeconds ? `, reviewed ${clock(rangeFrom)} to ${clock(rangeTo)}` : ""}`,
-  `- Reviewer: \`${reviewerProgram}\`, model \`${model}\`, ${summary.quality}; pieces of up to ${PIECE_SECONDS} s overlapping ${OVERLAP_SECONDS} s`,
+  `- Reviewer: \`${reviewerProgram}\`, model \`${model}\`, ${summary.quality}; ${hasOwnLines ? `pieces of up to ${PIECE_SECONDS} s cut in the silences between narration lines` : `pieces of up to ${PIECE_SECONDS} s overlapping ${OVERLAP_SECONDS} s`}`,
   `- Expected narration from: ${sourceLine}`,
 );
 for (const note of expected.notes) markdown.push(`- Note: ${note}`);
 markdown.push("");
 markdown.push("## How to read this", "");
 markdown.push(
-  "The video was sent to an outside AI service that can see and hear it. Everything it said is quoted below as data. Lines marked *heard differently* or *not heard* are computed here by comparing its transcript with the script, not judged by it, but its transcript can be wrong too: listen to the stretch before changing a script. Its times are rough (about 1 to 2 seconds). It misreads small on-screen text (ignored here) and sometimes reports a mismatch between words and picture that is not one. Pronunciation reports and mismatch reports are its opinion only.",
+  "The video was sent to an outside AI service that can see and hear it. Everything it said is quoted below as data. Lines marked *heard differently* or *not heard* are computed here by comparing its transcript with the script, not judged by it, but its transcript can be wrong too: listen to the stretch before changing a script. Its times are rough (about 1 to 2 seconds). It misreads small on-screen text (ignored here) and sometimes reports a mismatch between words and picture that is not one. Pronunciation reports and mismatch reports are its opinion only; a mismatch is marked as agreeing with the edit's own numbers or not supported by them, because the edit placed every tied line itself and knows how far each action is from its words. A not heard or heard differently line was checked once more with a short clip centred on it and is reported only if it repeated.",
   "",
 );
 if (findings.length === 0) markdown.push("## Findings", "", "None.", "");
@@ -600,15 +700,37 @@ else {
     if (finding.context) markdown.push(`   - Narration at that time: ${quoted(finding.context, 500)}`);
     if (finding.heard) markdown.push(`   - Heard: ${quoted(finding.heard, 500)}`);
     markdown.push(`   - ${finding.note}`);
+    if (finding.judgement) {
+      const label = { agrees: "agrees with the edit's own numbers", not_supported: "not supported by the edit", not_checkable: "not checkable from the edit" }[finding.judgement.verdict];
+      markdown.push(`   - **${label}**: ${finding.judgement.note}`);
+    }
     if (finding.where) markdown.push(`   - Fix in: \`${finding.where}\`${finding.step ? ` (step \`${finding.step}\`)` : ""}`);
   });
+  markdown.push("");
+}
+if (tiedLines.length) {
+  markdown.push(
+    "## Tied lines, measured by the edit",
+    "",
+    "Where the edit placed each action against the words that name it. These are numbers from the recording and the voice, not the reviewer's opinion: the reviewer is listened to for pronunciation, accent, music and a picture that contradicts the words.",
+    "",
+    "| Line starts | Step | Action | Anchor | Seen | Words say | Offset |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  );
+  for (const line of tiedLines) {
+    for (const action of line.tie!.actions) {
+      markdown.push(`| ${clock(line.start)} | ${line.step} | ${quoted(action.label, 50).replace(/\|/g, " ")} | ${action.anchor === "word" ? quoted(action.word ?? "", 40) : action.anchor} | ${clock(action.seenSeconds)} | ${clock(action.targetSeconds)} | ${action.offsetSeconds >= 0 ? "+" : ""}${action.offsetSeconds.toFixed(1)} s |`);
+    }
+  }
   markdown.push("");
 }
 if (!isAd && comparison.lines.length) {
   markdown.push("## Every narration line", "", "| Video time | Result | Offset | Step | Line |", "| --- | --- | --- | --- | --- |");
   for (const line of comparison.lines) {
     const offset = line.offsetSeconds === undefined ? "" : `${line.offsetSeconds >= 0 ? "+" : ""}${line.offsetSeconds.toFixed(1)} s`;
-    markdown.push(`| ${clock(line.start)} | ${line.status.replace(/_/g, " ")} | ${offset} | ${line.step} | ${quoted(line.text, 90).replace(/\|/g, " ")} |`);
+    const check = recheckOf.get(line.step);
+    const result = `${finalStatus(line).replace(/_/g, " ")}${check?.result === "not_confirmed" ? " (first pass: " + line.status.replace(/_/g, " ") + ", not confirmed on re-check)" : check?.result === "confirmed" ? " (confirmed on re-check)" : ""}`;
+    markdown.push(`| ${clock(line.start)} | ${result} | ${offset} | ${line.step} | ${quoted(line.text, 90).replace(/\|/g, " ")} |`);
   }
   markdown.push("");
 }
@@ -632,7 +754,9 @@ writeFileSync(
       expectedSource: sourceLine,
       notes: expected.notes,
       findings,
-      lines: comparison.lines,
+      tiedLines: tiedLines.map((line) => ({ step: line.step, start: line.start, text: line.text, tie: line.tie })),
+      rechecks: rechecks.map((item) => ({ step: item.line.step, start: item.line.start, firstPass: item.line.status, result: item.result })),
+      lines: comparison.lines.map((line) => ({ ...line, finalStatus: finalStatus(line) })),
       unscriptedSpeech: comparison.extras,
       heard: merged.transcript,
       accents: merged.accents,

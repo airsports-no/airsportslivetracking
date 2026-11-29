@@ -70,5 +70,14 @@ export const addedOverlayKeys = (overlays: AddedOverlay[]) =>
 export const defineTiming = (timing: Timing) => timing;
 
 // The voice made for each say() step (public/recordings/<name>/voice.json, written by npm run narrate)
-export type VoiceLine = { text: string; file: string; durationMs: number; pauses: Pause[] };
+export type VoiceLine = {
+  text: string;
+  file: string;
+  durationMs: number;
+  pauses: Pause[];
+  // When each word starts and ends in the voice file (ms), and where each marked phrase is (see marks.ts). None of the
+  // voices gives word times, so they are estimated from the speech and its pauses (word-times.ts): see how accurate
+  words?: { startMs: number; endMs: number }[];
+  marks?: { startMs: number; endMs: number }[];
+};
 export type Voice = { lines: Record<string, VoiceLine> };

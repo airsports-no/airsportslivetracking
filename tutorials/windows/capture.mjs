@@ -1006,6 +1006,8 @@ export function replayHelpers(page) {
     page,
     map,
     say: skip,
+    // The block's steps are played as they are: only the voice and the timing differ
+    narrate: async (_text, block) => block(),
     chapter: skip,
     overlay: skip,
     highlight: skip,

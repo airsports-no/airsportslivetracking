@@ -22,7 +22,8 @@
     "cleanup": "tsx src/runner/cleanup.ts",
     "pdf-grid": "tsx src/runner/pdf-grid.ts",
     "replace-chapter": "tsx src/runner/replace-chapter.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@remotion/cli": "4.0.537",

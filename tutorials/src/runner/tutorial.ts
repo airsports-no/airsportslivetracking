@@ -1,11 +1,25 @@
 import type { Locator, Page } from "playwright";
-import type { EditSettings, OverlayPosition } from "../shared/timeline";
+import type { EditSettings, OverlayPosition, TieAnchor } from "../shared/timeline";
 
 export type SayOptions = {
   // false: carry on with the next steps while the line is spoken (the next say() waits for it to finish)
   wait?: boolean;
   // How the line should sound when that differs from how it is written (captions show the written text)
   spoken?: string;
+  // The line is not about an action on the screen (an introduction, what a running replay shows, a closing remark). A line
+  // that overlaps no action and is not an aside is warned about by npm run steps -- <name> --lint and by render
+  aside?: boolean;
+};
+
+export type NarrateOptions = {
+  // How the line is spoken, as in say()
+  spoken?: string;
+  // Where in the sentence the action is seen when no phrase is marked: "start" (about a second in: the viewer hears what is
+  // about to happen, then sees it; the default), "end" (as the sentence ends) or a number of ms into the sentence
+  anchor?: TieAnchor;
+  // false: the steps after the block do not wait for the line to be said (the next narrate() or say() still does). By default
+  // they do, so the picture never moves on to the next thing while this line is still talking about this one
+  wait?: boolean;
 };
 
 export type HighlightOptions = {
@@ -43,6 +57,13 @@ export type TutorialContext = {
   // The browser page. Paste what `npm run codegen` records here: page.getByRole(...).click() and so on.
   page: Page;
   say(text: string, options?: SayOptions): Promise<void>;
+  // A line about an action: `block` holds the steps the sentence is about. The edit places the voice and the picture so that
+  // each action is seen as its words are spoken, by default a moment after the sentence starts. {Braces} mark the phrase a
+  // step belongs to: "Press {Connect segments}, then click {on the segment}." ties the first step of the block to the first
+  // phrase and the second to the second (steps beyond the marks follow the last one). Without braces the block's first
+  // step is the anchor. A block must have at least one step (not counting pause()); use say() for a line that is not about
+  // an action. Blocks do not nest and hold no say().
+  narrate(text: string, block: () => Promise<void>, options?: NarrateOptions): Promise<void>;
   highlight(target: Locator | string, options?: HighlightOptions): Promise<void>;
   // Shows a text card or callout over the page without dimming the rest of the screen (F7 when recording the clicks)
   overlay(text: string, options?: OverlayOptions): Promise<void>;
@@ -139,6 +160,7 @@ export const defineTutorial = (tutorial: Tutorial) => tutorial;
 declare global {
   const page: TutorialContext["page"];
   const say: TutorialContext["say"];
+  const narrate: TutorialContext["narrate"];
   const highlight: TutorialContext["highlight"];
   const overlay: TutorialContext["overlay"];
   const pause: TutorialContext["pause"];

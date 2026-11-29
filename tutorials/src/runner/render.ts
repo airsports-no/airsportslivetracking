@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { captionCues } from "../shared/captions";
 import { computeEdit } from "../shared/edit";
+import { formatLint, lintEdit } from "../shared/lint";
 import { compositionId, INTRO_MS, OUTRO_MS, TRANSITION_MS } from "../shared/layout";
 import { brand } from "../remotion/brand";
 import { OUT_DIR, ROOT, tutorialName } from "./config";
@@ -42,6 +43,30 @@ const timeline = loadTimeline(name);
 const voice = await narrate(name);
 const edit = computeEdit(timeline, voice, await loadTiming(name));
 for (const warning of edit.warnings) console.warn(`  ${warning}`);
+// Where the narration and the picture are not in step, worked out from the edit (npm run steps -- <name> --lint prints it alone)
+const lint = lintEdit(timeline, edit);
+if (lint.length === 0) console.log(`Lint: no line out of step with its picture (${edit.narration.length} lines)`);
+else {
+  console.warn(`Lint: ${lint.length} warning${lint.length === 1 ? "" : "s"} about narration and picture:`);
+  for (const line of formatLint(name, lint)) console.warn(line);
+}
+
+// Remotion lists at most 10000 files of public/ (getStaticFiles): past that, a recording's timeline.json can go missing and the render
+// fails with "Could not find composition". Every frame of every recording is a file.
+const countFiles = (directory: string): number =>
+  readdirSync(directory, { withFileTypes: true }).reduce(
+    (sum, entry) => sum + (entry.isDirectory() ? countFiles(path.join(directory, entry.name)) : 1),
+    0,
+  );
+const publicFiles = countFiles(path.join(ROOT, "public"));
+if (publicFiles >= 9900) {
+  console.error(
+    `public/ holds ${publicFiles} files and Remotion lists at most 10000 (every recorded frame is one): the render would not find ` +
+      "every recording. Delete recordings that are not needed (npm run cleanup does not: remove public/recordings/<name>/ of a " +
+      "tutorial or ad footage you can record again), or record the tutorial again when the machine is idle (a loaded machine records more frames).",
+  );
+  process.exit(1);
+}
 
 // The music is not in git: without it Remotion fails with a bare "404"
 if (timeline.music !== false) {

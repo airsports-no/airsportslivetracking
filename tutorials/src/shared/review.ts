@@ -14,7 +14,41 @@ export type Piece = {
   // so a sentence at a cut is heard whole by one of them, and counted once.
   from: number;
   to: number;
+  // The cut could not be made in a silence between two narration lines (there was none near): a sentence may be cut
+  cutInSpeech?: boolean;
 };
+
+// Pieces of about `length` seconds, each cut in a silence between two narration lines, never inside a sentence. The silences
+// are the gaps between the lines the tool placed itself ([from, to] seconds in the video, at least MIN_SILENCE long): a cut is
+// made in the middle of the one nearest to where the piece would end. A piece reaches PIECE_PAD seconds into the silences
+// at each end, so the reviewer hears the first and last word whole, and owns only what lies between its cuts.
+export const MIN_SILENCE_SECONDS = 0.25;
+const PIECE_PAD_SECONDS = 0.1;
+export function planPiecesAtSilences(start: number, end: number, length: number, silences: { from: number; to: number }[]): Piece[] {
+  const total = end - start;
+  if (total <= 0) return [];
+  const cuts: { at: number; inSpeech: boolean }[] = [];
+  const candidates = silences.filter((silence) => silence.to - silence.from >= MIN_SILENCE_SECONDS && silence.to > start && silence.from < end).map((silence) => ({ at: (silence.from + silence.to) / 2, length: silence.to - silence.from }));
+  let cursor = start;
+  while (end - cursor > length * 1.3) {
+    const target = cursor + length;
+    // The silence nearest the target between 60 and 130 percent of the length, preferring a long one when two are alike
+    const near = candidates
+      .filter((silence) => silence.at > cursor + length * 0.6 && silence.at < cursor + length * 1.3)
+      .sort((a, b) => Math.abs(a.at - target) - a.length * 2 - (Math.abs(b.at - target) - b.length * 2))[0];
+    cuts.push({ at: near?.at ?? target, inSpeech: !near });
+    cursor = cuts[cuts.length - 1].at;
+  }
+  const bounds = [start, ...cuts.map((cut) => cut.at), end];
+  return bounds.slice(0, -1).map((from, index) => ({
+    index,
+    start: Math.max(start, from - (index === 0 ? 0 : PIECE_PAD_SECONDS)),
+    end: Math.min(end, bounds[index + 1] + (index === bounds.length - 2 ? 0 : PIECE_PAD_SECONDS)),
+    from,
+    to: bounds[index + 1],
+    ...(index > 0 && cuts[index - 1].inSpeech || index < cuts.length && cuts[index].inSpeech ? { cutInSpeech: true } : {}),
+  }));
+}
 
 // Overlapping pieces of `length` seconds covering [start, end]. The last piece is moved back so that it is not a short
 // stub (a stub gives the reviewer too little to go on), and ownership is split in the middle of each overlap.
@@ -372,7 +406,44 @@ export type ExpectedLine = {
   where: string;
   // Whether the answer for this stretch is missing (a piece could not be read)
   unchecked?: boolean;
+  // What the edit itself knows about the line (it placed it): said to be an aside, or tied to its actions, each with where the
+  // edit saw it and where the sentence says it (seconds in the video)
+  aside?: boolean;
+  tie?: { actions: { step: string; label: string; seenSeconds: number; targetSeconds: number; offsetSeconds: number; anchor: string; word?: string }[]; nudgeMs: number };
 };
+
+// What the edit says about a reviewer's report of words and picture that do not match
+export type EditJudgement = { verdict: "agrees" | "not_supported" | "not_checkable"; note: string };
+
+// The reviewer's mismatch against the edit's own numbers (the actions it placed): `actions` are every moment something is
+// seen in the video, in seconds
+export function judgeMismatch(
+  mismatch: { time: number; kind: string },
+  line: ExpectedLine | undefined,
+  actions: { seconds: number; label: string }[],
+  tolerance = 0.5,
+): EditJudgement {
+  const near = actions.filter((action) => Math.abs(action.seconds - mismatch.time) <= 3);
+  if (mismatch.kind === "never_shown") {
+    return near.length
+      ? { verdict: "not_supported", note: `the timeline has ${near[0].label} at ${clock(near[0].seconds)}` }
+      : { verdict: "not_checkable", note: "the edit has no action within 3 s of it; the picture it describes may be something other than an action" };
+  }
+  const tied = line?.tie?.actions ?? [];
+  if (tied.length === 0) {
+    return { verdict: "not_checkable", note: line ? "the line is not tied to an action, so the edit has no number for how far its words are from the picture" : "no line at that time" };
+  }
+  const worst = tied.reduce((a, b) => (Math.abs(a.offsetSeconds) >= Math.abs(b.offsetSeconds) ? a : b));
+  const numbers = tied.map((action) => `${action.step} ${action.offsetSeconds >= 0 ? "+" : ""}${action.offsetSeconds.toFixed(1)} s`).join(", ");
+  if (Math.abs(worst.offsetSeconds) <= tolerance) return { verdict: "not_supported", note: `the edit has every tied action within ${tolerance} s of its words (${numbers})` };
+  // Seen later than said: said before it happens; seen earlier: said after it
+  const before = worst.offsetSeconds > 0;
+  const kind = mismatch.kind === "said_before" ? "before" : mismatch.kind === "said_after" ? "after" : undefined;
+  if (kind === undefined) return { verdict: "not_checkable", note: `the edit measures ${numbers}` };
+  return (kind === "before") === before
+    ? { verdict: "agrees", note: `the edit measures ${numbers}` }
+    : { verdict: "not_supported", note: `the edit measures ${numbers}, the other way round` };
+}
 
 export type LineStatus = "as_written" | "heard_differently" | "not_heard" | "unchecked";
 export type LineResult = ExpectedLine & {

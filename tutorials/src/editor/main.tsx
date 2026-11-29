@@ -2,7 +2,7 @@ import { Player, type PlayerRef } from "@remotion/player";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TutorialVideo } from "../remotion/TutorialVideo";
-import { computeEdit, STEP_LEAD_MS, stepAnchor, stepOrder } from "../shared/edit";
+import { computeEdit, STEP_LEAD_MS, stepAnchor, stepOrder, type PlacedLine } from "../shared/edit";
 import { INTRO_MS, OUTRO_MS, TRANSITION_MS, VIDEO } from "../shared/layout";
 import { DEFAULT_EDIT, type EditSettings, type OverlayPosition, type Step, type Timeline } from "../shared/timeline";
 import {
@@ -458,6 +458,7 @@ function App() {
               step={selectedStep}
               steps={timeline.steps}
               timeline={timeline}
+              placed={edit?.narration.find((line) => line.step === selectedStep.id)}
               change={tidied.steps?.[selectedStep.id] ?? {}}
               onChange={(patch) => change(selectedStep.id, patch)}
               onClear={() =>
@@ -685,6 +686,7 @@ function Inspector({
   step,
   steps,
   timeline,
+  placed,
   change,
   onChange,
   onClear,
@@ -696,6 +698,8 @@ function Inspector({
   step: Step;
   steps: Step[];
   timeline: Timeline;
+  // Where the edit put the line (and, for a tied line, its actions)
+  placed?: PlacedLine;
   change: StepTiming;
   onChange: (patch: Partial<StepTiming>) => void;
   onClear: () => void;
@@ -780,12 +784,30 @@ function Inspector({
           </select>
         </label>
       )}
+      {say?.tie && (
+        <div className="tied">
+          <strong>Tied to its action (narrate)</strong>
+          <p>
+            The edit places this line from the recording: each action is seen as its words are spoken, so the line has no start of
+            its own. {say.tie.steps.length} step{say.tie.steps.length === 1 ? "" : "s"} in the block.
+          </p>
+          <ul>
+            {(placed?.tie?.actions ?? []).map((action) => (
+              <li key={action.step}>
+                {action.step} {action.anchor === "word" ? `at "${action.word}"` : action.anchor === "end" ? "as the sentence ends" : action.anchor === "ms" ? `${action.offsetMs} ms in` : "shortly after the sentence starts"}
+                : seen {action.errorMs >= 0 ? "+" : "-"}
+                {(Math.abs(action.errorMs) / 1000).toFixed(1)} s from there
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {say && (
         <>
           <label>
-            Start the line
+            {say.tie ? "Nudge the tie: start the line" : "Start the line"}
             <NumberInput value={change.delayMs} step={250} onChange={(delayMs) => onChange({ delayMs })} />
-            ms later <small>(less than 0: earlier)</small>
+            ms later <small>(less than 0: earlier){say.tie ? "; moves the sentence against its action, which the lint reports" : ""}</small>
           </label>
           <label>
             The next step
@@ -1100,6 +1122,8 @@ style.textContent = `
   aside h2.added { color: #60a5fa; }
   aside h2 button { font-size: 11px; padding: 0 6px; text-transform: none; letter-spacing: 0; }
   .step.added .label { color: #93c5fd; }
+  .inspector .tied { border-left: 3px solid #93c5fd; padding: 4px 10px; margin: 8px 0; font-size: 12px; }
+  .inspector .tied p, .inspector .tied ul { margin: 4px 0; }
   .inspector .add { display: flex; gap: 8px; align-items: center; color: var(--muted); }
   .job { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
   .job .title { display: flex; gap: 10px; align-items: baseline; margin-bottom: 8px; }

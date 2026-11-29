@@ -124,8 +124,10 @@ a few minutes and uses the service), but prints the command as its last line. `T
 command off; `TUTORIAL_REVIEW_COMMAND` and `TUTORIAL_REVIEW_MODEL` choose another reviewer or model (see `.env.example`).
 If `agy` is not installed or not logged in it says so in one line (run `agy` once to log in).
 
-The video is cut into pieces of 50 seconds that overlap by 6 seconds (so a sentence at a cut is heard whole and counted
-once), re-encoded small (640 px, 10 frames a second; `--final`: 960 px), and the pieces are reviewed one after another
+The video is cut into pieces of about 50 seconds, **each cut made in the middle of a silence between two narration lines** (the tool
+knows where every line starts and ends), never inside a sentence, so no sentence is heard in two halves; an advertisement or a
+video the tool has no lines for is still cut into pieces that overlap by 6 seconds. The pieces are re-encoded small (640 px, 10
+frames a second; `--final`: 960 px), and reviewed one after another
 (`--parallel 2` runs two at a time; it is not faster by much). Each answer is cached in `.cache/review/` by the hash of
 the piece, the question and the model, so a second run after a small change pays only for the pieces that changed.
 `--from`/`--to` review only that part. The exit code is 0 whenever the review ran; it is 2 when a piece could not be read
@@ -136,6 +138,19 @@ expected, what was heard, and the script line to change, `scripts/<name>.ts:<lin
 result and the whole transcript) and `out/<name>-review.json` (the same, structured). The summary is also printed.
 
 The default model is `gemini-4-carbon-low`: it transcribed as accurately as the medium one and answers a 50-second piece in about 20 seconds (the medium model took 2 to 7 minutes a piece and timed out). The service sometimes stalls on a piece and never answers; the tool gives up after 150 seconds and tries again (up to three times), so a review of a 5-minute video takes 2 to 17 minutes depending on the stalls. In a check of 11 reported words/picture mismatches against the frames, 10 were right and 1 was wrong (it called something "never shown" that was on the screen).
+
+**What the review is for now.** The edit places every tied line itself, so it knows how far each action is from the words that name it;
+the report's "Tied lines, measured by the edit" table gives those numbers, and the reviewer is listened to only for what code cannot
+know: pronunciation, accent, music over the voice, and a picture that contradicts the words. Three things changed:
+
+- **Cuts in silences** (above), so findings near a cut ("words missing", a word heard differently) are no longer artefacts of the cut.
+- **Re-check.** Every "not heard" and "heard differently" line is sent once more as a short clip centred on the line (2.5 s of the
+  lines around it on each side) and reported only if it repeats, marked "confirmed on re-check"; the summary says how many were
+  dropped. The first answer can still be the reviewer mishearing twice, so listen to a confirmed one before changing it.
+- **Judged against the edit.** Each words-and-picture mismatch the reviewer reports is marked "agrees with the edit's own numbers"
+  (the edit measured that action as that far early or late), "not supported by the edit" (the edit has the action within 0.5 s of its
+  words, or the timeline has what the reviewer says is never shown at that time), or "not checkable from the edit" (an untied line,
+  or a picture that is not an action).
 
 Read it as a lead, not a verdict. Known weaknesses of the reviewer: it **cannot read small on-screen text** and invents
 labels (the prompt tells it not to; reports about small text are to be ignored); its times are rough, about 1 to 2 seconds, and times written inside its notes are seconds in the piece it was sent, not in the video (the finding's own time is the video's);
@@ -166,13 +181,48 @@ refers to steps by these names.
 
 | Helper | What |
 |---|---|
-| `say(text, { wait, spoken })` | speaks a line. The next step waits for it, unless `wait: false` (then the steps happen while it is spoken; the next `say` waits). The recording only marks it, the video holds the picture where a line needs time. `spoken` changes how it sounds, not the caption. Captions show at most two lines at a time |
+| `narrate(text, async () => { ...steps... }, { anchor, wait, spoken })` | a line **about an action**: the steps it is about go in the block, and the edit places voice and picture so that each action is seen as its words are spoken. `{Braces}` mark the phrase a step belongs to. See "Tying a line to its action" below. Use this for every line that announces or explains a click, a typed value, a highlight or a page |
+| `say(text, { wait, spoken, aside })` | speaks a line that is **not about an action** (an introduction, what a running replay shows, a closing remark): `aside: true` says so. The next step waits for it, unless `wait: false` (then the steps happen while it is spoken; the next `say` waits). The recording only marks it, the video holds the picture where a line needs time (a moving page is slowed instead of frozen, for an aside). `spoken` changes how it sounds, not the caption. Captions show at most two lines at a time |
 | `chapter(title)` | starts a phase: its name slides in at the bottom and shows in the header, and it becomes a YouTube chapter and a Resolve marker |
 | `overlay(text, { title, position, durationMs, wait })` | a callout card over the page without dimming it. `position`: `"top-right"` (default), `"top-left"`, `"bottom-right"`, `"bottom-left"`, `"center"`. `\n` makes lines. `wait: true` holds the picture while it shows; `durationMs` 3500 by default |
 | `highlight(target, { label, durationMs, wait })` | dims the page around an element (a locator or a CSS selector) and outlines it; `durationMs` 2500, `wait: false` carries on meanwhile |
-| `pause(ms)` | keeps a still moment that would otherwise be cut |
+| `pause(ms)` | keeps a still moment that would otherwise be cut, or lets a running replay play for that long. It is not for lining a line up with an action: tie the line (`narrate`) |
 | `camera("wide")` / `camera("auto")` | shows the whole page (drawing on the map) until `camera("auto")` |
 | `startHidden()` / `endHidden()` | the steps between are performed but cut from the video, which crossfades over the cut (setup the tutorial is not about). A `say` inside is cut with it, and warned about |
+
+**Tying a line to its action**
+
+```ts
+await narrate("Press {Connect segments}, then click {on the segment} where the pilot leaves it.", async () => {
+  await page.getByRole("button", { name: "Connect segments" }).click();
+  await map.click(...U1);
+});
+await say("An unknown leg is always one straight leg.", { aside: true });   // about no action
+```
+
+- The block's steps are the actions of the sentence. The edit finds when each is first *seen* in the recording (the click, the
+  highlight or overlay, the first change of the screen) and places the line so that it is seen where the sentence says it.
+- **Where in the sentence.** A `{marked phrase}` ties the block's steps, in order, to the phrases: the action is seen as the
+  phrase begins (0.15 s in). Fewer marks than steps: the steps after the last mark follow it at the pace they were recorded.
+  More marks than steps is an error when recording. Without marks the first step is anchored: shortly after the sentence starts
+  (about a second in, at most 40 percent of it), or `anchor: "end"` (as the sentence ends), or `anchor: <ms>`. A step that is
+  not a click can be tied as well (`highlight`, `overlay`, `zoomPdf`, `showPdf`, a fill); `pause()` does not count.
+- **The action is seen at its click, not at its result.** A page that needs a moment after the click (a page load, a dialog opening)
+  shows its result about a second later: mark the words just *before* the ones that name the result, `"{A route becomes a task} in the
+  route list."` (the click as the sentence begins, the list as "the route list" is said).
+- **One sentence per action** unless the phrases are far enough apart: two steps cannot be seen closer than about 2.3 s on a
+  page that stands still (about 3 s on a running replay), and typing takes longer. The lint says which action is how far off;
+  split the sentence where it names the second action.
+- `{` `}` are not said, shown or sent to the voice; a `text` in the timing file can have its own marks.
+- `wait: false` lets the steps after the block carry on while the line is said; by default they wait for it (the picture
+  never moves on to the next thing while this line is still talking about this one).
+- `say(text, { aside: true })`: this line is not about an action, so the lint does not warn that it overlaps none. Over a
+  running replay write `say(text, { wait: false, aside: true })` and `pause(ms)` for as long as the replay should run.
+- Unaffected: a script and recording without `narrate()` are edited exactly as before.
+- Lint: `npm run steps -- <name> --lint` (and `render`/`make`, which print it) lists, with the script line and the video time, a
+  line that overlaps no action and is not an aside; a tied action seen more than 0.5 s from its words; a line still being said
+  when the next line's action is seen; a blocking line over a moving page (a frozen replay); two actions in one untied sentence;
+  a line starting before the page after a hidden part has faded in. They are warnings, not failures.
 
 **On the page**
 
@@ -253,7 +303,9 @@ flight order from the site is `/display/navigationtask/<task>/downloadflightorde
   `.first()`, `.last()`): another match before it, on a later day, changes which one is used. A button that is one of many
   alike (the "Create task" of each route) is better found as the button in the card with that route's name.
 - Name what the tutorial creates in `cleanUp`; a "strict mode violation" means something was left behind.
-- Say why as well as what, in short sentences. Most lines should be `{ wait: false }`, spoken while the steps happen.
+- Say why as well as what, in short sentences. Tie every line about an action with `narrate()` (one sentence per action unless
+  the phrases are far enough apart), and mark the others `aside: true`. Never hand-tune `delayMs` or add a `pause()` to line a
+  line up with its click: run `npm run steps -- <name> --lint` and split or tie what it reports.
 - A word the voice gets wrong goes in `pronunciations.json` (below), not in the line.
 
 ## Less common roads
@@ -325,6 +377,11 @@ export default defineTiming({
 });
 ```
 
+A line tied to its action (`narrate()`) needs no `delayMs`: the edit places it from the recording. A `delayMs` on one is
+applied as an offset on top of the tie (the line starts that much later than the tie puts it, so the action falls that much
+earlier in the sentence), is shown in the timing editor as "Nudge the tie", and is reported by the lint (`nudged-tie`) so that it
+never fights the tie unseen.
+
 The timing file is in git and kept when recording again, as the steps keep their names as long as the chapter's own lines
 stay the same. If a line in a chapter is added or removed, the names after it move, and `steps`, the render and Studio warn
 about names that no longer exist. A changed `text` is only a caption until the voice is made (`npm run narrate -- <name>`,
@@ -369,11 +426,57 @@ and prints the command that uploads both files to the bucket. A script can use a
 | speed, holds, line start and text, added chapters/lines/overlays | timing editor or `scripts/<name>.timing.ts` | `make --no-record` |
 | how much stillness is cut, for all tutorials | `DEFAULT_EDIT` in `src/shared/timeline.ts` | `make --no-record` |
 | pause before/after each step | `STEP_LEAD_MS`, `STEP_PAUSE_AFTER_MS` in `src/shared/edit.ts` | `make` |
+| where in a sentence a tied action is seen, the tolerance, how far a stretch is sped up or slowed to meet it | `TIE_*`, `AFTER_HIDDEN_LINE_MS` in `src/shared/edit.ts` | `make --no-record` |
 | camera zoom behaviour | `CAMERA` in `src/shared/camera.ts` | `make --no-record` |
 | logo, colours, end screen links, music file and levels | `src/remotion/brand.ts` | `make --no-record` |
 | font and background, title/end layout, cursor, highlights, captions | `src/remotion/theme.ts`, `TutorialVideo.tsx`, `Screen.tsx` | `make --no-record` |
 | caption line length | `CAPTION_LINE_CHARS` in `src/shared/captions.ts` | `make --no-record` |
 | site address, page size, start location | `.env` (also record the clicks again) | `make` |
+
+### How narration and picture are kept in step
+
+The voice says the script's words and the captions follow the voice; which action a sentence is about is only known where a
+line sits among the steps, so a line about an action is written with its steps, `narrate(text, block)`, and the **edit**
+(`src/shared/edit.ts`, a pure function of the recording, the voice and the timing file) does the alignment from the recorded times,
+never by guessing delays while recording:
+
+1. **What is recorded.** Each step has `begin` (entered), `t` (after the page stood still and the camera's lead, the action about
+   to run) and `end`; the `narrate()` line records the steps of its block and the marked phrases. Old recordings without these
+   still render exactly as before.
+2. **The voice's own timing.** Voice lengths are known; word times are not given by any provider here (kokoro's model returns
+   only the waveform, OpenAI's speech endpoint only audio), so they are estimated at `npm run narrate` (`src/shared/word-times.ts`):
+   each word weighs its phonemes (espeak, the phonemizer kokoro itself uses), a comma or full stop after a word is a pause of a
+   few phonemes, the speech is shared out between where it starts and ends in the file, and pauses found in the audio are
+   matched to the punctuation they belong to and fix the words after them exactly. See "Accuracy" below.
+3. **The alignment.** A tied line starts where the first action's place in the sentence puts it (never before the line before
+   it has ended, and not before its own step). The picture is made to show each action there: if it would come early, a stretch
+   before it is played faster (up to 6 times: the wait for a page that never stands still is the usual cause); if it would come
+   late, a moving page (a running replay) is played slower, down to half speed over up to 4 s, and only a still page is held (just before the action, where the screen has settled, so a dialog that opens late is on it). The
+   voice is never changed in speed. The dead-time cutter has already run, and the alignment is measured on its result, so it cannot
+   break it. Two actions in one line are each placed at their phrase, and when two steps cannot be seen as far apart as their
+   phrases, the sentence is placed between them. The steps after the block wait for the line to be said; a tied line, and an
+   aside, right after a hidden part start 0.6 s after the page has faded in; and a line right before a hidden part is finished
+   before the picture jumps over it.
+4. **What is reported.** The edit keeps for every tied action where it is seen and where the words say it, and
+   `npm run steps -- <name> --lint` and the review report those numbers. Tolerance: an action within 0.5 s of its phrase counts as in step
+   (frames are 33 ms; the rest is the estimate of the word's time).
+
+**Accuracy of word times** (kokoro `af_heart`; the 66 distinct narration lines of the 2.A5 and 2.A3 tutorials; the measuring script
+is not part of the tool). No provider gives word times and there is no speech recogniser here, so there is no true reference, only
+two checks:
+
+- *At pauses* (a hold-out): the voice stops at commas and full stops, and the end of that silence is when the next word starts,
+  known exactly. Estimating without the audio's pauses (phonemes and punctuation only) the start of the word after a pause was off by
+  154 ms on average (median 115, 90th percentile 321, worst 544; 63 pauses in 35 lines); by characters instead of phonemes 223 ms
+  (median 185, 90th percentile 512, worst 747). The estimate used for a line does use the pauses, so the words after one are exact.
+- *Inside a clause*: the end of word k estimated in the whole line, against the same first k words said on their own (62 words in
+  20 lines; the prefix has its own phrase-final lengthening, so this is rough): 183 ms on average (median 162, 90th percentile 399,
+  worst 571), the estimate 149 ms late on average; by characters 194 ms. Phonemes do not beat characters inside a clause.
+
+So a phrase that starts after a comma or a full stop is placed to the frame, and one in the middle of a clause to within about
+0.2 s typically and 0.4 s at worst but one in ten, which is why the tolerance is 0.5 s. Word times from the provider (ElevenLabs
+has them, with character alignment, from another endpoint that is not used here) would replace the estimate; the edit only reads
+`marks` from `voice.json`.
 
 ### How it works
 
@@ -526,6 +629,7 @@ is the one WSL uses. The timing editor's "redo clicks" uses Windows PowerShell f
 | the map starts in the wrong place, or a map click lands wrong | `TUTORIAL_GEOLOCATION` in `.env` (used for both recordings); record the clicks with the current recorder so they are `map.click(...)` lines. `page.mouse...` steps elsewhere are page positions: they replay right only at the same page size |
 | Studio shows an old version | record again and reload; restart Studio if a new tutorial does not appear |
 | the voice says a word wrong | `pronunciations.json`, or rephrase (or `text` in the timing file) |
+| `render` says `public/` holds 9900 or more files, or Remotion says "Could not find composition" for a recorded tutorial | Remotion lists at most 10000 files of `public/` and every recorded frame is one: remove the `public/recordings/<name>/` of footage you can record again, or record the tutorial when the machine is idle (a loaded machine records more frames: 3400 against 2700 for 2.A5) |
 
 ## Commands
 
@@ -542,7 +646,8 @@ Run in `tutorials/` as `npm run <command> -- <arguments>`.
 | `narrate -- <name>` | make the voice for new or changed lines |
 | `render -- <name> [--draft] [--clean-picture] [--no-captions]` | the video (and stems, subtitles, chapters, Resolve timeline) from the last recording |
 | `timing -- <name> [--port n]` | the timing editor, http://localhost:3100 |
-| `steps -- <name>` | list the steps with their names and video times |
+| `steps -- <name> [--lint]` | list the steps with their names and video times (a tied line with where each of its actions is seen); `--lint` prints only the warnings about narration and picture |
+| `test` | the edit's unit tests (`node --test` through tsx: `src/shared/*.test.ts`) |
 | `review -- <name> [--final] [--from <s>] [--to <s>] [--model <id>] [--parallel <n>] [--keep]` | an outside AI reviewer watches and listens to the draft and compares the voice with the script: `out/<name>-review.md` (see "Listening to a draft") |
 | `ad -- <name> [--shape vertical\|square\|wide\|all] [--draft] [--check]` | an advertisement from `ads/<name>.ts`, into `out/ads/` |
 | `studio` | Remotion Studio, http://localhost:3000 (tutorials and advertisements) |

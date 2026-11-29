@@ -66,7 +66,15 @@ export function joinRecordings(earlier: Earlier, recorded: Timeline): Timeline {
     actions: [...before(full.actions), ...after(recorded.actions)],
     highlights: [...before(full.highlights), ...after(recorded.highlights)],
     overlays: [...before(full.overlays), ...after(recorded.overlays)],
-    steps: [...before(full.steps), ...after(recorded.steps)],
+    steps: [
+      ...before(full.steps),
+      ...recorded.steps.map((step) => ({
+        ...step,
+        t: step.t + cut,
+        ...(step.begin !== undefined ? { begin: step.begin + cut } : {}),
+        ...(step.end !== undefined ? { end: step.end + cut } : {}),
+      })),
+    ],
     says: [...before(full.says), ...after(recorded.says)],
     camera: [...before(full.camera), ...after(recorded.camera)],
     holds: [...before(full.holds), ...after(recorded.holds)],

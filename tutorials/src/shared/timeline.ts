@@ -36,11 +36,40 @@ export type Step = {
   label: string;
   // The script's line (scripts/<name>.ts, from 1) the step comes from; missing in recordings made before this
   line?: number;
+  // When the step was entered, before it waited for the page to stand still (t is after the wait, where the camera has
+  // moved to the target and the action is about to run), and when it returned (after its pause). Missing in recordings
+  // made before narrate(): the edit then does not know the waiting time and cannot tie a line to the action.
+  begin?: number;
+  end?: number;
 };
 
 // From say(): where a narration line belongs. The voice is made afterwards (npm run narrate), and the video makes
 // room for it, so the recording does not wait for it.
-export type Say = { t: number; step: string; text: string; spoken?: string; wait: boolean };
+export type Say = {
+  t: number;
+  step: string;
+  // The words as they are said and shown: without the {braces} that mark a phrase (marks)
+  text: string;
+  spoken?: string;
+  wait: boolean;
+  // Phrases marked with {braces} in the script: character ranges of text, in order (see marks.ts)
+  marks?: { from: number; to: number }[];
+  // A line that is not about an action on the screen (an introduction, what a replay shows): not warned about
+  aside?: boolean;
+  // From narrate(): the line is tied to the steps of its block, so the edit places the voice and the picture so that each
+  // action is seen as its phrase is spoken
+  tie?: Tie;
+};
+
+// Where in the sentence the action belongs, when no phrase is marked: "start" (shortly after the sentence begins, by
+// default), "end" (as the sentence ends), or a number of ms into the sentence
+export type TieAnchor = "start" | "end" | number;
+
+export type Tie = {
+  // The steps run inside the block, in order (the line's own step is not among them)
+  steps: string[];
+  anchor?: TieAnchor;
+};
 
 // From camera(): "wide" shows the whole page until the next "auto"
 export type CameraDirective = { t: number; mode: "wide" | "auto" };

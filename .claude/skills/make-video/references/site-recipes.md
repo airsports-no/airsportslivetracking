@@ -117,8 +117,9 @@ site when written.)
   `&contestant=<id>` for one flight.
 - Wait for `.leaflet-container`, inside a hidden part.
 - The replay starts a minute before the first start gate. A 5 km leg at 100 knots takes about 8 seconds at 12x.
-- A running replay is not cut as dead time, but a line spoken over it freezes the picture if the line is longer than
-  the `pause` given: make the pause at least as long as the line.
+- A running replay is not cut as dead time. A line spoken over it is `say(text, { wait: false, aside: true })` followed by
+  `pause(ms)` for as long as the replay should run; the edit never freezes a replay for a tied line (it slows it, at most to half
+  speed), and reports a blocking line over a moving page.
 - Secret elements: `getByRole('button', { name: 'Map settings' })` (a div with the button role), then
   `getByRole('checkbox', { name: /^Secret gates/ })`. The menu stays open while it has focus: blur it with
   `await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())` before the next shot. The toggle
@@ -177,28 +178,35 @@ site when written.)
 7.1"): its random errors are put on the curve's points too. `--recipe clean` works (both pilots score 1000). Pass it in the
 script's `backend(...)` arguments for such routes.
 
-## Timing of a step in a running replay (checked 2026-11-29, 2.A3 and 2.A5 drafts)
+## Timing of a line and its action (changed 2026-11-30: narrate() ties them in the edit)
 
-Before every page action (a click, a fill) the recorder waits up to 4 s for the page to stand still, and a replay that is playing
-never does: a click in the live map is made about 5 s after the step of the `say` before it. A `say(..., { wait: false })`
-followed straight by the click therefore ends before the click. `delayMs` in the timing file on the `say` step moves the LINE
-later in the picture relative to the click (the click then falls that much earlier in the sentence): `delayMs: 3000` put the
-click 2 s into a 5 s line, `4500` about 1 s into a 3.5 s one. Do not read it the other way round. Each further page action in a
-running replay costs the same wait (opening a menu, then unticking a box in it are 6 s apart), so say one short line per action or
-accept silence between them. `pause()` does not wait for stillness. A line announcing a click on a page that is not moving needs
-none of this.
+The tool, not the script, keeps a line and the action it talks about in step. Write the line with the steps it is about,
+`narrate("Press {Connect segments}, then click {on the segment}.", async () => { ...steps... })`, and the edit places the
+voice and the picture from the recording: each action is seen as its {marked phrase} is spoken (by default about a second into
+the sentence), the picture never moves on to the next line's action before this line has ended, and a wait for a page that
+never stands still is played faster, not left in. The README's "How narration and picture are kept in step" has the
+mechanism; what to know when writing:
 
-## Lines that announce an action (checked 2026-11-29)
-
-- In the editor and on forms nothing moves: say the announcing line first as a blocking `say(...)` (or `wait: false` when the
-  steps after it are as long as the line), then the click. Split a long sentence at the full stop: "A hidden gate can lie on a
-  segment or on an unknown leg." (blocking), then "Choose Hidden gate in the toolbar and click the unknown leg." (`wait: false`, the
-  clicks follow at once).
-- `showPdf` of the 20 MB flight order takes several seconds to draw and leaves a blank pane while it does: the line spoken with it
-  runs over the previous page, and a change of page flashes grey. Load each page inside `startHidden()`/`endHidden()` and say the
+- **What a recorded step is.** Before every page action (a click, a fill) the recorder waits up to 4 s for the page to stand
+  still, and a running replay never does: such a click is made about 5 s after the step before it, and each further action in
+  the replay costs the same wait (opening a menu, then unticking a box in it are 6 s apart). That wait is recorded (`begin` and
+  `t` of each step) and is exactly what the edit shortens or slows around, so it no longer needs a `delayMs` or a `pause()`.
+- **Two actions in one sentence need room.** Two steps cannot be seen closer than about 2.3 s on a page that stands still
+  (the camera's lead and the pause after a click are kept), and typing a name takes about a second more; on a running replay
+  about 3 s. Phrases of a sentence closer than that cannot both be met: the edit places the sentence between the two and the
+  lint (`npm run steps -- <name> --lint`, `tie-offset`) says which action is how far off. Split the sentence at the action
+  ("Give the route {a name}." and "Then {save it}.") rather than hand-tuning.
+- **A line that is not about an action is an aside**: `say(text, { aside: true })`. Over a running replay make it
+  `{ wait: false, aside: true }` and follow it with `pause(ms)` as long as the replay should run: the replay keeps playing and
+  the next line waits for this one, not the picture. A blocking line over a moving page is a frozen replay and is reported.
+- **Heavy loads inside a step** (a PDF, the page after a button) still belong between `startHidden()`/`endHidden()`. A tied
+  line, and an aside, right after the hidden part start only once the new page has faded in (0.6 s after the cut): no `delayMs`.
+  A `say` right before `startHidden()` is no longer cut with it.
+- **`showPdf` of the 20 MB flight order** draws for several seconds and leaves a blank pane: load each page hidden and say the
   line after `endHidden()`; put the `chapter()` after it too.
-- The page after "Continue" of the task dialog (and after "Create navigation task" for a task without a warning) is blank for a
-  moment: `startHidden()` straight after the click, then `waitForURL`.
+- **The page after "Continue" of the task dialog** (and after "Create navigation task" for a task without a warning) is blank
+  for a moment: `startHidden()` straight after the click, then `waitForURL`.
+- `pause()` does not wait for stillness. It is for letting a replay run or the viewer look, not for lining up a line.
 
 ## How long things take (2026-11-29, this development machine)
 
@@ -211,14 +219,14 @@ none of this.
 | Draft render of it | about 2.5 min |
 | Draft render of an 18 s ad, per shape | about 16 s |
 
-## What the listening review gets wrong (2026-11-29, five runs on two drafts)
+## What the listening review gets wrong (2026-11-29, five runs on two drafts; reworked 2026-11-30)
 
-- It cuts the video into 50 s pieces and a sentence that straddles a cut is often reported as "heard differently" with the end
-  missing ("...the start of" / "...you draw"): the audio had not changed from a run that found it fine, and `review --from/--to`
-  with other boundaries gives it complete. Check the time of such a finding against the piece boundaries (0:50, 1:34, 2:18, 3:02,
-  3:46, 4:30 for the default pieces) before touching anything.
-- Its words/picture findings move from run to run on the same picture (a line it called early in one run is fine in the next), so
-  fix what is demonstrably out of step from the step list (`npm run steps -- <name>`: line start against the click) and stop when the
-  picture and words agree at the second-or-two level the reviewer can resolve. A line about a feature shown elsewhere (photo
-  management) or only by an overlay is reported "never shown" every time.
-- A `say` followed by `endHidden()`'s crossfade starts about a second before the page appears: `delayMs: 800` on that say.
+- It used to cut the video into 50 s pieces and report a sentence at a cut as "heard differently" with the end missing. Pieces
+  are now cut in the silences between narration lines, and every not heard / heard differently finding is re-checked with a
+  short clip centred on the line; only a finding that repeats is reported, marked "confirmed on re-check". A remaining one is
+  worth listening to; one in a stretch where the reviewer gives a different answer each run is its hearing.
+- Its words/picture findings still move from run to run on the same picture. They are marked "agrees with the edit's own
+  numbers", "not supported by the edit" or "not checkable": for a tied line the edit knows how far each action is from its
+  words (the report's "Tied lines" table), so trust those numbers, not the reviewer's seconds. A line about a feature shown
+  elsewhere (photo management) or only by an overlay is reported "never shown" every time: the edit has the overlay at that time.
+- What is left for the reviewer: pronunciation, accent, music over the voice, and a picture that contradicts the words.

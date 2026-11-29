@@ -3,7 +3,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, type Locator } from "playwright";
 import { STEP_LEAD_MS, STEP_PAUSE_AFTER_MS } from "../shared/edit";
-import type { Timeline } from "../shared/timeline";
+import { parseMarks } from "../shared/marks";
+import type { Say, Timeline } from "../shared/timeline";
 import { AUTH_FILE, RECORDINGS_DIR, SCRIPTS_DIR, settings, tutorialName } from "./config";
 import { cleanUp } from "./cleanup";
 import { account, backend } from "../../windows/backend.mjs";
@@ -207,14 +208,29 @@ const scriptLine = () => {
 };
 // The time of the last chapter: no step after it is earlier (see chapter())
 let chapterFloor = 0;
-const recordStep = (label: string) => {
+// The steps run inside a narrate() block, in order
+let blockSteps: string[] | null = null;
+// begin: when the step was entered, before it waited for the page to stand still
+// When the last say() or narrate() was recorded
+let lastLineStepT = -1;
+const recordStep = (label: string, begin?: number) => {
   const id = `${chapterName} #${++stepInChapter}`;
-  if (startedAt) timeline.steps.push({ t: Math.max(now(), chapterFloor), id, label, line: scriptLine() });
+  blockSteps?.push(id);
+  if (startedAt) {
+    // A step in a hidden part is never before where it starts (a line just before it is said in the same millisecond)
+    const t = Math.max(now(), chapterFloor, hiddenSince ?? 0);
+    timeline.steps.push({ t, id, label, line: scriptLine(), begin: Math.min(begin ?? t, t) });
+  }
   if (BY_POSITION.test(label) && !byPosition.includes(id)) {
     byPosition.push(id);
     console.warn(`  ${id} picks by position (${label.match(BY_POSITION)![0]}): a unique name or text is safer`);
   }
   return id;
+};
+// When a step returned (after its pause)
+const finishStep = (id: string) => {
+  const step = timeline.steps.at(-1)?.id === id ? timeline.steps.at(-1) : timeline.steps.find((item) => item.id === id);
+  if (step && startedAt) step.end = Math.max(now(), step.t);
 };
 const describe = (value: unknown) => (typeof value === "string" ? JSON.stringify(value) : JSON.stringify(value) ?? "");
 const call = (name: string, args: unknown[]) => {
@@ -267,12 +283,14 @@ const settled =
     if (inStep) return action.apply(this, args);
     inStep = true;
     try {
+      const begin = now();
       // A locator's element: brought into view visibly first
       if (this && typeof (this as Locator).elementHandle === "function") await scrollToSmoothly(this as Locator);
       await settle();
-      recordStep(call(name(this), args));
+      const id = recordStep(call(name(this), args), begin);
       const result = await action.apply(this, args);
       await sleep(STEP_PAUSE_AFTER_MS);
+      finishStep(id);
       return result;
     } finally {
       inStep = false;
@@ -441,7 +459,7 @@ const zoomOfNextView = (line: number | undefined) => {
 
 const mapSteps: MapSteps = {
   async view(lat, lng, zoom) {
-    recordStep(call("map.view", [lat, lng, zoom]));
+    const id = recordStep(call("map.view", [lat, lng, zoom]));
     await waitForMap();
     await waitForStillMap();
     await page.evaluate(
@@ -459,6 +477,7 @@ const mapSteps: MapSteps = {
         }),
       [lat, lng, zoom, NO_MAP, true] as const,
     );
+    finishStep(id);
   },
   click: settled(async (lat: number, lng: number) => {
     await waitForMap();
@@ -564,22 +583,67 @@ const tutorialContext: TutorialContext = {
   page,
   async say(text, options = {}) {
     if (hiddenSince !== null) console.warn(`  say inside a hidden part, cut from the video with it: ${text}`);
+    if (blockSteps) throw new Error(`say() inside a narrate() block: ${text}. Say it before or after the block`);
     // Only marked: the video waits for the line when it is to be waited for, and keeps lines from overlapping
-    const step = recordStep(`say(${JSON.stringify(text.length > 100 ? `${text.slice(0, 97)}...` : text)})`);
-    timeline.says.push({ t: now(), step, text, spoken: options.spoken, wait: options.wait ?? true });
+    const { text: plain, marks } = parseMarks(text);
+    const step = recordStep(`say(${JSON.stringify(plain.length > 100 ? `${plain.slice(0, 97)}...` : plain)})`);
+    lastLineStepT = timeline.steps.at(-1)?.t ?? lastLineStepT;
+    timeline.says.push({
+      t: timeline.steps.at(-1)?.id === step ? timeline.steps.at(-1)!.t : now(),
+      step,
+      text: plain,
+      spoken: options.spoken,
+      wait: options.wait ?? true,
+      ...(marks.length ? { marks } : {}),
+      ...(options.aside ? { aside: true } : {}),
+    });
     // Not while only playing the steps before --from's chapter: nothing of them is kept
-    if (keeping) console.log(`  ${step} say: ${text}`);
+    if (keeping) console.log(`  ${step} say: ${plain}`);
+  },
+  async narrate(text, block, options = {}) {
+    if (blockSteps) throw new Error(`narrate() inside a narrate() block: ${text}. Blocks do not nest`);
+    if (hiddenSince !== null) console.warn(`  narrate inside a hidden part, cut from the video with it: ${text}`);
+    const { text: plain, marks } = parseMarks(text);
+    const step = recordStep(`narrate(${JSON.stringify(plain.length > 100 ? `${plain.slice(0, 97)}...` : plain)})`);
+    lastLineStepT = timeline.steps.at(-1)?.t ?? lastLineStepT;
+    const say: Say = {
+      // The step's own time (not before the chapter that starts here: a chapter starts with its first line)
+      t: timeline.steps.at(-1)?.id === step ? timeline.steps.at(-1)!.t : now(),
+      step,
+      text: plain,
+      spoken: options.spoken,
+      wait: options.wait ?? true,
+      ...(marks.length ? { marks } : {}),
+      tie: { steps: [], ...(options.anchor !== undefined ? { anchor: options.anchor } : {}) },
+    };
+    timeline.says.push(say);
+    if (keeping) console.log(`  ${step} narrate: ${plain}`);
+    blockSteps = [];
+    try {
+      await block();
+    } finally {
+      say.tie!.steps = blockSteps;
+      blockSteps = null;
+    }
+    // Every marked phrase belongs to a step; a block of only pause() has nothing to tie the line to
+    const tieable = say.tie!.steps.filter((id) => !timeline.steps.find((item) => item.id === id)?.label.startsWith("pause("));
+    if (tieable.length === 0) throw new Error(`The narrate() block of "${plain}" has no step to tie the line to: use say() (aside: true) for a line that is not about an action`);
+    if (marks.length > tieable.length) {
+      throw new Error(`"${plain}" marks ${marks.length} phrases with {braces} but its block has ${tieable.length} step${tieable.length === 1 ? "" : "s"} (${tieable.join(", ")}; pause() does not count)`);
+    }
   },
   async highlight(target, options = {}) {
     const locator = typeof target === "string" ? page.locator(target) : target;
+    const begin = now();
     await scrollToSmoothly(locator);
     await settle();
-    recordStep(`highlight(${typeof target === "string" ? JSON.stringify(target) : String(target)})`);
+    const id = recordStep(`highlight(${typeof target === "string" ? JSON.stringify(target) : String(target)})`, begin);
     const box = await locator.boundingBox();
     if (!box) throw new Error(`Nothing to highlight: ${target}`);
     const durationMs = options.durationMs ?? 2500;
     timeline.highlights.push({ t: now(), durationMs, box, label: options.label });
     if (options.wait ?? true) await page.waitForTimeout(durationMs);
+    finishStep(id);
   },
   async overlay(text, options = {}) {
     if (hiddenSince !== null) console.warn(`  overlay inside a hidden part, cut from the video with it: ${text}`);
@@ -597,8 +661,9 @@ const tutorialContext: TutorialContext = {
     if (options.wait) await holdStill(durationMs);
   },
   async pause(ms) {
-    recordStep(`pause(${ms})`);
+    const id = recordStep(`pause(${ms})`);
     await holdStill(ms);
+    finishStep(id);
   },
   camera(mode) {
     timeline.camera.push({ t: now(), mode });
@@ -630,7 +695,8 @@ const tutorialContext: TutorialContext = {
   },
   async startHidden() {
     if (hiddenSince !== null) return;
-    hiddenSince = now();
+    // After a line said just before it (at this very moment), which is not cut with it; the steps in it come after it
+    hiddenSince = Math.max(now(), lastLineStepT + 1);
     console.log("  hidden part starts");
   },
   async endHidden() {
@@ -642,7 +708,7 @@ const tutorialContext: TutorialContext = {
     console.log("  hidden part ends");
   },
   async showPdf(source, options = {}) {
-    recordStep(call("showPdf", [source, ...(Object.keys(options).length ? [options] : [])]));
+    const id = recordStep(call("showPdf", [source, ...(Object.keys(options).length ? [options] : [])]));
     const bytes = /^(https?:)?\//.test(source)
       ? await (async () => {
           const response = await context.request.get(source);
@@ -653,10 +719,12 @@ const tutorialContext: TutorialContext = {
     await showPdfPages(bytes, options.width ?? 0.7, options.pages);
     // Until the recording has the drawn pages too: a line said right after would otherwise hold an empty frame
     await waitForStillPage();
+    finishStep(id);
   },
   async zoomPdf(number, band, options = {}) {
-    recordStep(call("zoomPdf", [number, band]));
+    const id = recordStep(call("zoomPdf", [number, band]));
     await zoomPdfInPage(page, number, band, options.durationMs ?? 1800);
+    finishStep(id);
   },
   nextDialog(answer) {
     nextDialogAnswer = answer;
