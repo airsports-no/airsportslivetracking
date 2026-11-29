@@ -1656,6 +1656,119 @@ def _build_circle_outline(center_lon_lat: tuple[float, float], radius_m: float, 
     return outline
 
 
+def hidden_gate_names_of(targets: Optional[list[dict]]) -> set[str]:
+    """The names of the route's hidden (secret) gates, which a navigation map does not show to contestants."""
+    return {target.get("name") for target in targets or [] if target.get("kind") == "hidden_gate"}
+
+
+def without_hidden_gate_markers(targets: list[dict]) -> list[dict]:
+    """The targets a navigation map marks and names: the unknown-legs view lists a hidden gate as a point of its segment as well."""
+    hidden_gate_names = hidden_gate_names_of(targets)
+    return [
+        target
+        for target in targets
+        if not (target.get("kind", "catalogue_turnpoint") == "catalogue_turnpoint" and target.get("name") in hidden_gate_names)
+    ]
+
+
+def unknown_legs_segment_line(ordered_segment_points: list[tuple], curve_by_name: dict, hidden_gate_names: set[str]) -> list:
+    """
+    The line of one segment of an unknown-legs route on a navigation map, as (latitude, longitude) points, from the
+    segment's (name, latitude, longitude, is_unknown_leg_trigger) points. It runs from visible point to visible point:
+    a hidden gate on a straight leg is left out, however far from the straight line it lies, so the line neither bends
+    to it nor shows where it is. A hidden gate on a curved leg is on the curve, which is drawn through it.
+    """
+    curve_starts = {tuple(start) for _, start in curve_by_name.values() if start}
+    line = []
+    for position, (name, lat, lon, _) in enumerate(ordered_segment_points):
+        control, start = curve_by_name.get(name, (None, None))
+        if name in hidden_gate_names and not control and (lon, lat) not in curve_starts:
+            continue
+        if control and position > 0 and line:
+            # The curve may start at a hidden gate the view leaves out: the line runs there first
+            start_point = (start[1], start[0])
+            if line[-1] != start_point:
+                line.append(start_point)
+            line.extend(get_quadratic_bezier_points(start_point, (lat, lon), (control[1], control[0]))[1:-1])
+        line.append((lat, lon))
+    return line
+
+
+def plot_unknown_legs_segments(
+    route: Route,
+    contestant: Optional[Contestant],
+    task_catalogue_targets: list[dict],
+    waypoints_only: bool,
+    annotations: bool,
+    line_width: float,
+    colour: str,
+) -> list:
+    """
+    Draws the segments of an unknown-legs route as a navigation map shows them, and returns their lines. The hidden gates
+    (the targets of kind hidden_gate) are not shown: not marked, not named and not bent to (unknown_legs_segment_line).
+    """
+    hidden_gate_names = hidden_gate_names_of(task_catalogue_targets)
+    new_paths = []
+    segment_lookup = {}
+    for target in task_catalogue_targets:
+        if target.get("kind") == "catalogue_turnpoint" and target.get("segment_name"):
+            segment_lookup.setdefault(target["segment_name"], []).append(target)
+    for index, segment_targets in sorted(segment_lookup.items()):
+        if not segment_targets:
+            continue
+        ordered_segment_points = []
+        curve_by_name = {}
+        previous_point_was_branch = False
+        for target in segment_targets:
+            coordinates = target.get("coordinates")
+            if not isinstance(coordinates, list) or len(coordinates) != 2:
+                continue
+            is_unknown_leg_trigger = bool(target.get("is_unknown_leg_trigger"))
+            is_branch_point = bool(target.get("trigger_point_id"))
+            if previous_point_was_branch and not is_branch_point:
+                break
+            ordered_segment_points.append(
+                (
+                    target.get("name") or "",
+                    coordinates[1],
+                    coordinates[0],
+                    is_unknown_leg_trigger,
+                )
+            )
+            if target.get("curve_control") and target.get("curve_start"):
+                curve_by_name[target.get("name") or ""] = (target["curve_control"], target["curve_start"])
+            previous_point_was_branch = is_branch_point
+        path_points = unknown_legs_segment_line(ordered_segment_points, curve_by_name, hidden_gate_names)
+        if len(path_points) >= 2:
+            path = np.array(path_points)
+            new_paths.append(path)
+            if not waypoints_only:
+                ys, xs = path.T
+                plt.plot(
+                    xs,
+                    ys,
+                    transform=PSEUDO_MERCATOR_SPHERE,
+                    color=colour,
+                    linewidth=line_width,
+                )
+            # Without a contestant plot_catalogue_targets already marks and names the points
+            if contestant is not None:
+                for name, lat, lon, is_unknown_leg_trigger in ordered_segment_points:
+                    if is_unknown_leg_trigger or name in hidden_gate_names:
+                        continue
+                    plt.plot(
+                        lon,
+                        lat,
+                        transform=PSEUDO_MERCATOR_SPHERE,
+                        color=colour,
+                        marker="o",
+                        markersize=20,
+                        fillstyle="none",
+                    )
+                    plot_unknown_legs_point_name(route, name, lat, lon, contestant, annotations, "red")
+    return new_paths
+
+
 def plot_catalogue_targets(targets: list[dict], colour: str, scorecard: Optional["Scorecard"] = None):
     marker_style_by_kind = {
         "catalogue_turnpoint": {"marker": "o", "markersize": 10, "fillstyle": "none"},
@@ -2006,75 +2119,11 @@ def plot_route(
             use_circle_markers=is_cima_task,
         )
         if task_type.has_unknown_legs and task_catalogue_targets:
-            segment_lookup = {}
-            for target in task_catalogue_targets:
-                if target.get("kind") == "catalogue_turnpoint" and target.get("segment_name"):
-                    segment_lookup.setdefault(target["segment_name"], []).append(target)
-            for index, segment_targets in sorted(segment_lookup.items()):
-                if not segment_targets:
-                    continue
-                ordered_segment_points = []
-                curve_by_name = {}
-                previous_point_was_branch = False
-                for target in segment_targets:
-                    coordinates = target.get("coordinates")
-                    if not isinstance(coordinates, list) or len(coordinates) != 2:
-                        continue
-                    is_unknown_leg_trigger = bool(target.get("is_unknown_leg_trigger"))
-                    is_branch_point = bool(target.get("trigger_point_id"))
-                    if previous_point_was_branch and not is_branch_point:
-                        break
-                    ordered_segment_points.append(
-                        (
-                            target.get("name") or "",
-                            coordinates[1],
-                            coordinates[0],
-                            is_unknown_leg_trigger,
-                        )
-                    )
-                    if target.get("curve_control") and target.get("curve_start"):
-                        curve_by_name[target.get("name") or ""] = (target["curve_control"], target["curve_start"])
-                    previous_point_was_branch = is_branch_point
-                if len(ordered_segment_points) >= 2:
-                    # A leg that is curved in the route (curve_control, effective_route_rendering) is drawn curved
-                    path_points = []
-                    for position, (name, lat, lon, _) in enumerate(ordered_segment_points):
-                        control, start = curve_by_name.get(name, (None, None))
-                        if control and position > 0:
-                            # The curve may start at a hidden gate the view leaves out: the line runs there first
-                            start_point = (start[1], start[0])
-                            if path_points[-1] != start_point:
-                                path_points.append(start_point)
-                            path_points.extend(
-                                get_quadratic_bezier_points(start_point, (lat, lon), (control[1], control[0]))[1:-1]
-                            )
-                        path_points.append((lat, lon))
-                    path = np.array(path_points)
-                    paths.append(path)
-                    if not waypoints_only:
-                        ys, xs = path.T
-                        plt.plot(
-                            xs,
-                            ys,
-                            transform=PSEUDO_MERCATOR_SPHERE,
-                            color=colour,
-                            linewidth=line_width,
-                        )
-                    # Without a contestant plot_catalogue_targets already marks and names the points
-                    if contestant is not None:
-                        for name, lat, lon, is_unknown_leg_trigger in ordered_segment_points:
-                            if is_unknown_leg_trigger:
-                                continue
-                            plt.plot(
-                                lon,
-                                lat,
-                                transform=PSEUDO_MERCATOR_SPHERE,
-                                color=colour,
-                                marker="o",
-                                markersize=20,
-                                fillstyle="none",
-                            )
-                            plot_unknown_legs_point_name(route, name, lat, lon, contestant, annotations, "red")
+            paths.extend(
+                plot_unknown_legs_segments(
+                    route, contestant, task_catalogue_targets, waypoints_only, annotations, line_width, colour
+                )
+            )
     elif ANR_CORRIDOR in task.scorecard.task_type:
         paths = plot_anr_corridor_track(
             route,
@@ -2098,7 +2147,7 @@ def plot_route(
     else:
         paths = []
     if contestant is None:
-        plot_catalogue_targets(task_catalogue_targets, colour, task.scorecard)
+        plot_catalogue_targets(without_hidden_gate_markers(task_catalogue_targets), colour, task.scorecard)
     plot_prohibited_zones(route, imagery.crs, ax)
     buffer = [patheffects.withStroke(linewidth=3, foreground="w")]
     if contestant is not None:

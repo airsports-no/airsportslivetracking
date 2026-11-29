@@ -147,7 +147,7 @@ export const fetchEditableRoutes = async (): Promise<Route[]> => {
 // One route requirement of a task type as the backend evaluated it against the route's current
 // content (display.services.route_compatibility.evaluate_route_requirements). A maximum of null
 // means no upper limit; a maximum of 0 means the feature is forbidden (or, for derived facts such
-// as unknown_leg_extension, that no offenders are allowed).
+// as unknown_leg_connection, that no offenders are allowed).
 export interface RouteRequirementResult {
     key: string;
     label: string;
@@ -182,6 +182,7 @@ export const ROUTE_REQUIREMENT_TOOLS = [
     'landing_gate',
     'unknown_leg_point',
     'extension_waypoint',
+    'chained_unknown_leg_point',
     'curved_leg',
 ] as const;
 
@@ -197,7 +198,7 @@ export interface TaskTypeRouteEditorFlags {
     circle_markers: boolean;
     // At least one leg must be curved.
     curve_required: boolean;
-    // Unknown-leg points are followed by extension waypoints.
+    // The route is drawn as segments connected by unknown legs (2.A5).
     extension_waypoints: boolean;
 }
 

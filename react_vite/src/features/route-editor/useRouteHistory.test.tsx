@@ -209,4 +209,28 @@ describe('useRouteHistory', () => {
     expect(harness.observationMarkers).toEqual([photo]);
     expect(harness.api.canUndo).toBe(false);
   });
+
+  it('gives a handle on the latest step for a change that was made while rendering', () => {
+    act(() => { harness.setRoutePoints([point('a'), point('b')]); harness.api.reset(); });
+    expect(harness.api.latestStep()).toBeNull();
+    // A drag: the removal that the render makes is part of the gesture's step
+    act(() => harness.api.beginGesture());
+    act(() => {
+      harness.setRoutePoints((points) => points.filter((p) => p.id !== 'b'));
+      harness.api.endGesture();
+    });
+    const step = harness.api.latestStep();
+    expect(step).not.toBeNull();
+    expect(step!.isLatest()).toBe(true);
+    act(() => { step!.undo(); });
+    expect(harness.routePoints.map((p) => p.id)).toEqual(['a', 'b']);
+  });
+
+  it('gives a handle that is no longer the latest once something else was done', () => {
+    act(() => { harness.setRoutePoints([point('a'), point('b')]); harness.api.reset(); });
+    act(() => harness.setRoutePoints([point('a')]));
+    const step = harness.api.latestStep()!;
+    act(() => harness.setGates([{ id: 'g' } as Gate]));
+    expect(step.isLatest()).toBe(false);
+  });
 });

@@ -1,0 +1,4 @@
+{
+  "_comment": "The tolerance of the bend warning at an unknown-leg point (2.A5), in degrees. Shared with display/services/unknown_leg_bend.py (UNKNOWN_LEG_BEND_TOLERANCE_DEGREES); the Django test test_unknown_leg_bend.py keeps them equal. The reasoning for the value is there.",
+  "toleranceDegrees": 2.5
+}

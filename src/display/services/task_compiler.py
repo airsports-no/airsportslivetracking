@@ -151,7 +151,7 @@ class TaskCompiler:
                 continue
             dummy_branch_by_trigger.setdefault(trigger_id, []).append(feature)
         for branch_items in dummy_branch_by_trigger.values():
-            branch_items.sort(key=lambda item: item.get("properties", {}).get("branchSequence", 0))
+            branch_items.sort(key=lambda item: item.get("properties", {}).get("branchSequence") or 0)
 
         def append_actual_name(name: str):
             if not actual_route_names or actual_route_names[-1] != name:
@@ -171,6 +171,7 @@ class TaskCompiler:
         def feature_coordinates(item: dict) -> list:
             return item.get("geometry", {}).get("coordinates", [])
 
+        previous_real_type = None
         for index, item in enumerate(ordered_waypoints):
             properties = item.get("properties", {})
             name = properties.get("name")
@@ -179,7 +180,14 @@ class TaskCompiler:
             if not name:
                 continue
 
-            include_in_display_segment = True
+            # A chained unknown-leg point: the true route leaves the previous unknown-leg point for it (a second photo
+            # with a second course), not for a segment the contestants see. It lies on no drawn segment, so it has
+            # no extension, starts no display segment and is on the contestants' map in no form.
+            chained = point_type == UNKNOWN_LEG and previous_real_type == UNKNOWN_LEG
+            if point_type not in (SECRETPOINT, DUMMY):
+                previous_real_type = point_type
+
+            include_in_display_segment = not chained
             if point_type == SECRETPOINT and name in post_trigger_hidden_gate_names:
                 include_in_display_segment = False
 
@@ -188,14 +196,16 @@ class TaskCompiler:
                 current_segment["display_coordinates_by_name"][name] = coordinates
 
             if point_type != DUMMY:
-                current_segment["actual_waypoint_names"].append(name)
-                current_segment["actual_coordinates_by_name"][name] = coordinates
+                if not chained:
+                    current_segment["actual_waypoint_names"].append(name)
+                    current_segment["actual_coordinates_by_name"][name] = coordinates
                 append_actual_name(name)
                 append_actual_waypoint(name, point_type, coordinates)
 
             if point_type == UNKNOWN_LEG:
                 trigger_id = properties.get("id")
-                branch_features = dummy_branch_by_trigger.get(trigger_id, []) if trigger_id else []
+                # A chained point has no extension: nothing is drawn from it
+                branch_features = [] if chained else dummy_branch_by_trigger.get(trigger_id, []) if trigger_id else []
                 branch_waypoints = []
                 post_trigger_hidden_gate_names = set()
                 for next_item in ordered_waypoints[index + 1 :]:
@@ -221,7 +231,8 @@ class TaskCompiler:
                             "branch_sequence": branch_properties.get("branchSequence", 0),
                         }
                     )
-                current_segment["dummy_branch_waypoints"] = branch_waypoints
+                if not chained:
+                    current_segment["dummy_branch_waypoints"] = branch_waypoints
                 next_real_waypoint = None
                 for next_item in ordered_waypoints[index + 1 :]:
                     next_type = next_item.get("properties", {}).get("pointType")
@@ -248,6 +259,8 @@ class TaskCompiler:
                             "dummy_branch_waypoints": branch_waypoints,
                         }
                     )
+                if chained:
+                    continue
                 segments.append(current_segment)
                 segment_index += 1
                 current_segment = {

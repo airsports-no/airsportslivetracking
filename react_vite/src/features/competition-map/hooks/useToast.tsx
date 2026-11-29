@@ -12,11 +12,13 @@ export interface ToastMessage {
 interface ToastContainerProps {
   toasts: ToastMessage[];
   removeToast: (id: string) => void;
+  // Where the toasts stack (DaisyUI classes); the top right unless the page has something there
+  placement?: string;
 }
 
-const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, removeToast }) => {
+const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, removeToast, placement = 'toast-top toast-end' }) => {
   return createPortal(
-    <div className="toast toast-top toast-end z-[9999]">
+    <div className={`toast ${placement} z-[9999]`}>
       {toasts.map(toast => (
         <div key={toast.id} className={`alert alert-${toast.type} shadow-lg`}>
           <div>
@@ -43,7 +45,8 @@ export function useToast() {
   const showToast = useCallback((message: string, type: ToastMessage['type'] = 'info', duration: number = 15000, html: boolean = false) => {
     const id = String(toastId.current++);
     const newToast: ToastMessage = { id, message, type, html };
-    setToasts(prev => [...prev, newToast]);
+    // The same message is not shown twice at once: the one that is up stays
+    setToasts(prev => (prev.some(toast => toast.message === message && toast.type === type) ? prev : [...prev, newToast]));
 
     setTimeout(() => {
       removeToast(id);

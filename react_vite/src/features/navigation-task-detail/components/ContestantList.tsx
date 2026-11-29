@@ -303,15 +303,18 @@ const ContestantList: React.FC<ContestantListProps> = ({
                     <td className="font-bold text-base-content/70">
                       {contestant.contestant_number}{' '}
                       <SimulatorBadge isSimulator={contestant.is_simulator_flight} blockedPositionsAt={contestant.blocked_positions_at} mockPositionsAt={contestant.mock_positions_at} />
-                        <TestFlightBadge isTestFlight={contestant.is_test_flight} />
                     </td>
                     <td className="whitespace-nowrap font-medium">
-                      <TeamDisplayLabel
-                        team={contestant.team}
-                        missingDeclaration={contestant.declaration_status.required && !contestant.declaration_status.complete}
-                        declarationErrors={contestant.declaration_status.errors}
-                        onClick={() => handleTeamNameClick(contestant.pk)}
-                      />
+                      {/* Beside the name: the number column is too narrow for the badge's two words */}
+                      <div className="flex items-center gap-2">
+                        <TeamDisplayLabel
+                          team={contestant.team}
+                          missingDeclaration={contestant.declaration_status.required && !contestant.declaration_status.complete}
+                          declarationErrors={contestant.declaration_status.errors}
+                          onClick={() => handleTeamNameClick(contestant.pk)}
+                        />
+                        <TestFlightBadge isTestFlight={contestant.is_test_flight} />
+                      </div>
                     </td>
                     <td>
                       <LiveDot

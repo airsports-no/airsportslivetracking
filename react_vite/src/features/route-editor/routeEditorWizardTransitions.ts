@@ -52,7 +52,9 @@ export function getWizardTransition(step: WizardStep | undefined, routeInsertLab
           mode: 'view',
           currentWizardActionLabel: step.help,
           clearSelectionType: false,
-          nextSelectionType: 'point',
+          // The guide stays open while the step waits for the point to be clicked (it is the step's own panel). A selection
+          // of type 'point' with nothing selected shows the list of points instead.
+          nextSelectionType: 'wizard',
           routeInsertPrompt: routeInsertLabel(step),
           selectExistingRouteType: step.pointType ?? null,
           selectExistingRouteFeatureType: step.featureType,

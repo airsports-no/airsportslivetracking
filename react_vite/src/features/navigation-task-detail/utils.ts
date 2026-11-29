@@ -31,3 +31,30 @@ export const joinTmax = (minutes: string, seconds: string): number | null => {
   const total = (Number(minutes) || 0) * 60 + (Number(seconds) || 0);
   return total > 0 ? Math.round(total) : null;
 };
+
+/**
+ * Whether a calculator started or stopped between two polls of the running calculators ([contestant id]: running).
+ * A contestant missing from a poll counts as not running.
+ */
+export const calculatorStatusChanged = (previous: Record<number, boolean>, next: Record<number, boolean>): boolean => {
+  const ids = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  for (const id of ids) {
+    if (Boolean(previous[Number(id)]) !== Boolean(next[Number(id)])) return true;
+  }
+  return false;
+};
+
+/**
+ * For requests of which only the last one started counts: [start] returns a function that says whether its request is
+ * still the latest, to be asked when the response arrives.
+ */
+export const createLatestGuard = () => {
+  let counter = 0;
+  return {
+    start: (): (() => boolean) => {
+      counter += 1;
+      const mine = counter;
+      return () => mine === counter;
+    },
+  };
+};

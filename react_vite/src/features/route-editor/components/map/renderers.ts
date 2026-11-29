@@ -12,6 +12,9 @@ import { getQuadraticBezierPoints } from '../../../../utils/bezierPoints';
 import { RoutePoint, Gate, LatLng, Polygon, Mode, SelectionType } from '../../../../types';
 import { hasDraggedPastThreshold, MID_LEG_DOT_HINT } from '../../midLegDrag';
 import { UNKNOWN_LEG_TRIGGER_TYPE } from '../../unknownLegWizard';
+import { routeRuns, type DrawnLeg } from '../../routeRuns';
+import { classifyRoute, type SegmentMark } from '../../unknownLegSegments';
+import { selectPointByClick } from '../../pointSelection';
 import { applyLegInsert, findNearestHit, findPlacingModeHit, HIT_RADIUS_PX, legClickAction, type HitKind } from '../../routeEditorMapClickHelpers';
 
 // CIMA 2.A7 (Circle) default inner/outer radius bounds (metres), matching Scorecard's
@@ -24,6 +27,8 @@ const CIMA_CIRCLE_DEFAULT_MAX_RADIUS_M = 750;
 // The hidden gate just placed pulses for a second (a CSS class on its mark, see .hidden-gate-pulse). The mark is drawn
 // again after the insert, so the id is remembered here and the class added when that mark is created.
 const HIDDEN_GATE_PULSE_MS = 1200;
+
+const PAST_THE_POINT_NOTICE = 'That part of the segment is past the unknown-leg point: the pilot does not fly it.';
 let pulsingGate: { id: string; until: number } | null = null;
 const pulseClassFor = (id: string): string | undefined => (
   pulsingGate && pulsingGate.id === id && Date.now() < pulsingGate.until ? 'hidden-gate-pulse' : undefined
@@ -42,9 +47,9 @@ type PointMarkerStyle = {
 
 export const getRoutePointMarkerStyle = (
   point: RoutePoint,
-  options: { activeTriggerId?: string | null; emphasizeTriggers?: boolean } = {},
+  options: { activeTriggerId?: string | null; emphasizeTriggers?: boolean; segmentRole?: 'start' | 'end' } = {},
 ): PointMarkerStyle => {
-  const { activeTriggerId = null, emphasizeTriggers = false } = options;
+  const { activeTriggerId = null, emphasizeTriggers = false, segmentRole } = options;
 
   let color = '#3b82f6';
   let radius = 6;
@@ -75,17 +80,30 @@ export const getRoutePointMarkerStyle = (
     };
   }
 
+  // 2.A5: the first point of a segment has a solid ring, the last one a dotted ring (the unknown-leg point has its own)
+  if (segmentRole) {
+    return {
+      color,
+      radius,
+      ring: { color: SEGMENT_RING_COLOR, weight: 3, dashArray: segmentRole === 'end' ? '1 5' : undefined },
+    };
+  }
+
   return { color, radius };
 };
 
-const getPointTooltipLabel = (point: RoutePoint, index: number) => {
+export const SEGMENT_RING_COLOR = '#4338ca';
+
+const getPointTooltipLabel = (point: RoutePoint, index: number, mark?: SegmentMark) => {
+  const where = mark
+    ? `<br><span style="font-size:10px;font-weight:600;color:${SEGMENT_RING_COLOR}">${mark.role} of segment ${mark.segment}</span>`
+    : '';
   if (point.type === UNKNOWN_LEG_TRIGGER_TYPE) {
-    return `${index + 1}. ⚑ UL ${point.name}`;
+    return `${index + 1}. ⚑ ${point.name}${where}`;
   }
-  if (point.featureType === 'dummy_branch_waypoint') {
-    return `${index + 1}. ${point.name} (extension)`;
-  }
-  return `${index + 1}. ${point.name}`;
+  // The points past an unknown-leg point are part of the segment (muted on the map): no number of their own
+  if (point.featureType === 'dummy_branch_waypoint') return `${point.name}${where}`;
+  return `${index + 1}. ${point.name}${where}`;
 };
 
 /**
@@ -222,61 +240,36 @@ export const drawRouteLine = (
   onGestureStart?: () => void,
   // A click that cannot place the point it was meant for: the editor says why
   onNotice?: (message: string) => void,
+  // While the unknown-leg point is being chosen (legInsertType 'ul') a click on a segment goes here (see connectAtLeg) ...
+  onConnectClick?: (latlng: LatLng) => void,
+  // ... and a click on an unknown leg here (see addChainedPoint)
+  onChainClick?: (latlng: LatLng) => void,
 ) => {
   if (routePoints.length <= 1) return;
 
-  const latlngs: L.LatLng[] = [];
-  const branchLineGroups: Array<{ triggerId: string; points: RoutePoint[] }> = [];
-  const branchByTriggerId = new Map<string, RoutePoint[]>();
-  standalonePoints
-    .filter((point) => point.featureType === 'dummy_branch_waypoint' && point.triggerPointId)
-    .sort((left, right) => {
-      if (left.triggerPointId === right.triggerPointId) {
-        return (left.branchSequence ?? 0) - (right.branchSequence ?? 0);
-      }
-      return String(left.triggerPointId).localeCompare(String(right.triggerPointId));
-    })
-    .forEach((point) => {
-      const triggerId = point.triggerPointId as string;
-      const existing = branchByTriggerId.get(triggerId) || [];
-      existing.push(point);
-      branchByTriggerId.set(triggerId, existing);
-    });
+  // The segments the contestants see (blue), the extension of each past its unknown-leg point (drawn like the segment: the
+  // contestants see it too) and the unknown legs (dashed, amber: the pilot flies them off any drawn segment). Between two
+  // segments that are not connected yet there is no leg. See routeRuns.
+  const runs = routeRuns(routePoints, standalonePoints);
+  const { legInto } = classifyRoute(routePoints, standalonePoints);
+  const legLatLngs = (leg: DrawnLeg, straightOnly: boolean): L.LatLng[] => (
+    !straightOnly && leg.to.segmentType === 'curved' && hasControl(leg.to)
+      ? getQuadraticBezierPoints(leg.from, leg.to, { lat: leg.to.controlLat, lng: leg.to.controlLng })
+      : greatCircleLatLngs(leg.from, leg.to)
+  );
+  const runLatLngs = (run: DrawnLeg[], straightOnly = false): L.LatLng[] => [
+    L.latLng(run[0].from.lat, run[0].from.lng),
+    ...run.flatMap((leg) => legLatLngs(leg, straightOnly)),
+  ];
 
-  for (let index = 0; index < routePoints.length; index += 1) {
-    const point = routePoints[index];
-    if (index === 0) {
-      latlngs.push(L.latLng(point.lat, point.lng));
-      continue;
-    }
-
-    const previous = routePoints[index - 1];
-    const previousTriggerBranch = previous.type === UNKNOWN_LEG_TRIGGER_TYPE ? branchByTriggerId.get(previous.id) || [] : [];
-    if (previousTriggerBranch.length > 0) {
-      branchLineGroups.push({ triggerId: previous.id, points: [previous, ...previousTriggerBranch] });
-    }
-
-    if (previous.type === UNKNOWN_LEG_TRIGGER_TYPE) {
-      latlngs.push(...greatCircleLatLngs(previous, point));
-      continue;
-    }
-
-    if (point.segmentType === 'curved' && hasControl(point)) {
-      const curvePoints = getQuadraticBezierPoints(previous, point, { lat: point.controlLat, lng: point.controlLng });
-      latlngs.push(...curvePoints);
-    } else {
-      latlngs.push(...greatCircleLatLngs(previous, point));
-    }
-  }
-
-  const polyline = L.polyline(latlngs, {
+  const polyline = L.polyline(runs.segments.map((run) => runLatLngs(run)), {
     color: '#3b82f6',
     weight: 4,
   }).addTo(map);
 
-  polyline.on('click', (e: L.LeafletMouseEvent) => {
-    // A click on a leg places a point only when the hidden gate tool (or a guide step) says so; otherwise it is a click
-    // on the map
+  // A click on a leg places a point only when the hidden gate tool (or a guide step) says so; otherwise it is a click on
+  // the map
+  const clickOnLeg = (e: L.LeafletMouseEvent) => {
     const action = legClickAction(routePoints, { lat: e.latlng.lat, lng: e.latlng.lng }, legInsertType);
     if (action.kind === 'none') return;
     stopMapEvent(e);
@@ -287,14 +280,63 @@ export const drawRouteLine = (
     // The tool stays active for the next one: the new gate is not selected (that would replace the guide's panel)
     if (action.point.type === 'secret') pulsingGate = { id: action.point.id, until: Date.now() + HIDDEN_GATE_PULSE_MS };
     setRoutePoints(prev => applyLegInsert(prev, action));
+  };
+
+  polyline.on('click', (e: L.LeafletMouseEvent) => {
+    if (legInsertType === UNKNOWN_LEG_TRIGGER_TYPE) {
+      if (!onConnectClick) return;
+      stopMapEvent(e);
+      onConnectClick({ lat: e.latlng.lat, lng: e.latlng.lng });
+      return;
+    }
+    clickOnLeg(e);
   });
+
+  if (runs.extensions.length > 0) {
+    const extensionLine = L.polyline(runs.extensions.map((run) => runLatLngs(run)), { color: '#3b82f6', weight: 4 }).addTo(map);
+    extensionLine.on('click', (e: L.LeafletMouseEvent) => {
+      if (legInsertType === UNKNOWN_LEG_TRIGGER_TYPE) {
+        if (!onConnectClick) return;
+        stopMapEvent(e);
+        onConnectClick({ lat: e.latlng.lat, lng: e.latlng.lng });
+      } else if (legInsertType) {
+        stopMapEvent(e);
+        onNotice?.(PAST_THE_POINT_NOTICE);
+      }
+    });
+    polylinesRef.current.push(extensionLine);
+  }
+
+  if (runs.unknownLegs.length > 0) {
+    const unknownLatLngs = runs.unknownLegs.map((run) => runLatLngs(run, true));
+    const dashed = L.polyline(unknownLatLngs, {
+      color: '#f59e0b',
+      weight: 3,
+      dashArray: '10 8',
+      interactive: false,
+    }).addTo(map);
+    polylinesRef.current.push(dashed);
+    // A dashed line is only hit on its dashes: the clicks go to a solid line over it that is not drawn (and wider, so that a
+    // click near a leg is a click on it)
+    const unknownLine = L.polyline(unknownLatLngs, { color: '#f59e0b', weight: 12, opacity: 0 }).addTo(map);
+    unknownLine.on('click', (e: L.LeafletMouseEvent) => {
+      if (legInsertType === UNKNOWN_LEG_TRIGGER_TYPE) {
+        if (!onChainClick) return;
+        stopMapEvent(e);
+        onChainClick({ lat: e.latlng.lat, lng: e.latlng.lng });
+        return;
+      }
+      clickOnLeg(e);
+    });
+    polylinesRef.current.push(unknownLine);
+  }
 
   // The dots are for dragging a new waypoint out of a leg; not while a click on a leg places a hidden gate
   if (mode === 'view' && !legInsertType) {
     for (let i = 0; i < routePoints.length - 1; i++) {
       const p1 = routePoints[i];
       const p2 = routePoints[i + 1];
-      if (p2.segmentType === 'curved') continue;
+      if (p2.segmentType === 'curved' || legInto[i + 1] !== 'segment') continue;
 
       // Halfway along the leg as drawn: on the great circle, not at the average of the coordinates
       const middle = getIntermediatePoint(p1, p2, 0.5);
@@ -379,28 +421,9 @@ export const drawRouteLine = (
   routeLineRef.current = polyline;
   polylinesRef.current.push(polyline);
 
-  branchLineGroups.forEach((group) => {
-    // A curved extension leg (segmentType curved on its end point) follows its curve, like a curved route leg
-    const branchLatLngs: L.LatLng[] = [];
-    group.points.forEach((point, index) => {
-      const previous = group.points[index - 1];
-      if (previous && point.segmentType === 'curved' && hasControl(point)) {
-        branchLatLngs.push(...getQuadraticBezierPoints(previous, point, { lat: point.controlLat, lng: point.controlLng }));
-      } else {
-        branchLatLngs.push(L.latLng(point.lat, point.lng));
-      }
-    });
-    if (branchLatLngs.length < 2) return;
-    const branchPolyline = L.polyline(branchLatLngs, {
-      color: '#9ca3af',
-      weight: 3,
-      dashArray: '8 6',
-    }).addTo(map);
-    polylinesRef.current.push(branchPolyline);
-  });
-
   if (!hideLabels) {
     for (let i = 0; i < routePoints.length - 1; i++) {
+      if (legInto[i + 1] === 'none') continue;
       const p1 = routePoints[i];
       const p2 = routePoints[i + 1];
       let dist = 0;
@@ -452,6 +475,8 @@ export const drawPoints = (
     previousOf?: (point: RoutePoint, index: number) => RoutePoint | undefined;
     // Where the points' hit areas are registered (see HitRegistry)
     hits?: HitRegistry;
+    // 2.A5: the first and the last point of each segment
+    segmentMarks?: Map<string, SegmentMark>;
   } = {},
 ) => {
   const hits = options.hits ?? createHitRegistry(map);
@@ -460,6 +485,8 @@ export const drawPoints = (
     const style = getRoutePointMarkerStyle(p, {
       activeTriggerId: options.activeTriggerId,
       emphasizeTriggers: options.emphasizeUnknownLegTriggers,
+      // A point that has its own ring (the unknown-leg point) keeps it
+      segmentRole: p.type === UNKNOWN_LEG_TRIGGER_TYPE ? undefined : options.segmentMarks?.get(p.id)?.role,
     });
 
     const pointGroup = L.featureGroup().addTo(map);
@@ -527,9 +554,16 @@ export const drawPoints = (
       kind: pointSelectionType === 'standalone_point' ? 'standalone_point' : 'point',
       latlng: L.latLng(p.lat, p.lng),
       select: () => {
-        if (setSelectedId) setSelectedId(p.id);
-        if (setSelectionType) setSelectionType(pointSelectionType);
-        if (setMode && !(options.emphasizeUnknownLegTriggers && p.type === UNKNOWN_LEG_TRIGGER_TYPE)) setMode('view');
+        selectPointByClick(
+          {
+            setMode: setMode ?? (() => undefined),
+            setSelectedId: setSelectedId ?? (() => undefined),
+            setSelectionType: setSelectionType ?? (() => undefined),
+          },
+          p.id,
+          pointSelectionType,
+          !!(options.emphasizeUnknownLegTriggers && p.type === UNKNOWN_LEG_TRIGGER_TYPE),
+        );
       },
       // A secret gate is not dragged: it sits on its leg
       startDrag: p.type === 'secret'
@@ -550,7 +584,7 @@ export const drawPoints = (
           map.on('mouseup', handleDragEnd);
         },
     }, {
-      tooltip: { text: getPointTooltipLabel(p, index), options: { permanent: !hideLabels, direction: 'right', offset: [10, 0] } },
+      tooltip: { text: getPointTooltipLabel(p, index, options.segmentMarks?.get(p.id)), options: { permanent: !hideLabels, direction: 'right', offset: [10, 0] } },
       lockMapWhileHovered: { mode, dragRef },
     });
 
@@ -841,5 +875,44 @@ export const drawPolygonHandles = (
     });
 
     markersRef.current[`poly-ghost-${poly.id}-${idx}`] = ghost;
+  });
+};
+
+// How far the faint continuation of the leg into an unknown-leg point is drawn: far beyond any extension that fits a map.
+export interface BentUnknownLeg {
+  triggerId: string;
+  name: string;
+  lat: number;
+  lng: number;
+  bendDegrees: number;
+}
+
+/**
+ * What helps the organiser keep the segment the contestants see free of a corner at an unknown-leg point (2.A5): a red
+ * ring and a label with the turn on every unknown-leg point where the segment turns.
+ */
+export const drawUnknownLegGuides = (
+  map: L.Map,
+  polylinesRef: React.MutableRefObject<L.Layer[]>,
+  bends: BentUnknownLeg[] | undefined,
+) => {
+  (bends ?? []).forEach((bend) => {
+    const ring = L.circleMarker([bend.lat, bend.lng], {
+      radius: 17,
+      color: '#dc2626',
+      weight: 3,
+      opacity: 0.9,
+      fill: false,
+      dashArray: '4 3',
+      interactive: false,
+    }).addTo(map);
+    const label = L.marker([bend.lat, bend.lng], {
+      icon: L.divIcon({
+        className: 'bg-transparent',
+        html: `<div class="transform -translate-x-1/2 translate-y-[24px] bg-red-600 text-white px-1.5 py-0.5 rounded text-[10px] font-bold shadow whitespace-nowrap pointer-events-none w-max" title="The segment turns at ${bend.name.replace(/[<>&"]/g, '')}, so contestants can see where the point is">&#9888; segment turns ${bend.bendDegrees.toFixed(0)}&deg;</div>`,
+      }),
+      interactive: false,
+    }).addTo(map);
+    polylinesRef.current.push(ring, label);
   });
 };

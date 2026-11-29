@@ -141,6 +141,8 @@ export function getMinimumObservationDistance(latlng: LatLng, routePoints: Route
   for (let i = 0; i < routePoints.length - 1; i++) {
     const p1 = routePoints[i];
     const p2 = routePoints[i + 1];
+    // No leg between two segments that are not connected yet (2.A5)
+    if (p2.startsNewSegment) continue;
     let distance = Infinity;
 
     if (p2.segmentType === 'curved' && p2.controlLat != null && p2.controlLng != null) {
@@ -307,18 +309,15 @@ function insertOnCurvedLeg(
   };
 }
 
-/**
- * What a click on a leg of the route does. A point is only placed when [legInsertType] says a click places one (the
- * hidden gate tool, or a guide step): in select mode a click on a leg does nothing.
- */
-export function legClickAction(routePoints: RoutePoint[], click: LatLng, legInsertType: RoutePoint['type'] | null): LegClickAction {
-  if (!legInsertType) return { kind: 'none' };
-
+/** The index of the segment (from routePoints[index] to the next point) nearest to [click], following curves; -1 for a route without one. */
+export function nearestSegmentIndex(routePoints: RoutePoint[], click: LatLng): number {
   let bestIndex = -1;
   let minDistance = Infinity;
   for (let i = 0; i < routePoints.length - 1; i++) {
     const p1 = routePoints[i];
     const p2 = routePoints[i + 1];
+    // No leg between two segments that are not connected yet (2.A5)
+    if (p2.startsNewSegment) continue;
     let dist = Infinity;
     if (isCurvedLeg(p2)) {
       const curve = curvePoints(p1, p2, { lat: p2.controlLat as number, lng: p2.controlLng as number });
@@ -334,6 +333,17 @@ export function legClickAction(routePoints: RoutePoint[], click: LatLng, legInse
       bestIndex = i;
     }
   }
+  return bestIndex;
+}
+
+/**
+ * What a click on a leg of the route does. A point is only placed when [legInsertType] says a click places one (the
+ * hidden gate tool, or a guide step): in select mode a click on a leg does nothing.
+ */
+export function legClickAction(routePoints: RoutePoint[], click: LatLng, legInsertType: RoutePoint['type'] | null): LegClickAction {
+  if (!legInsertType) return { kind: 'none' };
+
+  const bestIndex = nearestSegmentIndex(routePoints, click);
   if (bestIndex === -1) return { kind: 'none' };
 
   const p1 = routePoints[bestIndex];

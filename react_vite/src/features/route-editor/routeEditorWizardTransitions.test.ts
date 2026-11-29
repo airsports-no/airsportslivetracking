@@ -29,7 +29,8 @@ describe('getWizardTransition', () => {
     const step = makeStep({ key: 'unknown_leg', kind: 'point', placement: 'route_insert', pointType: 'ul', featureType: 'route_waypoint' });
     const result = getWizardTransition(step, label);
     expect(result.mode).toBe('view');
-    expect(result.nextSelectionType).toBe('point');
+    // The guide stays open through its own step: 'point' with no point selected shows the point list instead
+    expect(result.nextSelectionType).toBe('wizard');
     expect(result.selectExistingRouteType).toBe('ul');
     expect(result.routeInsertPrompt).toBe('insert: unknown_leg');
   });

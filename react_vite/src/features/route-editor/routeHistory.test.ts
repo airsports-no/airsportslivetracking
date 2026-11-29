@@ -5,12 +5,14 @@ import {
   canUndo,
   createHistory,
   isLatestStep,
+  isLatestStepById,
   MAX_HISTORY_STEPS,
   recordSnapshot,
   redo,
   selectionAfterRestore,
   undo,
   undoStep,
+  undoStepById,
   type RouteSnapshot,
 } from './routeHistory';
 
@@ -123,6 +125,19 @@ describe('route history', () => {
     history = record(history, 9, { key: 'c' });
     expect(undoStep(history, 'b')).toBeNull();
     expect(undoStep(createHistory(0), 'a')).toBeNull();
+  });
+
+  it('tells two steps with the same key apart by their identity, and keeps it when a change joins the step', () => {
+    let history = record(createHistory(0), 1, { key: 'name', now: 0, windowMs: 1500 });
+    const first = history.present.id;
+    history = record(history, 2, { key: 'name', now: 100, windowMs: 1500 });
+    expect(history.present.id).toBe(first);
+    history = record(history, 3, { key: 'name', now: 10000, windowMs: 1500 });
+    expect(history.present.id).not.toBe(first);
+    expect(isLatestStepById(history, first)).toBe(false);
+    expect(isLatestStepById(history, history.present.id)).toBe(true);
+    // Undoing the first step takes the later one with it, and not only the later one
+    expect(undoStepById(history, first)!.present.snapshot).toBe(0);
   });
 
   it('adopts a changed snapshot without a step and keeps the redo steps', () => {

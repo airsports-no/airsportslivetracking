@@ -41,7 +41,12 @@ describe('TaskWizardPanel', () => {
   const render = (
     templateId: string | null,
     requirements: RouteRequirementResult[],
-    options: { activeTool?: RouteRequirementTool | null; status?: CompatibilityStatus; local?: (tool: RouteRequirementTool) => number } = {},
+    options: {
+      activeTool?: RouteRequirementTool | null;
+      status?: CompatibilityStatus;
+      local?: (tool: RouteRequirementTool) => number;
+      stepWarnings?: Partial<Record<RouteRequirementTool, string[]>>;
+    } = {},
   ) => {
     const template = templateId ? getTaskTemplateById(templateId) : undefined;
     const status = options.status ?? 'ready';
@@ -59,6 +64,7 @@ describe('TaskWizardPanel', () => {
           compatibilityStatus={status}
           activeTool={options.activeTool ?? null}
           startWizardStep={startWizardStep}
+          stepWarnings={options.stepWarnings}
           onDone={onDone}
           onClose={onClose}
         />,
@@ -66,7 +72,9 @@ describe('TaskWizardPanel', () => {
     });
   };
   const stepElement = (key: string) => container.querySelector(`[data-step="${key}"]`) as HTMLElement;
-  const buttonsIn = (element: Element) => [...element.querySelectorAll('button')].map((item) => item.textContent);
+  // The folding button of a step's help has no text of its own (it is an icon)
+  const buttonsIn = (element: Element) => [...element.querySelectorAll('button:not([aria-expanded])')].map((item) => item.textContent);
+  const foldButton = (key: string) => stepElement(key).querySelector('button[aria-expanded]') as HTMLButtonElement;
 
   beforeEach(() => {
     [startWizardStep, onDone, onClose, onChooseTask, onBackToTaskList].forEach((mock) => mock.mockClear());
@@ -92,11 +100,17 @@ describe('TaskWizardPanel', () => {
       requirement('route_waypoints', 'route_waypoint', { minimum: 3, found: 1, help: 'Place SP, a turn point and FP.' }),
       requirement('hidden_gate', 'hidden_gate', { help: 'Click a leg.' }),
     ]);
+    // Only the help of the current step is open: the others show their title and count until they are opened
+    expect(stepElement('route_waypoint').textContent).not.toContain('Place SP, a turn point and FP.');
+    act(() => foldButton('route_waypoint').click());
     expect(stepElement('route_waypoint').textContent).toContain('Place SP, a turn point and FP.');
+    expect(foldButton('route_waypoint').getAttribute('aria-expanded')).toBe('true');
+    act(() => foldButton('route_waypoint').click());
+    expect(stepElement('route_waypoint').textContent).not.toContain('Place SP, a turn point and FP.');
     expect(stepElement('route_waypoint').textContent).toContain('Label of route_waypoints');
     expect(buildButtons('route_waypoint')).toEqual(['Place waypoints']);
     expect(buildButtons('hidden_gate')).toEqual(['Place hidden gates']);
-    act(() => (stepElement('hidden_gate').querySelector('button') as HTMLButtonElement).click());
+    act(() => (stepElement('hidden_gate').querySelector('button:not([aria-expanded])') as HTMLButtonElement).click());
     expect(startWizardStep).toHaveBeenCalledWith('hidden_gate');
   });
 
@@ -111,16 +125,18 @@ describe('TaskWizardPanel', () => {
     ]);
     const evidence = stepElement('hidden_gate');
     expect(buttonsIn(evidence)).toEqual(['Hidden gate', 'Route waypoint', 'Photo']);
+    act(() => foldButton('hidden_gate').click());
     expect(evidence.textContent).toContain('Add one of them.');
-    act(() => (evidence.querySelectorAll('button')[2] as HTMLButtonElement).click());
+    act(() => (evidence.querySelectorAll('button:not([aria-expanded])')[2] as HTMLButtonElement).click());
     expect(startWizardStep).toHaveBeenCalledWith('photo');
   });
 
   it('shows "How" for the curved leg and starts it like any other step', () => {
     render('cima_a1', [requirement('curved_leg', 'curved_leg', { help: 'Make a leg curved.' })]);
     expect(buildButtons('curved_leg')).toEqual(['How']);
+    act(() => foldButton('curved_leg').click());
     expect(stepElement('curved_leg').textContent).toContain('Make a leg curved.');
-    act(() => (stepElement('curved_leg').querySelector('button') as HTMLButtonElement).click());
+    act(() => (stepElement('curved_leg').querySelector('button:not([aria-expanded])') as HTMLButtonElement).click());
     expect(startWizardStep).toHaveBeenCalledWith('curved_leg');
   });
 
@@ -189,7 +205,41 @@ describe('TaskWizardPanel', () => {
     });
     expect(container.textContent).toContain('Checking the route against the task requirements');
     expect(stepElement('circle_start').textContent).toContain('1 placed');
+    act(() => foldButton('circle_start').click());
     expect(stepElement('circle_start').textContent).toContain('Help of circle_start_marker');
+  });
+
+  it('shows a warning under the step it is about, though the step is met', () => {
+    render(
+      'cima_a5',
+      [requirement('unknown_leg_extension', 'extension_waypoint', { minimum: 0, maximum: 0, found: 0, satisfied: true })],
+      { stepWarnings: { extension_waypoint: ['The segment turns 35 degrees at the unknown-leg point "TP1".'] } },
+    );
+    const step = stepElement('extension_waypoint');
+    // Advice, not an emergency: a polite status region, not an assertive alert
+    expect(step.querySelector('[role="alert"]')).toBeNull();
+    expect(step.querySelector('[role="status"]')?.textContent).toContain('The segment turns 35 degrees at the unknown-leg point "TP1".');
+    expect(stepElement('extension_waypoint').textContent).toContain('turns');
+  });
+
+  it('shows no warning when there is none', () => {
+    render('cima_a5', [requirement('unknown_leg_extension', 'extension_waypoint', { minimum: 0, maximum: 0, satisfied: true })], {
+      stepWarnings: { extension_waypoint: [] },
+    });
+    expect(container.querySelector('[data-step] [role="alert"], [data-step] [role="status"]')).toBeNull();
+  });
+
+  it('shows the help of the current step in full, and the button under it', () => {
+    render('cima_a7', [
+      requirement('circle_start_marker', 'circle_start', { minimum: 1, maximum: 1, help: 'Click the map where the circle starts.' }),
+      requirement('circle_center_marker', 'circle_center', { minimum: 1, maximum: 1, help: 'Click the centre.' }),
+    ], { activeTool: 'circle_start' });
+    const active = stepElement('circle_start');
+    expect(active.textContent).toContain('Click the map where the circle starts.');
+    // The help is not squeezed beside the button: it is a paragraph of the card, the button a row of its own
+    expect(active.querySelector('p')?.parentElement).toBe(active);
+    expect(active.querySelector('button[aria-expanded]')).toBeNull();
+    expect(stepElement('circle_center').textContent).not.toContain('Click the centre.');
   });
 
   it('closes and goes back to the task list', () => {

@@ -732,7 +732,7 @@ class TestCompiledNavigationTask(TestCase):
 
         compiled = TaskCompiler(self.navigation_task).compile(force=True)
         self.assertFalse(compiled.compiled_payload["is_valid"])
-        self.assertIn("unknown_leg", " ".join(compiled.compiled_payload["validation_errors"]))
+        self.assertIn("Connect the segments", " ".join(compiled.compiled_payload["validation_errors"]))
 
     def test_task_compiler_allows_unknown_legs_without_observation_photo(self):
         # Observation photos are optional evidence, not a structural prerequisite.

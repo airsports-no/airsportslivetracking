@@ -250,7 +250,7 @@ CASES = {
             "route_waypoints": [unknown_legs_with_two_waypoints()],
             "route_waypoint_order": [with_properties(UNKNOWN_LEGS_ROUTE, "FP", pointType="tp")],
             "unknown_leg": [PRECISION_ROUTE],
-            "unknown_leg_extension": [with_dummy_branch_removed()],
+            "unknown_leg_connection": [with_properties(UNKNOWN_LEGS_ROUTE, "TP2", startsNewSegment=True)],
         },
     ),
     TURNPOINT_HUNT: (
@@ -449,11 +449,16 @@ class TestTheGapsThisSliceCloses(TestCase):
             "Precision navigation route waypoints must start at SP and finish at FP.",
             get_blocking_reasons(extract_route_primitives(wrong_end), PRECISION_NAVIGATION, wrong_end),
         )
+        # The pilot may leave a segment at its very end: an unknown-leg point needs no extension waypoint
         no_extension = route_of(with_dummy_branch_removed())
-        self.assertNotIn(UNKNOWN_LEGS, get_compatible_task_subtypes(no_extension))
+        self.assertIn(UNKNOWN_LEGS, get_compatible_task_subtypes(no_extension))
+        # A half-built route (a segment not yet connected to the next) is not compatible until it is connected
+        half_built = route_of(with_properties(UNKNOWN_LEGS_ROUTE, "TP2", startsNewSegment=True))
+        self.assertNotIn(UNKNOWN_LEGS, get_compatible_task_subtypes(half_built))
         self.assertIn(
-            "Unknown legs requires at least one extension waypoint after each unknown-leg point.",
-            get_blocking_reasons(extract_route_primitives(no_extension), UNKNOWN_LEGS, no_extension),
+            "Unknown legs requires every segment except the last to be connected to the next by an unknown leg. "
+            "Click on the segment where the pilot leaves it.",
+            get_blocking_reasons(extract_route_primitives(half_built), UNKNOWN_LEGS, half_built),
         )
 
     def test_a_count_failure_is_not_reported_a_second_time_as_a_wrong_order(self):
@@ -664,7 +669,8 @@ class TestRequirementKeysSharedWithTheRouteEditor(TestCase):
         "route_waypoints",
         "takeoff_gate",
         "unknown_leg",
-        "unknown_leg_extension",
+        "unknown_leg_connection",
+        "chained_unknown_leg",
     }
     FIXTURE_LOCATIONS = (
         Path(__file__).resolve().parents[3] / "react_vite/src/features/route-editor/routeRequirementKeys.json",
@@ -741,7 +747,7 @@ class TestGuideFieldsOfTheRegistry(TestCase):
         }
         self.assertEqual(optional[CURVE_NAVIGATION_TIME_ESTIMATION], {"hidden_gate"})
         self.assertEqual(optional[CONTRACT_NAVIGATION_TIME_CONTROLS], {"observation_photo"})
-        self.assertEqual(optional[UNKNOWN_LEGS], {"hidden_gate", "observation_photo"})
+        self.assertEqual(optional[UNKNOWN_LEGS], {"hidden_gate", "observation_photo", "chained_unknown_leg"})
         self.assertEqual(optional[TURNPOINT_HUNT], {"observation_photo"})
         self.assertEqual(optional[LIMITED_FUEL_TURNPOINT_HUNT], {"observation_photo"})
         self.assertEqual(optional[DURATION], {"takeoff_gate", "landing_gate"})

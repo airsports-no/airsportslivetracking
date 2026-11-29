@@ -387,7 +387,8 @@ class TaskTypeDefinition:
 
     @property
     def extension_waypoints(self) -> bool:
-        """Unknown-leg points are followed by extension waypoints (dummy branch waypoints)."""
+        """The route is drawn as segments connected by unknown legs: the rest of a segment after its unknown-leg point is
+        stored as extension waypoints (dummy branch waypoints), of which there may be none."""
         return self.has_unknown_legs
 
     @property
@@ -786,13 +787,16 @@ _DEFINITIONS = (
             rr.RouteRequirement(
                 "route_waypoints",
                 rr.ROUTE_WAYPOINT,
-                "Route waypoints (SP, trigger segment, FP)",
+                "Draw the segments the contestants see (SP first, FP last)",
                 minimum=3,
-                message="Unknown legs requires at least a start point, one trigger segment, and a finish point.",
+                message="Unknown legs requires at least a start point, one segment to leave, and a finish point.",
                 tool=rr.TOOL_ROUTE_WAYPOINT,
                 help=(
-                    "Use the Route waypoint tool. Click the map to place the true route: SP first, at least one "
-                    "waypoint that will become an unknown-leg point, and FP last. You need at least three waypoints."
+                    "Use the Route waypoint tool. Draw the segments the contestants see: the first starts at SP, the "
+                    "last ends at FP, and a segment can have straight and curved legs. Click Start a new segment when "
+                    "one is done, then click where the next one begins; there is no leg between two segments. Draw each "
+                    "segment except the last on past the place where the pilot leaves it: the pilot only knows that "
+                    "the unknown-leg point is somewhere along the segment."
                 ),
             ),
             rr.forbidden(
@@ -806,27 +810,42 @@ _DEFINITIONS = (
             ),
             rr.present(
                 rr.NAMED_UNKNOWN_LEG,
-                "Unknown-leg points",
+                "Connect the segments with unknown legs",
                 key=rr.UNKNOWN_LEG,
                 tool=rr.TOOL_UNKNOWN_LEG_POINT,
+                message="Connect the segments: click on a segment where the pilot leaves it.",
                 help=(
-                    "Click a route waypoint between SP and FP on the map to make it an unknown-leg point. You then "
-                    "place its extension waypoints."
+                    "Connect the segments with unknown legs. For each segment except the last, click on the segment "
+                    "where the pilot leaves it: from just after the last regular gate to the end of the drawn segment. "
+                    "That is the unknown-leg point, and the unknown leg runs from it to the start of the next segment. "
+                    "The rest of the segment after the point stays on the map, so the contestants cannot see where the "
+                    "point is."
                 ),
             ),
             rr.forbidden(
-                rr.UNKNOWN_LEG_WITHOUT_EXTENSION,
-                "Unknown-leg points without an extension waypoint",
-                key="unknown_leg_extension",
+                rr.UNCONNECTED_SEGMENT_BREAK,
+                "Segments not connected by an unknown leg",
+                key="unknown_leg_connection",
                 depends_on=("route_waypoints",),
-                message="Unknown legs requires at least one extension waypoint after each unknown-leg point.",
-                tool=rr.TOOL_EXTENSION_WAYPOINT,
+                message=(
+                    "Unknown legs requires every segment except the last to be connected to the next by an unknown "
+                    "leg. Click on the segment where the pilot leaves it."
+                ),
+                tool=rr.TOOL_UNKNOWN_LEG_POINT,
+                help="Click on each segment that is not connected yet, where the pilot leaves it.",
+            ),
+            rr.optional(
+                rr.CHAINED_UNKNOWN_LEG,
+                "Further unknown-leg points",
+                key="chained_unknown_leg",
+                tool=rr.TOOL_CHAINED_UNKNOWN_LEG_POINT,
                 help=(
-                    "Every unknown-leg point needs at least one extension waypoint after it. Click an amber "
-                    "unknown-leg point, then click the map for each extension waypoint."
+                    "Optional. For two unknown legs in a row, click on an unknown leg (dashed) to add a further "
+                    "unknown-leg point. Nothing is drawn there for the contestants: each leg has its own photo and "
+                    "course, and the pilot follows the new course after recognising the second photo."
                 ),
             ),
-            _optional_hidden_gates("Hidden gates are placed on the true route."),
+            _optional_hidden_gates("Hidden gates are placed on the segments and on the unknown legs."),
             _optional_photos("A photo is extra evidence for scoring."),
         ),
         scoring_model=SCORING_QUALITY,
