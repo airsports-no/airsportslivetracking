@@ -59,6 +59,17 @@ export default defineTutorial({
   subtitle: "Draw the segments, connect them with unknown legs, make the task, and see what the contestants get.",
   series: "Route creation",
   next: "",
+  description:
+    "How to set up task 2.A5, navigation with unknown legs, from an empty map to a flown task. You draw the segments the " +
+    "contestants see, connect them with unknown legs, and place a hidden gate. Then you see what the contestants get: the " +
+    "flight order with its navigation map and the photos of the unknown-leg points, and the live map with and without the " +
+    "secret elements.",
+  links: [
+    { label: "Route editor", url: "/routeeditor/" },
+    { label: "Task guide, 2.A5 navigation with unknown legs", url: "airsports.no/docs/11_CIMA_Task_Guide" },
+    { label: "Routes and tasks", url: "airsports.no/docs/04_Route_Creation_and_Tasks" },
+    { label: "The live map", url: "airsports.no/docs/15_Live_Map" },
+  ],
   // What the tutorial creates, deleted before every recording so the replay does not find two of them. The fictional pilots
   // are not listed: tutorial_flights replaces its own pilots of a task by itself, and removes those of deleted tasks.
   cleanUp: {

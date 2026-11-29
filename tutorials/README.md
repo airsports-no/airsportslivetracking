@@ -75,7 +75,8 @@ the site answers and that the saved login is still valid. Output is in `out/`:
 | `<name>-picture.mp4`, `-voice.wav`, `-music.wav` | picture, voice and music separately, all from 0:00 (`--final`) |
 | `<name>-resolve.fcpxml` | DaVinci Resolve timeline: picture, every sentence as its own clip, music, markers (`--final`) |
 | `<name>.srt` | the narration as subtitles, at most two lines at a time |
-| `<name>-youtube.txt` | a description to paste into YouTube: title, the chapter list, links |
+| `<name>-title.txt` | the video's title for the upload (`videoTitle` in the script, otherwise the title with the series and the product's name) |
+| `<name>-description.txt` | the description to paste: the script's `description`, the chapter list, the script's `links` (pages of the application and the documentation the video is about), and where to go from here |
 | `<name>-chapters.txt` | the chapter list alone, in the form YouTube reads (first at 0:00, each at least ten seconds: a shorter chapter of the video joins the one before it, and the render says so) |
 
 ## Checking that the tutorials still work
@@ -645,7 +646,7 @@ Run in `tutorials/` as `npm run <command> -- <arguments>`.
 | `live -- <name> [startPath] [--paused]` | single-pass recording of frames and timeline while you click |
 | `record -- <name> [--headed] [--from "<chapter>"]` | replay the script headlessly and record the screen; clean-up first, then the voice |
 | `narrate -- <name>` | make the voice for new or changed lines |
-| `youtube -- <name>` | write `out/<name>-youtube.txt` and `-chapters.txt` from the recording, without rendering |
+| `youtube -- <name>` | write the upload files (`out/<name>-title.txt`, `-description.txt`, `-chapters.txt`) from the recording and the script, without rendering |
 | `render -- <name> [--draft] [--clean-picture] [--no-captions]` | the video (and stems, subtitles, chapters, Resolve timeline) from the last recording |
 | `timing -- <name> [--port n]` | the timing editor, http://localhost:3100 |
 | `steps -- <name> [--lint]` | list the steps with their names and video times (a tied line with where each of its actions is seen); `--lint` prints only the warnings about narration and picture |

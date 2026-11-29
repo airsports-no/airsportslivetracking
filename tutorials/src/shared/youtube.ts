@@ -62,17 +62,55 @@ export const youtubeChapters = (marks: ChapterMark[], durationMs: number, introd
 export const chapterLines = (chapters: ChapterMark[]): string[] =>
   chapters.map((chapter) => `${youtubeTime(chapter.t)} ${chapter.title}`);
 
-export type YoutubeDescriptionInput = {
-  title: string;
-  subtitle?: string;
-  series?: string;
-  chapters: ChapterMark[];
-  links: { label: string; value: string }[];
+export const YOUTUBE_TITLE_MAX = 100;
+
+/** The title for the upload: the one the script gives, otherwise "<title> | <series or the product's name>". */
+export const uploadTitle = (input: { title: string; series?: string; videoTitle?: string }, product: string): string =>
+  (input.videoTitle ?? `${input.title} | ${input.series ? `${input.series}, ${product}` : product}`).trim();
+
+/** An address for a description: a path of the application ("/routeeditor/") or a whole address, always https. */
+export const uploadAddress = (url: string, appHost: string): string => {
+  const value = url.trim();
+  if (value.startsWith("/")) return `https://${appHost}${value}`;
+  return /^https?:\/\//.test(value) ? value : `https://${value}`;
 };
 
-/** The description to paste into YouTube: what the video is, the chapters, where to go from here. Plain text. */
-export const youtubeDescription = ({ title, subtitle, series, chapters, links }: YoutubeDescriptionInput): string => {
-  const head = [series ? `${series}: ${title}` : title, subtitle].filter(Boolean).join("\n");
-  const where = links.map((link) => `${link.label}: ${/^https?:\/\//.test(link.value) ? link.value : `https://${link.value}`}`);
-  return [head, "", "Chapters", ...chapterLines(chapters), "", ...where, ""].join("\n");
+/** What is wrong with an address that would go into a public description; null when it is fine. */
+export const addressProblem = (address: string, allowedHosts: string[]): string | null => {
+  let host: string;
+  try {
+    host = new URL(address).hostname;
+  } catch {
+    return `"${address}" is not an address`;
+  }
+  if (address.startsWith("http://")) return `${address} is not https`;
+  if (!allowedHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
+    return `${address} is not on ${allowedHosts.join(" or ")} (a local or test address must not go into a public description)`;
+  }
+  return null;
+};
+
+export type UploadLink = { label: string; url: string };
+
+export type YoutubeDescriptionInput = {
+  /** What the viewer will learn: the script's description, or its subtitle. */
+  text: string;
+  chapters: ChapterMark[];
+  /** The pages the video is about. */
+  links: UploadLink[];
+  /** Where to go from here, the same for every video. */
+  general: UploadLink[];
+  product: string;
+};
+
+/** The description to paste into YouTube: what the video is, the chapters, the pages it is about, where to go next. */
+export const youtubeDescription = ({ text, chapters, links, general, product }: YoutubeDescriptionInput): string => {
+  const block = (heading: string, rows: UploadLink[]) => (rows.length ? [heading, ...rows.map((row) => `${row.label}: ${row.url}`), ""] : []);
+  return [
+    text.trim(),
+    "",
+    ...(chapters.length ? ["Chapters", ...chapterLines(chapters), ""] : []),
+    ...block("In this video", links),
+    ...block(product, general),
+  ].join("\n");
 };

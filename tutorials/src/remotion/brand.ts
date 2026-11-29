@@ -1,6 +1,8 @@
 // The look every tutorial shares: title screen, logo, colours and the end screen's information. Change it here.
 
 const site = "airsports.no";
+// The web application, where a link to a page of it points
+const app = "app.airsports.no";
 
 export const brand = {
   name: "Air Sports Live Tracking",
@@ -8,6 +10,7 @@ export const brand = {
   // so that a pilot who is only curious lands on something that explains. The end screen of a tutorial and the closing
   // card of an advertisement both show it.
   site,
+  app,
   // The white wordmark from the site's header (src/static/img/airsports_live_tracking_white.png), for dark backgrounds
   wordmark: "brand/wordmark.png",
   wordmarkAspect: 1600 / 288,
@@ -36,7 +39,7 @@ export const brand = {
   // The end screen: where to go from here
   endScreen: {
     links: [
-      { label: "Get started", value: "app.airsports.no" },
+      { label: "Get started", value: app },
       { label: "Organiser guide", value: `${site}/docs/03_Contest_Manager_Guide` },
       { label: "Pilot guide", value: `${site}/docs/02_Contestant_Guide` },
       { label: "More tutorials", value: `${site}/tutorials` },

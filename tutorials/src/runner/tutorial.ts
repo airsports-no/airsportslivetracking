@@ -139,6 +139,15 @@ export type Tutorial = {
   series?: string;
   // The title of the tutorial to watch next, on the end screen
   next?: string;
+  // For the upload (out/<name>-description.txt): what the viewer will learn, in two to four plain sentences. Without it
+  // the subtitle is used
+  description?: string;
+  // The pages of the web application and of the documentation that the video is about, listed in the description. A
+  // url that starts with "/" is a page of the application (https://app.airsports.no); otherwise give the whole address
+  links?: { label: string; url: string }[];
+  // The video's title for the upload (out/<name>-title.txt) when it should differ from "<title> | <series>"; YouTube
+  // allows 100 characters
+  videoTitle?: string;
   // Background music: the brand's track by default (src/remotion/brand.ts), false for none, or a file in public/
   music?: false | string;
   cleanUp?: CleanUp;

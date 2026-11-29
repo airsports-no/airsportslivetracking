@@ -78,14 +78,24 @@ hand: every recording then starts from the same state.
    (look at the frames: usually the reviewer, but it can be a result the edit does not model, such as a dialog that
    opens after an untied click: tie that click) or "not checkable" (an untied line: check against the frames). Do not
    iterate until the reviewer is silent: repeated runs on the same picture give different mismatch findings.
-8. **Hand over the upload files with the video.** Every render of a tutorial writes `out/<name>-youtube.txt` (a
-   description to paste into YouTube: title, the chapter list, links) and `out/<name>-chapters.txt` (the list alone);
-   `npm run youtube -- <name>` writes them without rendering. They are part of every tutorial you deliver: name them in
-   the report next to the video. YouTube shows chapters only when the first is at 0:00, there are at least three and
-   each lasts at least ten seconds, and it ignores a list that breaks a rule without saying so. The tool keeps the
-   list valid by joining a shorter chapter to the one before it and prints what it joined: when that hides a chapter
-   a viewer would want to jump to, make the chapter longer or fold it into its neighbour in the script, so the
-   video's own chapter banners and the list agree.
+8. **Hand over the upload files with the video.** They are part of every tutorial you deliver; name them in the
+   report next to the video. Every render writes them, and `npm run youtube -- <name>` writes them without rendering:
+   - `out/<name>-title.txt`: the video's title.
+   - `out/<name>-description.txt`: the description to paste, made of the script's `description`, the chapter list, the
+     script's `links`, and the links every video shares.
+   - `out/<name>-chapters.txt`: the chapter list alone.
+   So every script states, beside `title`, `subtitle` and `series`: a `description` (what the viewer will learn, two
+   to four plain sentences in the narration's voice, no sales talk) and `links` to the pages the video is about: the
+   pages of the application it shows (a `url` starting with "/" is a page of the application, for example
+   `/routeeditor/`; never a page that needs an id of the seeded data) and the documentation pages that cover the same
+   ground (`airsports.no/docs/...`: check that the page exists). Set `videoTitle` only when the default title is over
+   100 characters or reads badly. The tool refuses nothing but warns: about a missing description or links, a title
+   that is too long, and any address that is not https on the product's own sites (a local address must never reach a
+   public description). Fetch every link once before you report; a description with a dead link is worse than none.
+   YouTube shows chapters only when the first is at 0:00, there are at least three and each lasts at least ten
+   seconds, and it ignores a list that breaks a rule without saying so. The tool keeps the list valid by joining a
+   shorter chapter to the one before it and says what it joined: when that hides a chapter a viewer would want to jump
+   to, make the chapter longer or fold it into its neighbour in the script, so the video's banners and the list agree.
 9. **Report** to the owner: the draft's path and length, the chapter list, the listening review's summary and what you could
    not check, and every place where the website misbehaved for you. Do not render `--final` until they have seen the
    draft.

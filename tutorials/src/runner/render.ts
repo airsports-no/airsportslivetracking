@@ -6,7 +6,7 @@ import { computeEdit } from "../shared/edit";
 import { formatLint, lintEdit } from "../shared/lint";
 import { compositionId, INTRO_MS, OUTRO_MS, TRANSITION_MS } from "../shared/layout";
 import { brand } from "../remotion/brand";
-import { writeYoutubeFiles } from "./youtube-files";
+import { writeUploadFiles } from "./youtube-files";
 import { OUT_DIR, ROOT, tutorialName } from "./config";
 import { loadTiming, loadTimeline, narrate } from "./narrate";
 import { buildVoiceStemWav, writeResolveFcpxml } from "./resolve";
@@ -22,8 +22,9 @@ import { buildVoiceStemWav, writeResolveFcpxml } from "./resolve";
 // out/<tutorial>-music.wav        the music alone, already ducked under the voice
 // out/<tutorial>.srt              the narration as subtitles
 // out/<tutorial>-resolve.fcpxml   ready-to-import DaVinci Resolve timeline (picture + individual voice clips + music + markers)
-// out/<tutorial>-chapters.txt     the chapters, in the form YouTube reads from a description
-// out/<tutorial>-youtube.txt      a description to paste into YouTube, with the chapters in it
+// out/<tutorial>-title.txt        the video's title for the upload
+// out/<tutorial>-description.txt  the description to paste: text, chapters, the pages it is about, where to go next
+// out/<tutorial>-chapters.txt     the chapters alone, in the form YouTube reads from a description
 
 const args = process.argv.slice(2);
 const draft = args.includes("--draft");
@@ -183,8 +184,8 @@ const srt = edit.narration
   .join("\n");
 writeFileSync(path.join(OUT_DIR, `${name}.srt`), srt);
 
-// For the upload to YouTube: the chapter list and a description to paste (youtube-files.ts)
-writeYoutubeFiles(name, timeline, edit);
+// For the upload: the title, the description to paste and the chapter list (youtube-files.ts)
+await writeUploadFiles(name, timeline, edit);
 if (draft) {
   console.log(`Rendered draft preview ${video} and ${name}.srt`);
 } else {

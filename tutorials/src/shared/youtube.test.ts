@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterLines, youtubeChapters, youtubeDescription, youtubeTime } from "./youtube";
+import { addressProblem, chapterLines, uploadAddress, uploadTitle, youtubeChapters, youtubeDescription, youtubeTime } from "./youtube";
 
 const marks = (...pairs: [number, string][]) => pairs.map(([seconds, title]) => ({ t: seconds * 1000, title }));
 
@@ -54,27 +54,55 @@ test("fewer than three chapters is reported, because YouTube then shows none", (
   assert.match(result.problem ?? "", /at least ten seconds/);
 });
 
-test("the description has the title, the chapters and the links as addresses", () => {
+test("the upload title is the script's own, or the title with the series and the product", () => {
+  assert.equal(uploadTitle({ title: "Task 2.A5 Navigation with unknown legs", series: "Route creation" }, "Air Sports Live Tracking"), "Task 2.A5 Navigation with unknown legs | Route creation, Air Sports Live Tracking");
+  assert.equal(uploadTitle({ title: "Finding your way around" }, "Air Sports Live Tracking"), "Finding your way around | Air Sports Live Tracking");
+  assert.equal(uploadTitle({ title: "x", videoTitle: " How to build a 2.A5 route " }, "P"), "How to build a 2.A5 route");
+});
+
+test("a path is a page of the application, anything else a whole address, always https", () => {
+  assert.equal(uploadAddress("/routeeditor/", "app.airsports.no"), "https://app.airsports.no/routeeditor/");
+  assert.equal(uploadAddress("airsports.no/docs/11_CIMA_Task_Guide", "app.airsports.no"), "https://airsports.no/docs/11_CIMA_Task_Guide");
+  assert.equal(uploadAddress("https://airsports.no/faq", "app.airsports.no"), "https://airsports.no/faq");
+});
+
+test("a local, plain http or foreign address is not accepted for a public description", () => {
+  const hosts = ["airsports.no"];
+  assert.equal(addressProblem("https://app.airsports.no/routeeditor/", hosts), null);
+  assert.equal(addressProblem("https://airsports.no/docs/x", hosts), null);
+  assert.match(addressProblem("http://localhost:8002/routeeditor/", hosts) ?? "", /not https/);
+  assert.match(addressProblem("https://localhost:8002/routeeditor/", hosts) ?? "", /local or test address/);
+  assert.match(addressProblem("https://notairsports.no/x", hosts) ?? "", /is not on airsports.no/);
+});
+
+test("the description has what the video teaches, the chapters, its pages and where to go next", () => {
   const text = youtubeDescription({
-    title: "Task 2.A5 Navigation with unknown legs",
-    subtitle: "How to build the route.",
-    series: "Route creation",
+    text: "How to build the route for task 2.A5.",
     chapters: marks([0, "Introduction"], [20, "The guide"]),
-    links: [{ label: "More tutorials", value: "airsports.no/tutorials" }, { label: "Site", value: "https://airsports.no" }],
+    links: [{ label: "Route editor", url: "https://app.airsports.no/routeeditor/" }],
+    general: [{ label: "More tutorials", url: "https://airsports.no/tutorials" }],
+    product: "Air Sports Live Tracking",
   });
   assert.equal(
     text,
     [
-      "Route creation: Task 2.A5 Navigation with unknown legs",
-      "How to build the route.",
+      "How to build the route for task 2.A5.",
       "",
       "Chapters",
       "0:00 Introduction",
       "0:20 The guide",
       "",
+      "In this video",
+      "Route editor: https://app.airsports.no/routeeditor/",
+      "",
+      "Air Sports Live Tracking",
       "More tutorials: https://airsports.no/tutorials",
-      "Site: https://airsports.no",
       "",
     ].join("\n"),
   );
+});
+
+test("a description without chapters or links of its own leaves those blocks out", () => {
+  const text = youtubeDescription({ text: "Short.", chapters: [], links: [], general: [{ label: "Site", url: "https://airsports.no" }], product: "P" });
+  assert.equal(text, ["Short.", "", "P", "Site: https://airsports.no", ""].join("\n"));
 });

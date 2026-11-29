@@ -19,6 +19,16 @@ export default defineTutorial({
   subtitle: "Build the route, make the task, and see what the pilot declares, the flight order and the flight.",
   series: "Route creation",
   next: "",
+  description:
+    "How to set up task 2.A3, contract navigation with time controls. You build the route with its three fixed points and " +
+    "the free turn points the pilots choose from, and make the task. Then you see the pilot's side: the declaration of " +
+    "points and time, the flight order made from it, and the flight on the live map with its score.",
+  links: [
+    { label: "Route editor", url: "/routeeditor/" },
+    { label: "Task guide, 2.A3 contract navigation", url: "airsports.no/docs/11_CIMA_Task_Guide" },
+    { label: "Register for a navigation task", url: "airsports.no/docs/16_Register_for_a_Navigation_Task" },
+    { label: "The live map", url: "airsports.no/docs/15_Live_Map" },
+  ],
   // What the tutorial creates, deleted before every recording. The fictional pilots are replaced by tutorial_flights itself.
   cleanUp: {
     routes: [ROUTE],
