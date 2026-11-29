@@ -3,6 +3,7 @@ import L from 'leaflet';
 import type { NavigationTask, Waypoint, Contestant, RouteData, NavigationTaskCatalogueTarget, Scorecard } from '../../types';
 import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, routeLinePoints } from './routeSelection';
 import './WaypointLabel.css';
+import { textLabel } from './textLabel';
 
 function formatTime(dt: Date): string {
   const hh = String(dt.getHours()).padStart(2, '0');
@@ -68,7 +69,7 @@ function renderWaypointLabels(
             icon: emptyIcon, // Use a completely transparent icon
         }).addTo(map);
 
-        marker.bindTooltip(label, tooltipOptions);
+        marker.bindTooltip(textLabel(label), tooltipOptions);
 
         layers.push(marker);
     });
@@ -418,7 +419,7 @@ function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarg
     }
 
     if (kind !== 'catalogue_turnpoint' || options.labelCatalogueTurnpoints || options.availablePoints) {
-      (layer as any).bindTooltip(target.name, {
+      (layer as any).bindTooltip(textLabel(target.name), {
         permanent: true,
         direction: 'right',
         offset: [8, 0],
