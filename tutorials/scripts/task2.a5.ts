@@ -4,22 +4,41 @@ import { defineTutorial } from "../src/runner/tutorial";
 const ROUTE = "Task 2.A5 Unknown legs";
 const CONTEST = "Starmoen Training Day";
 
-// The route, as latitude and longitude near Hamar. Five backbone waypoints and the finish, legs of about 5 km and turns of
-// 70 to 85 degrees (sharper turns make the editor warn). E1 and E2 are the extension waypoints of the two unknown-leg
-// points (TP1 and TP3), HG1 and HG2 the middles of the legs after them. All of it is below the toolbar and the banner that
-// cover the top of the map, at zoom 12 around VIEW. (The hidden gates are on the legs the contestants' map leaves out: a
-// hidden gate on a leg that is drawn shows up on the flight order's map, see the findings in the report.)
-const VIEW = [60.8225, 11.2811, 12] as const;
-const SP = [60.8, 11.15] as const;
-const TP1 = [60.7775, 11.2298] as const;
-const TP2 = [60.8064, 11.3004] as const;
-const TP3 = [60.8472, 11.2614] as const;
-const TP4 = [60.8697, 11.3413] as const;
-const FP = [60.8408, 11.4121] as const;
-const E1 = [60.7503, 11.2621] as const;
-const E2 = [60.8629, 11.2055] as const;
-const HG1 = [60.792, 11.2651] as const;
-const HG2 = [60.8584, 11.3014] as const;
+// The route, as latitude and longitude near Hamar (computed, not guessed: see the notes beside each group).
+//
+// Backbone, in the order it is clicked: SP, TP1, TP2, TP3, TP4, X, FP. TP1 and TP3 become unknown-leg points, and the leg
+// TP4 to X is a curve (clicked with "Add Curved Leg" on) that carries a third unknown-leg point, U. When U is put on the
+// curve, X turns into its first extension waypoint and the real route runs on from U to FP.
+// Legs 5.5 to 8 km, turns of 60 to 76 degrees: the editor does not warn about turns or short legs.
+// Everything is below the toolbar and the banner at zoom 12 around VIEW (the map snaps to whole zoom levels).
+const VIEW = [60.846, 11.396, 12] as const;
+const ZOOM = VIEW[2];
+const SP = [60.78, 11.14] as const;
+const TP1 = [60.80148, 11.26126] as const;
+const TP2 = [60.85523, 11.25161] as const;
+const TP3 = [60.87671, 11.37315] as const;
+const TP4 = [60.84489, 11.45093] as const;
+const X = [60.83854, 11.59802] as const;
+const FP = [60.8077, 11.5426] as const;
+// The extension waypoints are on the continuation of the leg into the unknown-leg point (the great circle's final bearing
+// there), 4 km from it. E1C is clicked 4 screen pixels beside that line: the editor puts it exactly on it.
+const E1C = [60.81307, 11.3311] as const;
+// E2 is first placed clearly off the line (35 degrees to the right of it) and then moved onto it.
+const E2_WRONG = [60.86731, 11.44449] as const;
+const E2 = [60.88893, 11.44268] as const;
+// The unknown-leg point on the curve TP4 to X, in the middle of it
+const U = [60.85642, 11.52511] as const;
+// Hidden gates in the middle of the legs after the first two unknown-leg points, which the contestants' map leaves out (a
+// hidden gate on a leg that IS drawn on today's flight order shows up there as "Secret n"; see the findings in the report)
+const HG1 = [60.82835, 11.25644] as const;
+const HG2 = [60.8608, 11.41206] as const;
+
+// Where a point is on the screen at the zoom, in pixels (web mercator), for a drag
+const pixels = (lat: number, lng: number, zoom: number): [number, number] => {
+  const scale = 256 * 2 ** zoom;
+  const sine = Math.sin((lat * Math.PI) / 180);
+  return [(scale * (lng + 180)) / 360, scale * (0.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI))];
+};
 
 // Makes the flight order of one contestant the way the website does (the "generate" button posts to the same address) and
 // waits for the worker to finish it. Takes some ten to twenty seconds: hide it.
@@ -86,6 +105,12 @@ export default defineTutorial({
     await map.click(...TP2);
     await map.click(...TP3);
     await map.click(...TP4);
+    await say("For a curved leg, tick Add Curved Leg before you click its end. The last leg will carry an unknown-leg point later.", {
+      wait: false,
+    });
+    await page.getByRole("checkbox", { name: "Add Curved Leg" }).check();
+    await map.click(...X);
+    await page.getByRole("checkbox", { name: "Add Curved Leg" }).uncheck();
     await map.click(...FP);
     await say("When the backbone is complete, press Done, next step.", { wait: false });
     await page.locator('[data-step="route_waypoint"]').getByRole("button", { name: "Done, next step" }).click();
@@ -97,19 +122,72 @@ export default defineTutorial({
       { wait: false },
     );
     await map.click(...TP1);
-    await say("The point turns amber. Select it, then click the map to place its extension waypoint.", { wait: false });
-    await map.click(...TP1);
-    await map.click(...E1);
-    await say("The extension waypoints are drawn on the contestants' map. The unknown leg itself is not.", {
+    await say(
+      "Then place its extension waypoint. The contestants' line carries straight on through the point, so the extension must continue the leg without a bend.",
+      { wait: false },
+    );
+    await overlay("The faint amber line is the leg carried straight on.\nClick close to it, and the waypoint lands exactly on it.", {
+      title: "No bend",
+      position: "top-right",
+      durationMs: 6000,
+    });
+    camera("wide");
+    await pause(3500);
+    await map.click(...E1C);
+    camera("auto");
+    await say("The line now runs through the point without a change of direction, so nothing shows the contestants where it is.", {
       wait: false,
     });
+    await pause(2500);
+    await say("The extension waypoints are drawn on the contestants' map. The unknown leg itself is not.", { wait: false });
     await page.getByTestId("map-mode-banner").getByRole("button", { name: "Done, next step" }).click();
-    await say("For a second unknown-leg point, open the guide again and add one more.", { wait: false });
-    await page.getByRole("button", { name: "Task Wizard" }).click();
+
+    // ── Phase: A bend gives the point away ──
+    await chapter("A bend gives it away");
+    await say(
+      "Add a second unknown-leg point. This time I place the extension well off the line, to show what a bend does.",
+      { wait: false },
+    );
     await page.locator('[data-step="unknown_leg_point"]').getByRole("button", { name: "Add more" }).click();
     await map.click(...TP3);
-    await map.click(...TP3);
-    await map.click(...E2);
+    await map.click(...E2_WRONG);
+    await say(
+      "The point gets a red ring and the size of the bend. A bend shows the contestants where the point is.",
+      { wait: false },
+    );
+    await highlight(page.locator('div[title^="Contestants can see where the line bends"]').first(), { label: "The line bends here", durationMs: 3500 });
+    await say("The guide warns too. You can still save, but it is better to fix it.", { wait: false });
+    await highlight(page.locator('[data-step="extension_waypoint"]').getByRole("alert"), { durationMs: 3500 });
+    await page.getByTestId("map-mode-banner").getByRole("button", { name: "Done, next step" }).click();
+    await say("Drag the extension waypoint back onto the continuation of the leg.", { wait: false });
+    const from = pixels(...E2_WRONG, ZOOM);
+    const to = pixels(...E2, ZOOM);
+    await map.drag(
+      [
+        [0, 0, 0],
+        [(to[0] - from[0]) / 2, (to[1] - from[1]) / 2, 400],
+        [to[0] - from[0], to[1] - from[1], 400],
+      ],
+      { at: [...E2_WRONG], zoom: ZOOM },
+    );
+    await say("The ring and the warning are gone.", { wait: false });
+    await pause(2500);
+
+    // ── Phase: A point on a curve ──
+    await chapter("A point on a curve");
+    await say(
+      "An unknown-leg point can lie on a curve. The last leg of this route is curved. Add one more point, and click the curve where it should be.",
+      { wait: false },
+    );
+    await page.locator('[data-step="unknown_leg_point"]').getByRole("button", { name: "Add more" }).click();
+    await map.click(...U);
+    await say(
+      "The curve is cut in two with its shape kept. The first part is the true leg to the point, and the second part is the extension.",
+      { wait: false },
+    );
+    await pause(4000);
+    await say("The line sweeps through the point with no change of direction at all.", { wait: false });
+    await pause(2500);
     await page.getByTestId("map-mode-banner").getByRole("button", { name: "Done, next step" }).click();
 
     // ── Phase: Hidden gates ──
@@ -163,6 +241,8 @@ export default defineTutorial({
     );
     await highlight(page.getByRole("checkbox", { name: /Display secrets/ }), { durationMs: 3000 });
     await page.getByRole("button", { name: "Create navigation task" }).click();
+    await say("The editor warns about the corridor width at the curve. Only the air navigation race uses a corridor, so continue.");
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.waitForURL(/\/mission-dashboard\/\d+\/task\/\d+/);
 
     // ── Hidden from the video: a field of fictional pilots, and the real flight order of the first ──
@@ -176,6 +256,9 @@ export default defineTutorial({
       CONTEST,
       "--flights",
       "2",
+      // "clean": the generator's random errors cannot be made on the points of a curved leg (see the findings in the report)
+      "--recipe",
+      "clean",
       "--json",
     ]);
     await generateFlightOrder(page, flown.task.id, flown.contestants[0].id);
@@ -191,15 +274,10 @@ export default defineTutorial({
     await showPdf(flown.contestants[0].flight_order_path, { pages: [4], width: "page" });
     await say("Page four is the navigation map. The contestants navigate by it during the flight.", { wait: false });
     await pause(1200);
-    // The route lies between 0.3 and 0.7 of the page's height, and a band as wide as the map is 0.37 of the page tall in a 16:9
-    // window: the width is what makes the route fill the frame
-    await zoomPdf(4, { y: 0.315, height: 0.37, x: 0.035, width: 0.93 });
-    await say(
-      "It shows the route up to each unknown-leg point, then its extension waypoints. The legs that follow an unknown-leg point are left out.",
-    );
-    // The map alone for a moment, without the caption over its lower edge
+    await zoomPdf(4, { y: 0.34, height: 0.28, x: 0.14, width: 0.7 });
+    await say("The line passes each unknown-leg point without a bend, and goes on to its extension. Nothing shows where the points are.");
+    await say("The legs that follow an unknown-leg point are left out, and the last point lies on the curve.");
     await pause(2500);
-    // Small enough for the photos to fit in the window
     await showPdf(flown.contestants[0].flight_order_path, { pages: [5], width: 0.62 });
     await say(
       "Next come the photos of the unknown-leg points, mixed in with decoy photos, so the contestants cannot tell which are real. The number on a photo is the course to fly from that point.",
@@ -210,12 +288,10 @@ export default defineTutorial({
       durationMs: 7000,
     });
     await say("In photo management you can replace these satellite pictures with real aerial photos.");
-    // A still moment between the line and the hidden part: a line spoken right at the cut would be cut with it
     await pause(600);
 
     // ── Phase: Live map with the secrets ──
     await chapter("Live map");
-    // The page loads and the replay starts in a part that is cut: the video does not show a blank page
     await startHidden();
     await page.goto(`${flown.replay_path}&speed=12`);
     await page.locator(".leaflet-container").waitFor();
@@ -237,7 +313,6 @@ export default defineTutorial({
     });
     await page.getByRole("button", { name: "Map settings" }).click();
     await page.getByRole("checkbox", { name: /^Secret gates/ }).uncheck();
-    // Close the menu: it covers the ranking
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await pause(1000);
     await say(
