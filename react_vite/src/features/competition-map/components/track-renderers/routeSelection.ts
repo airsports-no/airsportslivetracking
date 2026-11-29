@@ -188,6 +188,25 @@ export function getRenderedRoute(
   };
 }
 
+export const CONTRACT_NAVIGATION_SUBTYPE = 'contract_navigation_time_controls';
+
+/**
+ * True when the catalogue points are drawn as "available points, not a route" (2.A3, no contestant selected): the
+ * renderer then labels them and styles them apart from SP/MP/FP and from a declared route.
+ */
+export function isAvailablePointsView(taskSubtype: string | null | undefined, selectedContestantId: number | null): boolean {
+  return taskSubtype === CONTRACT_NAVIGATION_SUBTYPE && selectedContestantId === null;
+}
+
+function isDrawableCataloguePoint(target: NavigationTaskCatalogueTarget): boolean {
+  const kind = target.kind || 'catalogue_turnpoint';
+  const [lng, lat] = target.coordinates ?? [];
+  return kind === 'catalogue_turnpoint'
+    && !target.trigger_point_id
+    && !(target as { is_unknown_leg_trigger?: boolean }).is_unknown_leg_trigger
+    && Number.isFinite(lng) && Number.isFinite(lat);
+}
+
 export function getRenderedCatalogueTargets(
   taskCatalogueTargets: NavigationTaskCatalogueTarget[],
   route: RouteData,
@@ -198,10 +217,11 @@ export function getRenderedCatalogueTargets(
   taskSubtype: string | null = null,
 ): NavigationTaskCatalogueTarget[] {
   if (selectedContestantId === null) {
-    // 2.A3's general map shows only the three backbone waypoints: no freeway
-    // (catalogue) points until a contestant's declared route is selected.
-    if (taskSubtype === 'contract_navigation_time_controls') {
-      return [];
+    // 2.A3's general map shows the free (catalogue) turn points every pilot may choose from, as available points
+    // without legs (see isAvailablePointsView). Only the catalogue points: the catalogue is public, the other kinds
+    // (unknown-leg triggers, hidden gates, circle markers) are not part of it.
+    if (taskSubtype === CONTRACT_NAVIGATION_SUBTYPE) {
+      return taskCatalogueTargets.filter(isDrawableCataloguePoint);
     }
     return taskCatalogueTargets;
   }
