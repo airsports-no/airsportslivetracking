@@ -69,6 +69,7 @@ export const GUIDE_TOOL_KINDS: Record<RouteRequirementTool, BannerKind> = {
   takeoff_gate: 'takeoff',
   landing_gate: 'landing',
   unknown_leg_point: 'pick',
+  chained_unknown_leg_point: 'pick',
   extension_waypoint: 'points',
   curved_leg: 'guide',
 };

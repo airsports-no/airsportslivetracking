@@ -1,12 +1,13 @@
 """
-The bend of the line the contestants see at an unknown-leg point (task 2.A5).
+The bend of the segment the contestants see at an unknown-leg point (task 2.A5).
 
-The contestants' map does not stop at an unknown-leg point: the drawn line goes on along the point's extension waypoints,
-and the contestant has to recognise the feature in the photo to know where to turn. A visible bend in that line at the
-point gives the point away. The bend is the change of direction between the line arriving at the point and the line
-leaving it towards the first extension waypoint, each as the contestants see it: for a curved leg the direction of the
-curve at the point (its tangent), not of its chord. Zero means the drawn line passes straight, or smoothly, through the
-point.
+The contestants' map does not stop at an unknown-leg point: the drawn segment goes on along the point's extension
+waypoints, and the contestant has to recognise the feature in the photo to know where to turn. A visible bend in that
+segment at the point gives the point away. The bend is the change of direction between the segment arriving at the point
+and the segment leaving it towards the first extension waypoint, each as the contestants see it: for a curved leg the
+direction of the curve at the point (its tangent), not of its chord. Zero means the drawn segment passes straight, or
+smoothly, through the point. A point with no extension waypoint (the pilot leaves at the end of the drawn segment) has no
+outgoing direction, and a chained point (see chained_unknown_legs) lies on no drawn segment: the measure does not apply.
 
 A bend is a warning, never a failed requirement: the route is still valid for the task, and an organiser may want it.
 """
@@ -14,9 +15,9 @@ A bend is a warning, never a failed requirement: the route is still valid for th
 from dataclasses import dataclass
 
 from display.utilities.coordinate_utilities import bearing_difference, calculate_bearing
-from display.utilities.gate_definitions import UNKNOWN_LEG
+from display.utilities.gate_definitions import DUMMY, SECRETPOINT, UNKNOWN_LEG
 
-# Below this, the line counts as passing straight through the point. A point clicked by hand is never exactly on the line,
+# Below this, the segment counts as passing straight through the point. A point clicked by hand is never exactly on the line,
 # so some tolerance is needed. The flight orders print at 1:25,000 to 1:300,000 with a line about 1 mm wide (3 pt). A bend
 # of 2.5 degrees moves the end of a 1 NM extension sideways by 81 m: 0.4 mm on paper at 1:200,000, less than the width of
 # the line, so nobody sees it; 1.6 mm at 1:50,000 and 3.2 mm at 1:25,000, where it starts to show. In the editor at a zoom
@@ -27,22 +28,47 @@ UNKNOWN_LEG_BEND_TOLERANCE_DEGREES = 2.5
 
 UNKNOWN_LEG_BEND_WARNING_KEY = "unknown_leg_bend"
 
+# The property of a route waypoint (a GeoJSON feature of the stored route) that marks it as the first waypoint of a drawn
+# segment that is not yet connected to the one before it: there is no leg between the two. The route editor sets it while
+# a 2.A5 route is half built (the segments are drawn, the places where the pilot leaves them are not yet chosen) and
+# removes it when the segments are connected, so a finished route never has it.
+STARTS_NEW_SEGMENT_PROPERTY = "startsNewSegment"
+
+
+def chained_unknown_legs(editable_route) -> list[dict]:
+    """
+    The chained unknown-leg points of the route: those whose previous waypoint (hidden gates do not count) is an
+    unknown-leg point as well. The true route leaves the first for the second and then for the next segment, and the
+    pilot follows a second course after recognising the second photo. A chained point lies on no drawn segment, so it
+    has no extension waypoints and appears on the contestants' map in no form.
+    """
+    chained = []
+    previous_type = None
+    for waypoint in editable_route.get_ordered_track_waypoints():
+        point_type = waypoint.get("properties", {}).get("pointType")
+        if point_type in (SECRETPOINT, DUMMY):
+            continue
+        if point_type == UNKNOWN_LEG and previous_type == UNKNOWN_LEG:
+            chained.append(waypoint)
+        previous_type = point_type
+    return chained
+
 
 def unknown_leg_bend_message(point_name: str, bend_degrees: float) -> str:
     """What is wrong, why it matters and how to fix it, in the words the route editor uses as well."""
     return (
-        f'The line bends {bend_degrees:.0f} degrees at the unknown-leg point "{point_name}". Contestants can see where '
-        "the line bends, and that shows them where the point is. Move the first extension waypoint onto the "
+        f'The segment bends {bend_degrees:.0f} degrees at the unknown-leg point "{point_name}". Contestants can see '
+        "where the segment bends, and that shows them where the point is. Move the first extension waypoint onto the "
         "continuation of the leg, or curve the leg."
     )
 
 
 @dataclass(frozen=True)
 class UnknownLegBend:
-    """An unknown-leg point where the line the contestants see bends."""
+    """An unknown-leg point where the segment the contestants see bends."""
 
     point_name: str
-    # Always positive: how far the line turns, in degrees.
+    # Always positive: how far the segment turns, in degrees.
     bend_degrees: float
     # Which way it turns: "left" or "right".
     direction: str
@@ -102,7 +128,7 @@ def outbound_bearing(point: dict, extension: dict) -> float:
 def unknown_leg_bends(
     editable_route, tolerance_degrees: float = UNKNOWN_LEG_BEND_TOLERANCE_DEGREES
 ) -> list[UnknownLegBend]:
-    """The unknown-leg points of the route whose drawn line bends by more than [tolerance_degrees]. A point without an
+    """The unknown-leg points of the route whose drawn segment bends by more than [tolerance_degrees]. A point without an
     extension waypoint, or the first point of the route, has nothing to compare and is not reported."""
     if editable_route is None or not isinstance(editable_route.route, dict) or "features" not in editable_route.route:
         return []

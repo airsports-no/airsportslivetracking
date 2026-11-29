@@ -92,6 +92,8 @@ export function parseRouteEditorFeatureCollection(
       unknownLegHeading: feature.properties?.unknownLegHeading,
       triggerPointId: feature.properties?.triggerPointId ?? null,
       branchSequence: feature.properties?.branchSequence ?? null,
+      startsNewSegment: feature.properties?.startsNewSegment ? true : undefined,
+      wasHiddenGate: feature.properties?.wasHiddenGate ? true : undefined,
     } as RoutePoint;
 
     if (standalonePointTypes.has(parsedPoint.type)) {

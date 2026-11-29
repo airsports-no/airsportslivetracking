@@ -9,7 +9,9 @@ import {
   hitKindsForMode,
   applyLegInsert,
   legClickAction,
+  getMinimumObservationDistance,
   legInsertTypeFor,
+  nearestSegmentIndex,
   nextObservationName,
   type HitCandidate,
 } from './routeEditorMapClickHelpers';
@@ -179,5 +181,28 @@ describe('a click on a leg', () => {
       });
     }
     expect(TOO_CLOSE_TO_LEG_END_NOTICE).toBe('Too close to the end of the leg');
+  });
+});
+
+
+describe('two segments that are not connected yet (2.A5)', () => {
+  const at = (id: string, lat: number, lng: number, extra: Partial<RoutePoint> = {}): RoutePoint => ({
+    id, name: id, lat, lng, type: 'tp', featureType: 'route_waypoint', segmentType: 'straight', width: 1852, isTiming: true, isPassing: true, ...extra,
+  });
+  // Segment one runs east along 60N; segment two starts 0.1 degrees north of its end and runs east too
+  const route = [at('SP', 60, 10), at('A', 60, 10.2), at('C', 60.1, 10.2, { startsNewSegment: true }), at('FP', 60.1, 10.4)];
+
+  it('has no leg to put a hidden gate on between them', () => {
+    // A click halfway between the two segments is nearer to the first leg or the last, never to the gap
+    expect(nearestSegmentIndex(route, { lat: 60.05, lng: 10.2 })).not.toBe(1);
+    const action = legClickAction(route, { lat: 60.05, lng: 10.2 }, 'secret');
+    expect(action.kind).toBe('insert');
+    if (action.kind === 'insert') expect(action.index).not.toBe(2);
+  });
+
+  it('has no photo range to the gap', () => {
+    const photo = { lat: 60.05, lng: 10.2 };
+    const distance = getMinimumObservationDistance(photo, route);
+    expect(distance).toBeGreaterThan(5000);
   });
 });

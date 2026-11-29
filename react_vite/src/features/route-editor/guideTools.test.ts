@@ -50,6 +50,7 @@ describe('tool actions', () => {
     ['landing_gate', 'add_landing'],
     ['unknown_leg_point', 'view'],
     ['extension_waypoint', 'add_point'],
+    ['chained_unknown_leg_point', 'view'],
   ] as const)('starts %s in the editor mode %s', (tool, mode) => {
     expect(transitionOf(tool)?.mode).toBe(mode);
   });
@@ -148,6 +149,15 @@ describe('countForTool', () => {
   it('counts the unknown-leg points that still lack an extension waypoint for the extension step', () => {
     expect(countForTool('extension_waypoint', content)).toBe(1);
     expect(countForTool('extension_waypoint', EMPTY)).toBe(0);
+  });
+
+  it('counts the further (chained) unknown-leg points of a connection, not the first one', () => {
+    const route: RouteContent = {
+      ...EMPTY,
+      routePoints: [point('sp', 'sp'), point('a', 'ul'), point('hg', 'secret'), point('b', 'ul'), point('c', 'tp'), point('fp', 'fp')],
+    };
+    expect(countForTool('unknown_leg_point', route)).toBe(2);
+    expect(countForTool('chained_unknown_leg_point', route)).toBe(1);
   });
 
   it('counts every tool as zero for an empty route', () => {

@@ -261,3 +261,19 @@ describe('parseRouteEditorFeatureCollection', () => {
     expect(result.bounds).not.toBeNull();
   });
 });
+
+
+describe('a half-built 2.A5 route', () => {
+  it('reads the mark of a segment that is not connected yet, and an extension waypoint that was a hidden gate', () => {
+    const features = [
+      pointFeature({ id: 'sp', pointType: 'sp', sequence: 0 }),
+      pointFeature({ id: 'a', pointType: 'tp', sequence: 1 }),
+      pointFeature({ id: 'c', pointType: 'tp', sequence: 2, startsNewSegment: true }),
+      pointFeature({ id: 'fp', pointType: 'fp', sequence: 3 }),
+      pointFeature({ id: 'e', pointType: 'dummy', featureType: 'dummy_branch_waypoint', triggerPointId: 'a', branchSequence: 0, wasHiddenGate: true }),
+    ];
+    const result = parseRouteEditorFeatureCollection({ type: 'FeatureCollection', features }, createStandalonePointTypeSet(false));
+    expect(result.routePoints.map((p) => [p.id, p.startsNewSegment])).toEqual([['sp', undefined], ['a', undefined], ['c', true], ['fp', undefined]]);
+    expect(result.standalonePoints.map((p) => [p.id, p.wasHiddenGate])).toEqual([['e', true]]);
+  });
+});

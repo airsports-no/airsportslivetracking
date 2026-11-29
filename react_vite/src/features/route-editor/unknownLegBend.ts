@@ -4,9 +4,9 @@ import { getAngleDiff, getBearing, getDestinationPoint, getDistance, toRad } fro
 import { hasControl } from './curveControl';
 import { UNKNOWN_LEG_TRIGGER_TYPE } from './unknownLegWizard';
 
-// 2.A5: the line the contestants see does not stop at an unknown-leg point, it goes on along the point's extension
-// waypoints. A bend in that line at the point shows where the point is. The bend is the change of direction between the
-// line arriving at the point and the line leaving it towards the first extension waypoint, each as it is drawn: for a
+// 2.A5: the segment the contestants see does not stop at an unknown-leg point, it goes on along the point's extension
+// waypoints. A bend in that segment at the point shows where the point is. The bend is the change of direction between the
+// segment arriving at the point and the segment leaving it towards the first extension waypoint, each as it is drawn: for a
 // curved leg the direction of the curve at the point (its tangent), not of its chord. A bend is warned about, never
 // prevented. The same measure is in display/services/unknown_leg_bend.py.
 
@@ -100,7 +100,7 @@ export const unknownLegBends = (
 
 // What is wrong, why it matters and how to fix it. The words of the backend's warning (unknown_leg_bend_message).
 export const unknownLegBendMessage = (name: string, bendDegrees: number): string => (
-  `The line bends ${bendDegrees.toFixed(0)} degrees at the unknown-leg point "${name}". Contestants can see where the line bends, `
+  `The segment bends ${bendDegrees.toFixed(0)} degrees at the unknown-leg point "${name}". Contestants can see where the segment bends, `
   + 'and that shows them where the point is. Move the first extension waypoint onto the continuation of the leg, or curve the leg.'
 );
 

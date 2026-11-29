@@ -1,6 +1,7 @@
 import type { Gate, ObservationMarker, Polygon, RoutePoint } from '../../types';
 import type { RouteRequirementTool } from './api';
 import { routeLegs } from './routeIntegrity';
+import { chainedPointIds } from './unknownLegSegments';
 
 // How the guide acts on a requirement. The registry (display.utilities.task_types) says which tool satisfies a
 // requirement; this file maps each tool name to what the route editor does when the user starts it. The mapping is
@@ -113,11 +114,19 @@ export const TOOL_ACTIONS: Record<RouteRequirementTool, ToolAction> = {
     step: { kind: 'landing_gate' },
     singleShot: true,
   },
-  // Click a backbone waypoint to make it an unknown-leg point; the extension waypoints follow by themselves.
+  // 2.A5: click on a segment where the pilot leaves it (see connectAtLeg and connectAtWaypoint). The unknown leg then runs
+  // from there to the start of the next segment, and the rest of the segment stays on the map as it is.
   unknown_leg_point: {
-    buttonLabel: 'Choose point',
+    buttonLabel: 'Connect segments',
     shortLabel: 'Unknown-leg point',
-    prompt: 'Click the route waypoint that should be an unknown-leg point, or click a curved leg to put the point on its curve.',
+    prompt: 'Click on a segment where the pilot leaves it: anywhere from just after the last regular gate to the end of the drawn segment. The unknown leg runs from there to the start of the next segment.',
+    step: { kind: 'point', pointType: 'ul', featureType: 'route_waypoint', placement: 'route_insert' },
+  },
+  // 2.A5: click on an unknown leg to add a further unknown-leg point to it (see addChainedPoint).
+  chained_unknown_leg_point: {
+    buttonLabel: 'Add a further point',
+    shortLabel: 'Further unknown-leg point',
+    prompt: 'Click on an unknown leg (dashed) to add a further unknown-leg point: the pilot flies the new course after recognising its photo. Nothing is drawn there for the contestants.',
     step: { kind: 'point', pointType: 'ul', featureType: 'route_waypoint', placement: 'route_insert' },
   },
   // Started through the unknown-leg flow (beginDummyBranchStep): pick the amber point, then click for each waypoint.
@@ -155,8 +164,7 @@ export interface RouteContent {
 }
 
 // How many of what the tool places the route holds now, counted from the editor's own state: what the guide shows
-// until the backend has answered for the current route content. For the extension waypoints it is the number of
-// unknown-leg points that still have none, as in the registry (a prohibition).
+// until the backend has answered for the current route content.
 // The timed turn points of the route (pointType tp, isTiming not false): the known time gates of a known circuit.
 export const countTimedTurnPoints = (content: RouteContent): number => (
   content.routePoints.filter((point) => point.featureType !== 'dummy_branch_waypoint' && point.type === 'tp' && point.isTiming !== false).length
@@ -189,6 +197,8 @@ export const countForTool = (tool: RouteRequirementTool, content: RouteContent):
       return content.gates.filter((gate) => gate.type === 'landing').length;
     case 'unknown_leg_point':
       return routePoints.filter((point) => point.type === 'ul').length;
+    case 'chained_unknown_leg_point':
+      return chainedPointIds(routePoints).size;
     case 'extension_waypoint':
       return routePoints.filter((point) => (
         point.type === 'ul'

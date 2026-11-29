@@ -156,7 +156,7 @@ class BendOfAStraightLegTest(TestCase):
     def test_the_message_says_what_is_wrong_why_it_matters_and_what_to_do(self):
         message = unknown_leg_bend_message("TP1", 35.2)
         self.assertIn('bends 35 degrees at the unknown-leg point "TP1"', message)
-        self.assertIn("Contestants can see where the line bends", message)
+        self.assertIn("Contestants can see where the segment bends", message)
         self.assertIn("Move the first extension waypoint onto the continuation of the leg, or curve the leg.", message)
 
     def test_the_warning_is_reported_with_the_route_and_is_not_a_failed_requirement(self):
@@ -255,7 +255,7 @@ class TaskCompatibilityApiWarningsTest(TestCase):
         (warning,) = payload["warnings"]
         self.assertEqual("unknown_leg_bend", warning["key"])
         self.assertEqual(["TP1"], warning["points"])
-        self.assertIn("Contestants can see where the line bends", warning["message"])
+        self.assertIn("Contestants can see where the segment bends", warning["message"])
         unknown_legs = next(entry for entry in payload["subtypes"] if entry["key"] == UNKNOWN_LEGS)
         self.assertTrue(unknown_legs["compatible"])
         self.assertEqual([], unknown_legs["missing_reasons"])

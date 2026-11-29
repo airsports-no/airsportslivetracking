@@ -141,6 +141,8 @@ export function getMinimumObservationDistance(latlng: LatLng, routePoints: Route
   for (let i = 0; i < routePoints.length - 1; i++) {
     const p1 = routePoints[i];
     const p2 = routePoints[i + 1];
+    // No leg between two segments that are not connected yet (2.A5)
+    if (p2.startsNewSegment) continue;
     let distance = Infinity;
 
     if (p2.segmentType === 'curved' && p2.controlLat != null && p2.controlLng != null) {
@@ -314,6 +316,8 @@ export function nearestSegmentIndex(routePoints: RoutePoint[], click: LatLng): n
   for (let i = 0; i < routePoints.length - 1; i++) {
     const p1 = routePoints[i];
     const p2 = routePoints[i + 1];
+    // No leg between two segments that are not connected yet (2.A5)
+    if (p2.startsNewSegment) continue;
     let dist = Infinity;
     if (isCurvedLeg(p2)) {
       const curve = curvePoints(p1, p2, { lat: p2.controlLat as number, lng: p2.controlLng as number });

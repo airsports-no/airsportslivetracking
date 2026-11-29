@@ -6,6 +6,16 @@ import { type CompatibilityStatus, type WizardChecklist, type WizardStepState } 
 import { allRequiredMet, doneButtonLabel, findStep } from '../guideProgress';
 import { getToolAction } from '../guideTools';
 
+// A button of a step that is not a tool of its own, shown while the step is active (such as Start a new segment).
+export interface StepAction {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  title?: string;
+  // The action is waiting for the next click
+  pressed?: boolean;
+}
+
 interface TaskWizardPanelProps {
   selectedTaskTemplateId: string | null;
   // Choosing a task (also from the list in this panel) starts the guide on it.
@@ -21,6 +31,7 @@ interface TaskWizardPanelProps {
   startWizardStep: (tool: RouteRequirementTool) => void;
   // What is worth knowing about what a step has made, though the step is met (a bend at an unknown-leg point), by tool.
   stepWarnings?: Partial<Record<RouteRequirementTool, string[]>>;
+  stepActions?: Partial<Record<RouteRequirementTool, StepAction>>;
   // Ends the active step and starts the next unmet required one.
   onDone: () => void;
   onClose: () => void;
@@ -44,6 +55,7 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
   activeTool,
   startWizardStep,
   stepWarnings,
+  stepActions,
   onDone,
   onClose,
 }) => {
@@ -126,6 +138,20 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
                 <span>{warning}</span>
               </p>
             ))}
+            {active && stepActions?.[state.key] && (
+              <div className="mt-2 ml-6">
+                <button
+                  type="button"
+                  onClick={stepActions[state.key]?.onClick}
+                  disabled={stepActions[state.key]?.disabled}
+                  title={stepActions[state.key]?.title}
+                  aria-pressed={stepActions[state.key]?.pressed}
+                  className={`btn btn-xs ${stepActions[state.key]?.pressed ? 'btn-primary' : 'btn-outline'}`}
+                >
+                  {stepActions[state.key]?.label}
+                </button>
+              </div>
+            )}
           </div>
           <div className="shrink-0">{renderButtons(state)}</div>
         </div>

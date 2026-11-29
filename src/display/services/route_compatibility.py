@@ -25,11 +25,13 @@ from dataclasses import dataclass
 from django.core.exceptions import ValidationError
 
 from display.services.unknown_leg_bend import (  # noqa: F401 - reported with the compatibility
+    STARTS_NEW_SEGMENT_PROPERTY,
     RouteWarning,
+    chained_unknown_legs,
     get_route_warnings,
 )
 from display.utilities import route_requirements as rr
-from display.utilities.gate_definitions import TURNPOINT, UNKNOWN_LEG
+from display.utilities.gate_definitions import TURNPOINT
 from display.utilities.route_requirements import RouteRequirement
 from display.utilities.task_types import (
     TASK_TYPE_REGISTRY,
@@ -41,7 +43,7 @@ from display.utilities.task_types import (
 # Bump whenever the ruleset (the task types' route requirements, or the primitive extraction itself)
 # changes in a way that could change the outcome for an already-saved route, so callers can tell a
 # stale EditableRoute.compatible_task_types apart from a freshly computed one.
-ROUTE_COMPATIBILITY_RULESET_VERSION = 6
+ROUTE_COMPATIBILITY_RULESET_VERSION = 7
 
 # The keys TaskCompiler._build_compiled_primitives has historically returned, in that order. Kept
 # here so the compiler can subset extract_route_primitives() without changing its persisted
@@ -165,24 +167,22 @@ def _count_fact(fact: str | tuple[str, ...], primitives: dict[str, list], editab
         return len([name for name in primitives.get(rr.UNKNOWN_LEG, []) if name])
     if fact == rr.FREE_CATALOGUE_TURNPOINT:
         return len([name for name in primitives.get(rr.CATALOGUE_TURNPOINT, []) if name not in {"SP", "MP", "FP"}])
-    if fact == rr.UNKNOWN_LEG_WITHOUT_EXTENSION:
-        return _unknown_legs_without_extension(editable_route)
+    if fact == rr.CHAINED_UNKNOWN_LEG:
+        return len(chained_unknown_legs(editable_route)) if _is_authored(editable_route) else 0
+    if fact == rr.UNCONNECTED_SEGMENT_BREAK:
+        return _unconnected_segment_breaks(editable_route)
     return len(primitives.get(fact, []))
 
 
-def _unknown_legs_without_extension(editable_route) -> int:
-    """How many unknown-leg points have no extension (dummy branch) waypoint triggered from them."""
+def _unconnected_segment_breaks(editable_route) -> int:
+    """How many segments are not yet connected to the next one: waypoints marked as the start of a new segment (the
+    route editor's mark of a half-built route; connecting the segments removes it)."""
     if not _is_authored(editable_route):
         return 0
-    triggered = {
-        feature.get("properties", {}).get("triggerPointId")
-        for feature in editable_route.get_features_type("dummy_branch_waypoint")
-    }
     return sum(
         1
         for waypoint in editable_route.get_ordered_track_waypoints()
-        if waypoint.get("properties", {}).get("pointType") == UNKNOWN_LEG
-        and (not waypoint.get("properties", {}).get("id") or waypoint["properties"]["id"] not in triggered)
+        if waypoint.get("properties", {}).get(STARTS_NEW_SEGMENT_PROPERTY)
     )
 
 
@@ -307,7 +307,7 @@ def no_compatible_routes_message(subtype_key: str) -> str:
     forbidden = [
         requirement.key
         for requirement in features
-        if requirement.maximum == 0 and requirement.fact != rr.UNKNOWN_LEG_WITHOUT_EXTENSION
+        if requirement.maximum == 0 and requirement.fact != rr.UNCONNECTED_SEGMENT_BREAK
     ]
     parts = []
     if required:

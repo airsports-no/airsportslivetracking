@@ -13,7 +13,7 @@ import EditObservationView from './EditObservationView';
 import EditPolygonView from './EditPolygonView';
 import RouteListView from './RouteListView';
 import HelpView from './HelpView';
-import TaskWizardPanel from './TaskWizardPanel';
+import TaskWizardPanel, { type StepAction } from './TaskWizardPanel';
 import { RoutePoint, Gate, ObservationMarker, Polygon, SelectionType } from '../../../types';
 import { TaskCompatibilityResult } from '../api';
 import type { CompatibilityStatus, WizardChecklist } from '../taskRequirements';
@@ -31,6 +31,8 @@ interface SidebarProps {
   validationErrors: string[];
   // Not reasons to refuse the route: what is worth knowing about it (a bend at an unknown-leg point)
   validationWarnings?: string[];
+  // Buttons of a guide step that are not a tool of their own (2.A5: Start a new segment)
+  stepActions?: Partial<Record<RouteRequirementTool, StepAction>>;
   showCorridor: boolean;
   setShowCorridor: (show: boolean) => void;
   hideLabels: boolean;
@@ -78,6 +80,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   selectionType,
   validationErrors,
   validationWarnings = [],
+  stepActions,
   showCorridor,
   setShowCorridor,
   hideLabels,
@@ -167,7 +170,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         compatibilityStatus={compatibilityStatus}
         activeTool={activeGuideTool}
         startWizardStep={startWizardStep}
-        stepWarnings={{ extension_waypoint: validationWarnings }}
+        stepWarnings={{ unknown_leg_point: validationWarnings }}
+        stepActions={stepActions}
         onDone={finishWizardStep}
         onClose={closeWizard}
       />;

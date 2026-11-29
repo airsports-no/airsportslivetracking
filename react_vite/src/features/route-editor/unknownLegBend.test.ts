@@ -119,7 +119,7 @@ describe('unknownLegBends with a straight leg into the point', () => {
 
   it('gives the same words as the backend', () => {
     expect(unknownLegBendMessage('TP1', 35.2)).toBe(
-      'The line bends 35 degrees at the unknown-leg point "TP1". Contestants can see where the line bends, and that shows them where '
+      'The segment bends 35 degrees at the unknown-leg point "TP1". Contestants can see where the segment bends, and that shows them where '
       + 'the point is. Move the first extension waypoint onto the continuation of the leg, or curve the leg.',
     );
     expect(unknownLegBendWarnings(bendsFor(EAST + 40))).toEqual([unknownLegBendMessage('ul', bendsFor(EAST + 40)[0].bendDegrees)]);

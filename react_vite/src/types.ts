@@ -40,6 +40,11 @@ export interface RoutePoint extends LatLng {
   unknownLegHeading?: number;
   triggerPointId?: string | null;
   branchSequence?: number | null;
+  // 2.A5: the first waypoint of a drawn segment that is not connected to the one before it by an unknown leg yet (a half-built
+  // route). There is no leg between the two. See features/route-editor/unknownLegSegments.ts.
+  startsNewSegment?: boolean;
+  // 2.A5: an extension waypoint that was a hidden gate on the part of its segment after the unknown-leg point.
+  wasHiddenGate?: boolean;
   featureType?: "route_waypoint" | "catalogue_turnpoint" | "circle_center_marker" | "circle_start_marker" | "circle_entry_marker" | "circle_exit_marker" | "known_time_gate" | "dummy_branch_waypoint";
 }
 
