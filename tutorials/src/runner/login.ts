@@ -1,12 +1,30 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { autoLogin } from "./autologin";
 import { AUTH_FILE, settings } from "./config";
 
 // npm run login
 //
 // Opens the site so you can log in as the user the tutorials are recorded as, then saves the session. Recordings and
 // codegen start logged in from then on. Close the browser window when you are logged in.
+//
+// npm run login -- --auto
+//
+// Does not open a browser: logs in as the tutorials' own local account (see autologin.ts) and saves the session. make and
+// check do the same by themselves when the saved login is missing or expired.
+
+if (process.argv.includes("--auto")) {
+  try {
+    const who = autoLogin();
+    console.log(`Logged in as ${who.displayName} <${who.email}>. Saved the session to ${AUTH_FILE}`);
+    process.exit(0);
+  } catch (error) {
+    console.error(`Automatic login failed: ${error instanceof Error ? error.message : error}`);
+    console.error("Fix TUTORIAL_LOGIN_COMMAND in .env, or run npm run login (without --auto) to log in by hand.");
+    process.exit(1);
+  }
+}
 
 const launchOptions = {
   headless: false,

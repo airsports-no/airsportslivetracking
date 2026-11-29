@@ -15,12 +15,33 @@ npm ci
 npx playwright install chromium
 cp .env.example .env     # site address, page size, start location, voice (comments in the file)
 npm run fetch-assets     # background music and the PDFs scripts show, from the team's private bucket (needs gcloud auth login)
-npm run login            # log in as a demo user on the local site; the session is kept in .auth/state.json
 ```
+
+There is no login step: the tool logs itself in as its own local account (see "The tutorial account" below) the first
+time `make` or `check` finds no valid login. The development containers must be running.
 
 Use the local site (default `http://localhost:8002`) and demo data, so no real contests or people appear and the video
 looks the same every time. The page size (`TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT`, 16:9) and where a new route's map opens
 (`TUTORIAL_GEOLOCATION`) come from `.env`, for recording the clicks and the video alike.
+
+## The tutorial account
+
+`make` and `check` need a logged-in user. The tool uses its own account, `tutorials@demo.invalid` ("Alex Demo"), made
+and kept in order by the site's development-only command `python manage.py tutorial_account` (it refuses to run unless
+`MODE=dev`). The account is an ordinary user, not staff or superuser, so the videos show an almost empty account: it is in
+the `ContestCreator` group (create routes and contests, as after "upgrade to organizer"), has a validated profile, and has
+personal grants for the legacy and CIMA task types. The command also prints a fresh login session; the tool turns it into
+`.auth/state.json` (cookies only) when that file is missing or the site no longer accepts it, and prints one line saying
+so. A login that still works is never replaced. If Traccar is misconfigured on your machine the profile (Person) cannot be
+created: the account and its login still work, and the command says so.
+
+The command that gets the session is `TUTORIAL_LOGIN_COMMAND` in `.env` (default
+`docker exec tracker_daphne python manage.py tutorial_account --json`). `npm run login -- --auto` does the login on its
+own, without a browser. `TUTORIAL_AUTO_LOGIN=0` switches automatic login off.
+
+To record as someone else, run `npm run login` (no `--auto`): a browser opens, log in as that person and close the window.
+That login is kept for as long as the site accepts it; when it expires, the tool goes back to the tutorial account unless
+`TUTORIAL_AUTO_LOGIN=0`.
 
 ## The short way
 
@@ -150,7 +171,7 @@ clicks live to `recorded/<name>.js`. When you close the browser, `scripts/<name>
 not exist yet; otherwise paste the steps into `run()`. Fill in title and subtitle. Zooming and panning on the route
 editor's map are recorded exactly, as `map.*` lines; typed text, dialogs, and dates (as `day(n)`) are handled.
 `--paused` starts without recording (set the page up by hand, F10 starts).
-`npm run login` (or the first `codegen`) saves the login.
+`npm run login` (or the first `codegen`) saves the login; without one, `make`/`check` log in as the tutorial account.
 
 A small bar at the bottom left of the browser shows the hotkeys. Each works as `Ctrl+Shift+F<n>`, `Ctrl+Shift+<n>`
 (`F10`: `Ctrl+Shift+0`), or plain `F<n>`:
@@ -291,7 +312,8 @@ is the one WSL uses. The timing editor's "redo clicks" uses Windows PowerShell f
 
 | What you see | What to do |
 |---|---|
-| `make`/`check` says the login is not valid or missing | `npm run login`, log in, close the browser |
+| `make`/`check` says logging in automatically failed | the development containers must run (`docker compose up tracker_daphne`); or fix `TUTORIAL_LOGIN_COMMAND` in `.env`; or `npm run login` to log in by hand |
+| `make`/`check` says the login is not valid or missing (automatic login off) | `npm run login`, log in, close the browser, or remove `TUTORIAL_AUTO_LOGIN=0` |
 | a step fails because something is not found | the page changed: look at the failure screenshot (`public/recordings/<name>/stopped.png`, or `out/check/` for `check`), fix the script (or re-record the chapter's clicks), then `make -- <name> --from "<chapter>"` |
 | "strict mode violation: resolved to 2 elements" | an earlier run left something behind: add its name to `cleanUp`, or `npm run cleanup -- <name>` |
 | a recording stopped half way | fix the step, then `make -- <name> --from "<chapter it stopped in>"` (what was recorded is kept) |
@@ -314,7 +336,7 @@ Run in `tutorials/` as `npm run <command> -- <arguments>`.
 |---|---|
 | `make -- <name> [--final] [--from "<chapter>"] [--no-record]` | script to video: record, voice, render (draft unless `--final`) |
 | `check [-- <name> ...]` | dry replay of the scripts against the site, no video; exit 1 if any fails |
-| `login` | log in once; the session is saved in `.auth/state.json` |
+| `login` | log in by hand as a real person (`-- --auto`: as the tutorial account, no browser); saved in `.auth/state.json` |
 | `codegen -- <name> [startPath] [--chapter "<title>"] [--paused]` | record clicks by hand into `recorded/<name>.js` and create the script |
 | `live -- <name> [startPath] [--paused]` | single-pass recording of frames and timeline while you click |
 | `record -- <name> [--headed] [--from "<chapter>"]` | replay the script headlessly and record the screen; clean-up first, then the voice |
