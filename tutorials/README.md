@@ -1,362 +1,334 @@
 # Tutorial videos
 
-Short tutorial videos of the site, made from a script: you click through a task once to record the steps, write
-the narration beside them, and the toolset records the screen (`npm run record`), then generates the voice, cuts the
-dead time, applies the tutorial's timing file and renders a video with automatic zoom, a smooth cursor, highlights
-and captions (`npm run render`, without touching the site again).
+A tutorial video is made from a script: a short TypeScript file (`scripts/<name>.ts`) with the clicks on the site and
+the narration beside them. The tool plays the script in a headless browser and records the screen, makes the voice,
+cuts the dead time, and renders an MP4 with title card, automatic zoom, cursor, highlights, captions and music. Because
+the video comes from the script, a fixed sentence or click only means making the video again.
 
-**New to this? Start with [USER_MANUAL.md](USER_MANUAL.md) or [GUIDE.md](GUIDE.md)**, which walk through the workflows from idea to finished video (both pure website flows and DaVinci Resolve hybrid videos). This README covers the setup and how the toolset works inside.
+## Setup (once)
 
-The interactive part, clicking through the site to record the steps, happens in a browser on **Windows**.
-Everything else (recording the video, previewing, rendering) runs in **WSL**, headless.
-
-## Setup
-
-**In WSL**, once:
+In WSL or Linux:
 
 ```
 cd tutorials
 npm ci
 npx playwright install chromium
-cp .env.example .env       # site address, page size, start location, voice (see the comments in it)
-npm run fetch-assets       # the background music and the PDFs the scripts show, from the team's private bucket (needs gcloud auth login)
+cp .env.example .env     # site address, page size, start location, voice (comments in the file)
+npm run fetch-assets     # background music and the PDFs scripts show, from the team's private bucket (needs gcloud auth login)
+npm run login            # log in as a demo user on the local site; the session is kept in .auth/state.json
 ```
 
-**On Windows**, once:
+Use the local site (default `http://localhost:8002`) and demo data, so no real contests or people appear and the video
+looks the same every time. The page size (`TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT`, 16:9) and where a new route's map opens
+(`TUTORIAL_GEOLOCATION`) come from `.env`, for recording the clicks and the video alike.
 
-1. Install Node.js (LTS), for example `winget install OpenJS.NodeJS.LTS`, and open a new PowerShell.
-2. Nothing else: the first run of the recording script below installs Playwright and its browser into
-   `%LOCALAPPDATA%\aslt-tutorial-recorder`.
-3. Check that the local site opens on Windows at http://localhost:8002 (WSL passes `localhost` through). If it
-   does not, set the address that works as `TUTORIAL_BASE_URL` in `.env`: both recordings use it.
+## The short way
 
-The tutorials folder is at `\\wsl.localhost\Ubuntu-24.04\home\kolaf\dev\airsportslivetracking\tutorials` on Windows
-(`wslpath -w .` in WSL prints it).
+1. **Get a script.** Write `scripts/<name>.ts` (an AI assistant can, from a one-line brief; copy `scripts/example.ts` as
+   the pattern) or record the clicks by hand ("Recording clicks by hand" below).
+2. **`npm run check -- <name>`** (optional, quick): does the script still work against the site? See below.
+3. **`npm run make -- <name>`**: cleans up what earlier runs left, records, makes the voice, and renders a *draft*
+   (fast, half resolution) to `out/<name>.mp4`. It prints how long each stage took and what to do next.
+4. **`npm run timing -- <name>`**: the timing editor at http://localhost:3100. Play the video, select a step, and
+   change its hold, speed, line start, text, or add chapters, lines and overlays. Save, then `npm run make -- <name> --no-record`
+   to see the change (no new recording).
+5. **`npm run make -- <name> --final`**: full quality, with the stems and the DaVinci Resolve timeline.
 
-## Making a tutorial
+```
+npm run make -- <name> [--final] [--from "<chapter>"] [--no-record]
+```
 
-1. **Record the clicks (Linux or Windows).**
-   On **Linux** (or WSL with WSLg):
+- `--final`: full-quality render with `<name>-picture.mp4`, `-voice.wav`, `-music.wav` and `-resolve.fcpxml` beside it.
+- `--from "<chapter>"`: record only from that chapter on and keep the last recording up to it (see "Re-recording").
+- `--no-record`: skip recording, for when only the narration or timing changed.
 
-   ```bash
-   npm run codegen -- task2.a3
-   ```
+`make` runs the same commands as the table at the end (`record`, `narrate`, `render`) one after the other and stops at
+the first one that fails. It says which stage failed, where the failure screenshot is (`public/recordings/<name>/stopped.png`,
+what the page showed when the recording stopped), and the exact command to carry on. Before recording it also checks that
+the site answers and that the saved login is still valid. Output is in `out/`:
 
-   Or on **Windows** in PowerShell:
+| File | What |
+|---|---|
+| `<name>.mp4` | the video with voice, music, captions and overlays (draft: half resolution, no stems) |
+| `<name>-picture.mp4`, `-voice.wav`, `-music.wav` | picture, voice and music separately, all from 0:00 (`--final`) |
+| `<name>-resolve.fcpxml` | DaVinci Resolve timeline: picture, every sentence as its own clip, music, markers (`--final`) |
+| `<name>.srt` | the narration as subtitles, at most two lines at a time |
+| `<name>-chapters.txt` | chapters with start times for a YouTube description (when the script has `chapter()`) |
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-24.04\home\kolaf\dev\airsportslivetracking\tutorials\windows\codegen.ps1 task2.a3
-   ```
+## Checking that the tutorials still work
 
-   A browser opens on the site (with developer tools, which you can close). The first time, log in there: the
-   session is saved to `.auth/state.json` when you close the browser, and every later recording, in Linux, Windows or WSL,
-   starts logged in. Click through the task; each step is written live to `recorded/task2.a3.js` and shown in the
-   terminal. Close the browser when done: if `scripts/task2.a3.ts` does not exist yet, it is created
-   automatically from the recorded steps! Options: `npm run codegen -- task2.a3 /some/page` (or `-Path /some/page` on
-   Windows) to start elsewhere, `--chapter "<title>"` (or `-Chapter "<title>"`) to re-record a chapter, `--paused` (or
-   `-Paused`) to start paused.
+```
+npm run check                      # every script in scripts/
+npm run check -- task2.a5 example  # only these
+```
 
-   **Add on-screen text overlays with F7.** Press **F7** whenever you want a floating callout card (e.g., a tip, key
-   shortcut, or summary note) to appear over the page without dimming the screen. You can pick a corner (`top-right`,
-   `top-left`, `bottom-right`, `bottom-left`) or `center`, an optional heading, and optional narration to speak while
-   it is shown. Each overlay is written as:
+A dry replay against the current website, with no frames, no voice and no video. Each script's steps run headlessly,
+narration and pauses are skipped, map steps go straight to their result (the same replay as the steps before a chapter
+when a chapter is re-recorded), and a `highlight()` has to find its element. Per script it prints `OK`, or the first
+failing step: the script line, the step's code, Playwright's error and a screenshot (`out/check/<name>-failed.png`).
+The exit code is 1 if any script fails. A step that waits for something that never comes fails after 15 s
+(`TUTORIAL_CHECK_TIMEOUT_MS`).
 
-   ```ts
-   await overlay("Press Space to lock the leg angle.", { title: "Tip", position: "top-right" });
-   ```
+It changes the site's data like a recording does: it creates the route or task the tutorial makes, after removing what
+the tutorial's `cleanUp` names. It says so when it starts. Run it against the local site only.
 
-   **Mark the phases as you go.** Press **F8** whenever a new phase starts (finding the right mode in the menus,
-   placing the points, switching to the next mode, ...). A box asks for the phase's name and, if you like, the
-   narration to speak during it; it is not part of the recording. Each phase is written as:
+## Script reference
 
-   ```ts
-   // ── Phase: Placing the points ──
-   await chapter("Placing the points");
-   await say("Now click on the map where the start point should be.", { wait: false });
-   ```
+A script is `export default defineTutorial({ ... run() { ... } })`. Inside `run()` everything below is available as a
+global, and also on the context argument (`async run({ page, say })`), so lines pasted from the recorder work as they are.
+Every line that does something is a *step*, named `<chapter> #<n>` (`Start #<n>` before the first chapter): the timing file
+refers to steps by these names.
 
-   so the narration is spoken while the phase's clicks happen. Leave the narration empty and a commented-out
-   `say` marks the spot to fill in later.
+**The tutorial** (`defineTutorial({ ... })`)
 
-   **Re-record one chapter** with `-Chapter "<title>"`: the steps of `scripts/<name>.ts` before that chapter are
-   replayed first (quickly, without narration; map steps go straight to their result), then recording starts, into
-   `recorded/<name>.chapter.js`. `npm run replace-chapter -- <name> "<title>"` replaces the chapter's steps in the
-   script with them, keeping its `chapter(...)` line and the narration after it (the old script goes to `.bak`).
-   `-Paused` starts without recording, for setting the page up by hand; **F10** starts and pauses recording.
+| Field | What |
+|---|---|
+| `title`, `subtitle`, `series`, `next` | title card, header during the video (series and title), end screen ("Next tutorial: ..."; without `next` it says "Thanks for watching"). Saved with the recording but re-read when rendering |
+| `startUrl` | path the recording starts from (`/` by default) |
+| `cleanUp: { routes, navigationTasks, contest }` | what the tutorial creates, deleted by exact name through the site's API before every recording and check (and by `npm run cleanup -- <name>`), so the replay does not find two of everything. `contest` limits the search for tasks to that contest. Use names only the tutorial uses. Local site only, unless `TUTORIAL_ALLOW_CLEANUP=1`. What a recording creates stays afterwards, for you to look at |
+| `captions: false` | no captions |
+| `music: false` or `"brand/music/<file>.mp3"` | no background music, or another track |
+| `edit: { minGapMs, keepGapMs }` | how much stillness is cut for this tutorial (stretches longer than `minGapMs`, 700, are shortened to `keepGapMs`, 250) |
 
-   **Single-pass live recording (`-Live` / `npm run live`).** For tasks that download large files or take a long time
-   (such as the background map generator), pass `-Live` (`codegen.ps1 <name> -Live` on Windows, or
-   `npm run live -- <name>` in WSL/Linux). It captures the 2× high-DPI frames and `public/recordings/<name>/timeline.json`
-   live while you click once (automatically pausing frame capture while `F7`/`F8` dialogs are open so they never appear
-   in the video), so you can skip `npm run record` and go straight to `npm run timing -- <name>` and
-   `npm run render -- <name>`.
+**Narration and structure**
 
-   **Hide setup with F9.** Press **F9**, do what the tutorial is not about (create a task for the route, generate
-   the flight orders, ...), press **F9** again; a red badge shows while hiding is on. The steps are written between
-   `await startHidden();` and `await endHidden();`: they are performed when the video is recorded, but cut from it.
+| Helper | What |
+|---|---|
+| `say(text, { wait, spoken })` | speaks a line. The next step waits for it, unless `wait: false` (then the steps happen while it is spoken; the next `say` waits). The recording only marks it, the video holds the picture where a line needs time. `spoken` changes how it sounds, not the caption. Captions show at most two lines at a time |
+| `chapter(title)` | starts a phase: its name slides in at the bottom and shows in the header, and it becomes a YouTube chapter and a Resolve marker |
+| `overlay(text, { title, position, durationMs, wait })` | a callout card over the page without dimming it. `position`: `"top-right"` (default), `"top-left"`, `"bottom-right"`, `"bottom-left"`, `"center"`. `\n` makes lines. `wait: true` holds the picture while it shows; `durationMs` 3500 by default |
+| `highlight(target, { label, durationMs, wait })` | dims the page around an element (a locator or a CSS selector) and outlines it; `durationMs` 2500, `wait: false` carries on meanwhile |
+| `pause(ms)` | keeps a still moment that would otherwise be cut |
+| `camera("wide")` / `camera("auto")` | shows the whole page (drawing on the map) until `camera("auto")` |
+| `startHidden()` / `endHidden()` | the steps between are performed but cut from the video, which crossfades over the cut (setup the tutorial is not about). A `say` inside is cut with it, and warned about |
 
-   The recorder (`windows/capture.mjs`) writes the same readable steps as Playwright's codegen, and records the
-   route editor's map so it replays exactly, however much you zoom and pan to find your spots:
+**On the page**
 
-   ```ts
-   await map.wheel([[700, 400, -100, 0], [700, 400, -100, 83]]);   // each wheel tick, with its timing
-   await map.view(60.7953122, 11.0912345, 14);                     // the exact view the map came to rest at
-   await map.drag([[800, 500, 0], [760, 485, 17], [720, 470, 27]]); // a pan or a dragged point, in full
-   await map.click(60.8012034, 11.1034001);                         // a map click, as coordinates
-   ```
+| Helper | What |
+|---|---|
+| `page` | the Playwright page: paste what `npm run codegen` records. `fill()` is typed visibly, key by key |
+| `nextDialog("dismiss")` | declines the next dialog (`confirm`, "leave this page?"); dialogs are accepted otherwise |
+| `day(offset)` | `YYYY-MM-DD` that many days from the day it runs, so a date field is never in the past |
 
-   Your zooming and panning play back at your own speed, and after each move the map settles on exactly the view
-   you had, so every point lands on the coordinates you clicked. You can edit a `map.click` coordinate by hand.
-   This needs the route editor's map handle (`window.__routeEditorMap`); without it, map clicks are recorded as
-   positions on the map, which replay correctly only if the map opens at the same place and zoom each time.
+**The route editor's map** (`map.*`; needs `window.__routeEditorMap`; the recorder writes these)
 
-   The page size, where a new route's map opens (where the browser says it is) and the site address come from
-   `.env` (`TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT`, `TUTORIAL_GEOLOCATION`, `TUTORIAL_BASE_URL`), which `npm run record`
-   uses too, so both recordings always match. `-Viewport "1920,1080"`, `-Geolocation "60.8,11.1"` and `-BaseUrl`
-   override them for one run (in quotes: PowerShell turns 60.8,11.1 into a list). Resizing the browser window while
-   recording does not change the page size. Log in as a demo user with demo data, since the session file is what the
-   recordings use.
-2. **Write the script (WSL).** Copy `scripts/example.ts` to `scripts/<name>.ts` (kebab-case), paste the steps
-   from `recorded/<name>.js` (everything below its header comment) into `run()`, and add or polish the narration
-   between the steps:
+| Helper | What |
+|---|---|
+| `map.view(lat, lng, zoom)` | moves the map to exactly this view |
+| `map.click(lat, lng)` | clicks the map at this point, wherever it is on screen (you can edit the coordinates by hand) |
+| `map.drag(path, { at, zoom })` | a pan or a dragged point: `[x, y, ms]` for each point; `at` is where on the map it started, so it starts there however the map lies |
+| `map.wheel(ticks, { to })` | wheel zoom: `[x, y, deltaY, ms]` per tick; `to` is the zoom it came to, played as a zoom to there |
 
-   ```ts
-   await say("Open the contest you want to add the task to.");
-   await page.getByRole("link", { name: "Norwegian Championship" }).click();
-   await say("Pick the task type.", { wait: false });   // spoken while the next steps happen
-   await page.getByRole("button", { name: "New task" }).click();
-   await highlight(page.getByLabel("Task type"), { label: "2.A3 Contract navigation" });
-   ```
+**PDFs** (the headless browser has no PDF viewer; `showPdf` draws the pages with pdf.js)
 
-   - `say(text)` speaks a line, and the next step waits for it to finish. With `{ wait: false }` the following
-     steps happen while it is spoken; the next `say` waits for it. (The recording only marks the line: the video
-     holds the picture still where a line needs the time, see step 5.) `{ spoken: "..." }` changes how a line
-     sounds without changing its caption. A long line is spoken in one go, but its caption is shown in parts of at most two lines, as in
-     films, each switched at the pause the voice makes there (`src/shared/captions.ts`).
-   - `highlight(locator, { label, durationMs })` dims the page around an element and outlines it.
-   - `overlay(text, { title, position, durationMs })` shows a floating glassmorphic callout card (`"top-right"`,
-     `"top-left"`, `"bottom-right"`, `"bottom-left"`, or `"center"`) without dimming the page or needing an element.
-     Multi-line text (`\n`) is supported. You can also add and edit overlays after recording in `npm run timing`.
-   - `startHidden()` and `endHidden()` (F9 when recording the clicks) cut the steps between them from the video:
-     they are performed, and the video crossfades from the last picture before to the page after. For setup the
-     tutorial is not about, such as creating a task to show a route on the live map.
-   - `showPdf(source, { width })` shows a PDF's pages with pdf.js (the headless recording browser has no PDF viewer):
-     a file relative to `tutorials/` (such as a flight order saved in `pdfs/`), or a path on the site fetched logged
-     in (`/display/navigationtask/<task>/downloadflightorders/?contestant_pks=<one contestant>`). `width` is the share
-     of the window a page takes (0.7), or `"page"` for each page whole, `pages: [2, 3]` shows only those pages. Go back
-     with `page.goto(...)`.
-   - `zoomPdf(n, { y, height, x, width })` zooms shown page `n` smoothly from where it is to the window's full width,
-     with the band from `y` to `y + height` in the middle: the whole map page first, then the route. `x` and `width`
-     pick the part of the page that fills the width (the map without the page's margins); `{ durationMs }` (1.8 s).
-   - `pdfPage(n)` is a shown PDF page and `await pdfRegion(n, { x, y, width, height })` an area of it (fractions of
-     the page from its top left), to scroll to or `highlight`. `npm run pdf-grid -- <file.pdf>` writes each page with a
-     labelled 10% grid to `out/`, to read the fractions from.
-   - `chapter(title)` starts a phase: its name slides in at the bottom of the video and shows in the header, and
-     it becomes a chapter in `out/<name>-chapters.txt`.
-   - `pause(ms)` keeps a still moment that would otherwise be cut.
-   - `map.view`, `map.click`, `map.drag` and `map.wheel` are the recorder's map steps (step 1). `map.drag` also gets
-     where on the map the drag started (`{ at: [lat, lng], zoom }`), so it starts on that spot however the map lies
-     when it is played, and dragging a point moves that point.
-   - `page`, `say`, `map` and the rest are available in `run()` as they are: pasted steps work without listing them.
-   - `camera("wide")` shows the whole page (for example while drawing on the map) until `camera("auto")`.
-   - `fill()` from the recorder is typed out visibly, key by key.
+| Helper | What |
+|---|---|
+| `showPdf(source, { width, pages })` | shows a file (relative to `tutorials/`, such as `pdfs/flight-order-2a3.pdf`) or a path on the site, fetched logged in. `width`: share of the window a page takes (0.7), or `"page"` for each page whole; `pages: [2]` only those. Go back with `page.goto(...)` |
+| `zoomPdf(n, { y, height, x, width }, { durationMs })` | zooms shown page `n` to the window's full width with the band `y .. y + height` in the middle; `x`/`width` pick the part that fills the width (the map without the page margins). 1.8 s by default |
+| `pdfPage(n)` | page `n` as a locator, to scroll to or `highlight` |
+| `pdfRegion(n, { x, y, width, height })` | an area of page `n` as a locator (fractions of the page from its top left) |
 
-   Besides `run()`, the tutorial definition (`defineTutorial({ ... })`) takes:
+Fractions are read from `npm run pdf-grid -- <file.pdf>`, which writes each page with a labelled 10% grid to `out/`. A
+flight order from the site is `/display/navigationtask/<task>/downloadflightorders/?contestant_pks=<one contestant>`
+(exactly one: several give a zip) and only works for a task that already exists, not one the tutorial creates.
 
-   - `title`, `subtitle`, `series`, `next`: the title screen, the header during the video and the end screen (see
-     "The look").
-   - `startUrl`: the path on the site the recording starts from (`/` by default).
-   - `cleanUp: { routes, navigationTasks, contest }`: what the tutorial creates, deleted by exact name through the
-     site's API before every recording (and with `npm run cleanup -- <name>`), so it starts from the same state each
-     time and the replay does not find two of anything. `contest` limits the search for tasks to that contest. Local
-     site only, unless `TUTORIAL_ALLOW_CLEANUP=1`.
-   - `captions: false`: no captions.
-   - `music: false`, or `music: "brand/music/<file>.mp3"`: no background music, or another track.
-   - `edit: { minGapMs, keepGapMs }`: how much stillness this tutorial's cutting removes (see "How it works").
-3. **Record (WSL).** `npm run record -- <name>` first removes what an earlier recording created (`cleanUp`), then
-   plays the script in a headless browser, hidden parts included, and records the web capture into
-   `public/recordings/<name>/`: the screen, the clicks, and each step of the script by name. Nothing needs to be on
-   screen. (`--headed` shows the browser through WSLg, if you want to watch.) It does not wait for the narration;
-   at the end it makes the voice (`npm run narrate`), and it starts the timing file `scripts/<name>.timing.ts` when
-   there is none.
+**Writing a script that stays working**
 
-   `--from "<chapter>"` records only from that chapter on and keeps the last recording up to it
-   (`src/runner/join.ts`): the steps before it are played exactly as when recording (the site reacts to their
-   timing), only not kept, to bring the site to where the chapter starts, and must be those of the last recording
-   (checked step by step). A
-   stopped recording says which picture shows the page as it was. Steps that pick by position (`.nth()`, `.first()`,
-   `.last()`) are reported. Dialogs are accepted, while recording the clicks too; `nextDialog("dismiss")` before a
-   step declines the one it opens.
-4. **Preview and adjust the timing.** `npm run studio` starts Remotion Studio: open the address it prints
-   (http://localhost:3000) in a Windows browser to scrub through every recorded tutorial. The top left of the
-   picture (in Studio only) names the step being shown, such as `Backbone creation #3`: the third step since
-   `chapter("Backbone creation")`. `npm run steps -- <name>` lists every step with its time in the video.
+- Pick elements by a name or text only they have. The recorder warns about steps that pick by position (`.nth()`,
+  `.first()`, `.last()`): another match before it, on a later day, changes which one is used. A button that is one of many
+  alike (the "Create task" of each route) is better found as the button in the card with that route's name.
+- Name what the tutorial creates in `cleanUp`; a "strict mode violation" means something was left behind.
+- Say why as well as what, in short sentences. Most lines should be `{ wait: false }`, spoken while the steps happen.
+- A word the voice gets wrong goes in `pronunciations.json` (below), not in the line.
 
-   **The timing editor**, `npm run timing -- <name>` (http://localhost:3100, `--port` for another), is the easy way:
-   the video in a player (`@remotion/player`) beside the steps; choosing one jumps to it and gives its hold, speed,
-   line start, wait, text, and overlay settings, and every change plays at once (the page works out the edit as the
-   render does). Save writes the timing file (rewriting it: comments are not kept, the old file goes to `.bak`), Make
-   voice runs `npm run narrate` for changed texts. "New chapter here", "New line here" and "New overlay here" add a
-   chapter, a narration line or an on-screen text overlay card before the chosen step, without recording again
-   (`chapters`, `lines` and `overlays` in the timing file, each `at` a step; added lines are named `<step> +<n>` for
-   their voice, and added overlays `<step> ~<n>`). "Write into the script" turns added chapters, lines and overlays
-   into `chapter()`, `say()` and `overlay()` lines in `scripts/<name>.ts`. It also starts recording again: "Record all",
-   and on each recorded chapter "record from here" (`record --from`) and "redo clicks" (`codegen.ps1 -Chapter` on Windows
-   through `powershell.exe`, then "Use the new clicks": `replace-chapter`, then `record --from`), one job at a time, with
-   its output shown. Or change the timing in `scripts/<name>.timing.ts` (in git)
-   by hand; Studio shows a saved change straight away:
+## Less common roads
 
-   ```ts
-   export default defineTiming({
-     edit: { minGapMs: 700, keepGapMs: 250 },                 // how still stretches are cut
-     steps: {
-       "Backbone creation #3": { speed: 2, until: "Backbone creation #12" },  // twice as fast up to that step
-       "Backbone creation #12": { holdMs: 1500 },           // 1.5 s more still picture before the step
-       "Backbone creation #14": { holdMs: -800 },           // 0.8 s less of the wait before it
-       "Select unknown waypoint #1": { delayMs: -500, wait: true, text: "A better line." },  // a say() step
-       "Flight order #1": { afterLine: true },             // wait for the line before (showPdf does by default)
-     },
-     overlays: [
-       { at: "Backbone creation #3", title: "Tip", text: "Click on the map to add each waypoint", position: "top-right" },
-     ],
-   });
-   ```
+### Recording clicks by hand
 
-   `until` defaults to the next step; `speed` below 1 slows down. For a `say()` step, `delayMs` moves the line,
-   `wait` overrides whether the next step waits for it, and `text` says and shows something else (run
-   `npm run narrate -- <name>` to hear it in Studio; until then the line is a caption only). Recording again keeps
-   all of this, as the steps keep their names; the names after a changed line of a chapter move, and the timing file
-   then warns (in Studio, `npm run steps` and the render) about the steps it names that are no longer there.
-5. **Render (WSL).** `npm run render -- <name>` makes the narration (new or changed lines only) and the video from
-   the last recording and the timing file, and writes to `out/`:
-   - `<name>.mp4`: the finished video with voice and music
-   - `<name>-picture.mp4`, `<name>-voice.wav` and `<name>-music.wav`: picture, voice and music separately, all
-     starting at 0, for fine tuning in DaVinci Resolve (`--clean-picture` renders `<name>-picture.mp4` without
-     burned-in captions so you can style or cut subtitles from `<name>.srt` in Resolve; `--draft` renders a fast
-     half-resolution preview of `<name>.mp4` without separate stems)
-   - `<name>-resolve.fcpxml`: a Final Cut Pro XML v1.9 timeline ready to import into DaVinci Resolve (*File → Import →
-     Timeline…*) with `<name>-picture.mp4` on the video track, each individual narration sentence placed as its own
-     labelled clip on Audio 1 (making it easy to split between chapters and insert real camera footage),
-     `<name>-music.wav` on Audio 2, and timeline markers at every chapter and overlay
-   - `<name>.srt`: the narration as subtitles, at most two lines at a time like the captions
-   - `<name>-chapters.txt`: the chapters with their start times, ready for a YouTube description (only when the
-     script has `chapter(...)` steps)
+`npm run codegen -- <name> [startPath]` opens the site in a browser (on Windows: see the Windows section) and writes your
+clicks live to `recorded/<name>.js`. When you close the browser, `scripts/<name>.ts` is created from them if it does
+not exist yet; otherwise paste the steps into `run()`. Fill in title and subtitle. Zooming and panning on the route
+editor's map are recorded exactly, as `map.*` lines; typed text, dialogs, and dates (as `day(n)`) are handled.
+`--paused` starts without recording (set the page up by hand, F10 starts).
+`npm run login` (or the first `codegen`) saves the login.
 
-   Rendering never runs the steps again: it makes the video from the last recording, as often as you like.
+A small bar at the bottom left of the browser shows the hotkeys. Each works as `Ctrl+Shift+F<n>`, `Ctrl+Shift+<n>`
+(`F10`: `Ctrl+Shift+0`), or plain `F<n>`:
 
-   The narration is fitted in when the video is made: a line starts at its `say()`, once the line before it has
-   been said, and the step after a line that is waited for starts once it has been said. Where the recording is
-   shorter than that, the picture is held still (just before the next step's camera move, while the page is still).
+| Key | Does | Writes |
+|---|---|---|
+| F7 | overlay card: heading, position, text, optional narration | `overlay("...", { title, position })` |
+| F8 | new phase: name and the narration spoken during it | `chapter("...")` and `say("...", { wait: false })` (a commented `say` if left empty) |
+| F9 | start/end hiding: what you do between is performed but cut from the video (a red badge shows) | `startHidden()` ... `endHidden()` |
+| F10 | pause/resume recording (F7 and F8 work while paused: they apply from where you resume) | nothing |
 
-Only new or changed narration lines are generated: the voice is cached in `.cache/`.
+### Single-pass live recording
 
-On Linux or macOS with a desktop (or WSLg), `npm run codegen -- <name>` and `npm run live -- <name>` run the exact same
-`windows/capture.mjs` recorder (with map positions, `F7`–`F10` hotkeys, `--chapter`, `--paused`, and auto-script
-generation) directly in Linux Chromium.
+For tasks that download a lot or must not run twice (the background map generator): `npm run live -- <name>` records the
+frames and `public/recordings/<name>/timeline.json` while you click once (frame capture pauses while the F7/F8 dialogs are
+open). Skip `record`: go to `npm run timing -- <name>` and `npm run make -- <name> --no-record`. To get past a long download,
+hide it with F9 (the video crossfades over it) or set the step's speed to 4 in the timing editor; still stretches are cut anyway.
+It does not replay: a live recording cannot be checked or re-recorded except by doing it again.
 
-## How it works
+### Re-recording one chapter
 
-- **Recording** (`src/runner/record.ts`): the browser itself streams a sharp JPEG of every screen change (at twice
-  the resolution, so zooming in stays crisp). A script inside the page reports where every click and keystroke
-  lands, so the camera and cursor follow whatever the script does.
-- **Steps** (`src/runner/record.ts`): every line of the script that does something (a click, typing, a map
-  gesture, `say`, `highlight`, `pause`, `showPdf`) is logged as a step named `<chapter> #<n>` (`Start #<n>` before
-  the first chapter), which the timing file refers to.
-- **Pacing** (`src/runner/record.ts`): before each step the recording waits until the page has stopped changing,
-  then holds it still while the camera moves to the target (`STEP_LEAD_MS`), so nothing happens while the view
-  moves; after each step it pauses (`STEP_PAUSE_AFTER_MS`, 0.9 s). Both are in `src/shared/edit.ts`.
-- **Cutting and timing** (`src/shared/edit.ts`): stretches where nothing happens (no screen change, action,
-  highlight or pause) longer than 0.7 s are shortened to 0.25 s. Page loads and hesitation disappear. The defaults
-  are `DEFAULT_EDIT` in `src/shared/timeline.ts`, applied when rendering; a tutorial's own
-  `edit: { minGapMs, keepGapMs }` is saved with its recording, and the timing file's `edit` goes over both. Hidden
-  parts (`startHidden`/`endHidden`) are cut entirely, and the video crossfades over the cut; their steps do not
-  move the camera or the cursor. Then the timing file's speeds, holds and shortened waits are applied, and last the
-  narration is placed (see step 5 above).
-- **Camera** (`src/shared/camera.ts`): moves in on the element clicked, typed in or highlighted, stays while the
-  work continues, and zooms out after a quiet spell or for large elements such as the map. Tune with `CAMERA`.
-- **Timing editor** (`src/editor/`): `server.ts` bundles `main.tsx` with esbuild, serves it with `public/` (with
-  ranges, for seeking in the voice and music) and the recording, and writes the timing file; `main.tsx` plays
-  `TutorialVideo` with the edited timing.
-- **Narration** (`src/runner/narrate.ts`): the voice for each `say()` step, with the timing file's `text` where it
-  has one, in `public/recordings/<name>/voice.json` and `narration/`, with the pauses in each line, which time
-  the captions of long lines.
-- **Video** (`src/remotion/`): title card, the page in a window on a background, the camera, a drawn cursor
-  gliding on a slight curve with a ripple on each click, highlights, chapter labels, captions, the voice and the
-  music. Change the look in `brand.ts`, `theme.ts`, `TutorialVideo.tsx` and `Screen.tsx`.
-- **Clean-up** (`src/runner/cleanup.ts`): deletes a tutorial's `cleanUp` routes and navigation tasks through the
-  site's API, logged in with `.auth/state.json`.
+- **Script is fine, recording failed or the script changed from a chapter on:** `npm run make -- <name> --from "<chapter>"`
+  (or `npm run record -- <name> --from "<chapter>"`). The steps before it are played as when recording but not kept,
+  to bring the site to where the chapter starts; the recording keeps its earlier part. It requires the steps before the
+  chapter to be those of the last recording (it checks, and says so if not: record the whole tutorial). A stopped
+  recording's `make` message gives this command with the chapter it stopped in.
+- **The clicks of a chapter changed:** `npm run codegen -- <name> --chapter "<title>"` replays the steps before the
+  chapter quickly (no narration; map steps go straight to their result), then records the chapter's clicks into
+  `recorded/<name>.chapter.js`. `npm run replace-chapter -- <name> "<title>"` puts them into the script, keeping the
+  `chapter(...)` line and the narration after it (the old script goes to `.bak`). Then `--from "<title>"`. The timing editor
+  has both as buttons on each chapter ("redo clicks", "record from here"). Run `npm run cleanup -- <name>` first if the
+  steps before the chapter create things.
 
-## The look
+### The timing editor and the timing file
 
-Every video shares the same profile, set in `src/remotion/brand.ts` (logo, colours, end screen links) and
-`src/remotion/theme.ts` (font, background):
-
-- **Title screen**: the logo, `series` and `title`, and `subtitle`, from the tutorial script.
-- **During the tutorial**: a header strip above the page with the logo on the left and the series and title on the
-  right, so the logo stays visible when the camera zooms in.
-- **End screen**: "Next tutorial: …" when the script sets `next`, otherwise "Thanks for watching", and the links in
-  `brand.endScreen.links` (the app, the guides, more tutorials, the FAQ).
+`npm run timing -- <name>` (`--port` for another): the video beside the steps. Hold, speed (up to a later step), line
+start, whether the next step waits, text, overlay settings; "New chapter here", "New line here", "New overlay here" add
+them without recording again; "Write into the script" turns added ones into `chapter()`, `say()`, `overlay()` lines
+(old script to `.bak`); "Make voice" makes changed lines; "Record all", "record from here" and "redo clicks" record again.
+Save writes `scripts/<name>.timing.ts` (comments are not kept, the old one goes to `.bak`). You can edit it by hand;
+`npm run steps -- <name>` lists the step names with their times, and `npm run studio` (Remotion Studio, http://localhost:3000,
+step names at the top left of the picture) scrubs through the recordings.
 
 ```ts
-export default defineTutorial({
-  title: "Creating a 2.A3 route",
-  subtitle: "Contract navigation with time controls",
-  series: "Route editor",
-  next: "Creating a 2.A5 route",
-  ...
+export default defineTiming({
+  edit: { minGapMs: 700, keepGapMs: 250 },                  // how still stretches are cut
+  steps: {
+    "Backbone creation #3": { speed: 2, until: "Backbone creation #12" },  // twice as fast up to that step (below 1: slower)
+    "Backbone creation #12": { holdMs: 1500 },              // 1.5 s more still picture before the step (negative: less)
+    "Select waypoint #1": { delayMs: -500, wait: true, text: "A better line." },  // a say() step: start, wait, other text
+    "Flight order #1": { afterLine: true },                 // wait for the line before (showPdf does by default)
+    "Select waypoint #2": { position: "bottom-right", title: "Tip", durationMs: 4000 },  // an overlay() step
+  },
+  chapters: [{ at: "Start #14", title: "Placing the points" }],
+  lines: [{ at: "Start #14", text: "Now click on the map." }],
+  overlays: [{ at: "Start #14", title: "Tip", text: "Click to place each waypoint", position: "top-right" }],
+});
 ```
 
-Changing `series` or `next` in a script needs `npm run record` again (they are saved with the recording); changing
-the brand files only needs a render, and shows live in `npm run studio`.
+The timing file is in git and kept when recording again, as the steps keep their names as long as the chapter's own lines
+stay the same. If a line in a chapter is added or removed, the names after it move, and `steps`, the render and Studio warn
+about names that no longer exist. A changed `text` is only a caption until the voice is made (`npm run narrate -- <name>`,
+"Make voice", or `make`).
 
-## Background music
+### Narration for camera footage and the DaVinci Resolve export
 
-Every video has the same background track, set in `brand.music` (`src/remotion/brand.ts`): at full level on the
-title and end screens, low between narration lines, and lower still under the narration, about 17 dB below the
-voice, fading down just before each line and back up after it. Tune the three levels in `brand.music.levels`.
+For a video made elsewhere (phone, camera footage): write the sentences one per line in a text file (`# Chapter: <title>` or
+`## <title>` marks a chapter, `[pause 1.5s]` or `[pause 800ms]` adds silence, other `#` lines are skipped) and run
+`npm run voice -- briefing.txt [folder]`. It writes `01.wav`, `02.wav`, ..., `combined.wav` (0.6 s between lines),
+`subtitles.srt`, `resolve.fcpxml` (a timeline with every clip and chapter marker) and `index.txt` into `out/<name>-voice/`
+or the folder.
 
-The music file is not in git, since the repository is public and the licence covers using the track in the videos,
-not passing the file on. It is kept in the team's private bucket `gs://airsports-tutorial-assets/music/`, and
-`npm run fetch-assets` downloads it into `public/brand/music/` (with `gcloud` logged in to the project).
+For a tutorial video: `npm run make -- <name> --final`, then in DaVinci Resolve *File → Import → Timeline...* and choose
+`out/<name>-resolve.fcpxml`. Video 1 has the picture, Audio 1 every sentence as its own labelled clip, Audio 2 the music,
+and chapters and overlays are markers, so you can split at a chapter and insert camera footage. To style or cut the
+subtitles yourself, `npm run render -- <name> --clean-picture` renders `<name>-picture.mp4` without burned-in captions
+to use with `<name>.srt`. `npm run render -- <name> --no-captions` leaves the captions out of `<name>.mp4`.
 
-A new track is levelled once, so quiet and loud passages sit at the same distance below the voice:
+### Voice, pronunciation and music
 
+`TTS_PROVIDER` in `.env`: `kokoro` (default; local, free, ~90 MB model downloaded on first use; `TTS_VOICE` such as
+`af_heart`, `af_bella`, `am_michael`, `bf_emma`, `bm_george`), `openai` (`gpt-4o-mini-tts`, tone from `TTS_INSTRUCTIONS`,
+needs `OPENAI_API_KEY`) or `elevenlabs` (needs `ELEVENLABS_API_KEY`, `TTS_VOICE` is a voice id). `TTS_SPEED` is the rate.
+Lines are cached in `.cache/` by provider, voice and text: only new or changed lines are made.
+
+Words said wrong go in `pronunciations.json`, spelled the way they should sound: `"2.A3": "two point eh three"` (a lone "A"
+is read as the word "a": write "eh"). Captions keep the written form. Changing the voice or a pronunciation needs no new
+recording: `make --no-record`, or `npm run narrate -- <name>` to hear it in Studio.
+
+The same background track is on every video, set in `brand.music` (`src/remotion/brand.ts`): full level on the title and
+end screens, low between lines, about 17 dB below the voice under the narration (`brand.music.levels`). It is not in git
+(the licence covers using it in the videos, not passing it on): `npm run fetch-assets` downloads it from the team's bucket.
+A new track is levelled once with `npm run music -- "public/brand/music/<track>.mp3"`, which writes `<track>.levelled.mp3`
+and prints the command that uploads both files to the bucket. A script can use another levelled file with `music: "brand/music/<file>.mp3"`.
+
+### Where to change what
+
+| Change | Where | Then |
+|---|---|---|
+| clicks, lines, overlays, highlights, pauses, chapters, hidden parts, `cleanUp`, title/series/next, captions, music | `scripts/<name>.ts` | `make` (title, series, subtitle and next are re-read when rendering) |
+| speed, holds, line start and text, added chapters/lines/overlays | timing editor or `scripts/<name>.timing.ts` | `make --no-record` |
+| how much stillness is cut, for all tutorials | `DEFAULT_EDIT` in `src/shared/timeline.ts` | `make --no-record` |
+| pause before/after each step | `STEP_LEAD_MS`, `STEP_PAUSE_AFTER_MS` in `src/shared/edit.ts` | `make` |
+| camera zoom behaviour | `CAMERA` in `src/shared/camera.ts` | `make --no-record` |
+| logo, colours, end screen links, music file and levels | `src/remotion/brand.ts` | `make --no-record` |
+| font and background, title/end layout, cursor, highlights, captions | `src/remotion/theme.ts`, `TutorialVideo.tsx`, `Screen.tsx` | `make --no-record` |
+| caption line length | `CAPTION_LINE_CHARS` in `src/shared/captions.ts` | `make --no-record` |
+| site address, page size, start location | `.env` (also record the clicks again) | `make` |
+
+### How it works
+
+`record` (`src/runner/record.ts`) plays the script in headless Chromium at twice the resolution and stores a sharp JPEG of
+every screen change plus where each click and keystroke lands. Before each step it waits for the page to be still and holds
+it while the camera moves; after each step it pauses 0.9 s. `render` (`src/runner/render.ts`, Remotion components in
+`src/remotion/`) cuts stretches where nothing happens, applies the timing file, fits the narration in (a line starts at its
+`say()` once the previous has been said; the picture is held where a line needs time), and draws the camera, cursor, highlights,
+chapters, captions, voice and music. Rendering never touches the site again. `cleanup` (`src/runner/cleanup.ts`) deletes a
+tutorial's `cleanUp` routes and tasks through the API, logged in with `.auth/state.json`.
+
+## Windows and WSL
+
+Everything runs in WSL (or Linux) except, optionally, the interactive click recorder, which is clumsy inside WSL. On Windows,
+once: install Node.js LTS (`winget install OpenJS.NodeJS.LTS`); the first run installs Playwright into
+`%LOCALAPPDATA%\aslt-tutorial-recorder`. Check that http://localhost:8002 opens on Windows (WSL passes `localhost`
+through), or set the address that works as `TUTORIAL_BASE_URL` in `.env`. The folder is
+`\\wsl.localhost\Ubuntu-24.04\home\kolaf\dev\airsportslivetracking\tutorials` (`wslpath -w .` prints it). In PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-24.04\home\kolaf\dev\airsportslivetracking\tutorials\windows\codegen.ps1 <name> [-Path /page] [-Chapter "<title>"] [-Paused] [-Live]
 ```
-npm run music -- "public/brand/music/<track>.mp3"
-```
 
-which writes `<track>.levelled.mp3` beside it (point `brand.music.file` at it) and prints the command that uploads
-both files to the bucket for the rest of the team. The current
-track is "New Morning" by TrackTribe from the YouTube Audio Library (no attribution required). A script can turn the
-music off with `music: false`, or use another levelled file with `music: "brand/music/<file>.mp3"`.
+`-Path`, `-Chapter`, `-Paused`, `-Live` match `codegen` and `live`; `-Viewport "1920,1080"`, `-Geolocation "60.8,11.1"` and
+`-BaseUrl` override `.env` for one run (quote them: PowerShell turns `60.8,11.1` into a list). The login saved on Windows
+is the one WSL uses. The timing editor's "redo clicks" uses Windows PowerShell from WSL; set `TUTORIAL_CAPTURE_OS=linux` in
+`.env` to use Linux/WSLg Chromium instead. View `out/` and Studio from a Windows browser.
 
-`npm run render` also writes `<name>-music.wav`, the music as mixed, beside the picture and the voice.
+## Troubleshooting
 
-## Narration voices
+| What you see | What to do |
+|---|---|
+| `make`/`check` says the login is not valid or missing | `npm run login`, log in, close the browser |
+| a step fails because something is not found | the page changed: look at the failure screenshot (`public/recordings/<name>/stopped.png`, or `out/check/` for `check`), fix the script (or re-record the chapter's clicks), then `make -- <name> --from "<chapter>"` |
+| "strict mode violation: resolved to 2 elements" | an earlier run left something behind: add its name to `cleanUp`, or `npm run cleanup -- <name>` |
+| a recording stopped half way | fix the step, then `make -- <name> --from "<chapter it stopped in>"` (what was recorded is kept) |
+| "was recorded before narration was added afterwards" | record it again: old recordings cannot be used |
+| a sentence shows as a caption but is not heard | its text was changed in the timing file: `npm run narrate -- <name>` or `make --no-record` |
+| the timing file "names a step the recording does not have" | a line of that chapter was added or removed: find the new name with `npm run steps -- <name>` |
+| a sentence is missing from the video | it was spoken inside a hidden part, which is cut with it: move the `say` after `endHidden()` |
+| the render says the music is missing | `npm run fetch-assets`, or `music: false` in the script |
+| a PDF does not show | PDFs opened by clicking cannot be shown: save it in `pdfs/` and use `showPdf("pdfs/<file>.pdf")` |
+| "... is not defined" in a step | check the spelling against the script reference |
+| the map starts in the wrong place, or a map click lands wrong | `TUTORIAL_GEOLOCATION` in `.env` (used for both recordings); record the clicks with the current recorder so they are `map.click(...)` lines. `page.mouse...` steps elsewhere are page positions: they replay right only at the same page size |
+| Studio shows an old version | record again and reload; restart Studio if a new tutorial does not appear |
+| the voice says a word wrong | `pronunciations.json`, or rephrase (or `text` in the timing file) |
 
-Set `TTS_PROVIDER` in `.env`:
+## Commands
 
-- `kokoro` (default): runs locally and is free. Good quality; the model (~90 MB) downloads on first use. Try
-  `TTS_VOICE` `af_heart`, `af_bella`, `am_michael`, `bf_emma` or `bm_george`.
-- `openai`: `gpt-4o-mini-tts`, whose tone follows `TTS_INSTRUCTIONS`. Needs `OPENAI_API_KEY`.
-- `elevenlabs`: the most natural voices. Needs `ELEVENLABS_API_KEY`; `TTS_VOICE` is a voice id.
+Run in `tutorials/` as `npm run <command> -- <arguments>`.
 
-Words the voice says wrong go in `pronunciations.json`, spelled the way they should sound. Changing the voice or a
-pronunciation needs no new recording: the next render (or `npm run narrate -- <name>`, for Studio) makes the lines
-that changed.
+| Command | What |
+|---|---|
+| `make -- <name> [--final] [--from "<chapter>"] [--no-record]` | script to video: record, voice, render (draft unless `--final`) |
+| `check [-- <name> ...]` | dry replay of the scripts against the site, no video; exit 1 if any fails |
+| `login` | log in once; the session is saved in `.auth/state.json` |
+| `codegen -- <name> [startPath] [--chapter "<title>"] [--paused]` | record clicks by hand into `recorded/<name>.js` and create the script |
+| `live -- <name> [startPath] [--paused]` | single-pass recording of frames and timeline while you click |
+| `record -- <name> [--headed] [--from "<chapter>"]` | replay the script headlessly and record the screen; clean-up first, then the voice |
+| `narrate -- <name>` | make the voice for new or changed lines |
+| `render -- <name> [--draft] [--clean-picture] [--no-captions]` | the video (and stems, subtitles, chapters, Resolve timeline) from the last recording |
+| `timing -- <name> [--port n]` | the timing editor, http://localhost:3100 |
+| `steps -- <name>` | list the steps with their names and video times |
+| `studio` | Remotion Studio, http://localhost:3000 |
+| `replace-chapter -- <name> "<title>"` | put a re-recorded chapter's clicks into the script |
+| `cleanup -- <name>` | delete what the script's `cleanUp` names |
+| `voice -- <file.txt> [folder]` | narration and Resolve timeline for camera footage |
+| `pdf-grid -- <file.pdf>` | each PDF page with a 10% grid, into `out/` |
+| `music -- <track.mp3>` | level a new background track |
+| `fetch-assets` | download music and PDFs from the team's bucket |
+| `typecheck` | `tsc --noEmit` |
 
-**Narration for a video made elsewhere** (a phone recording or real-world camera footage edited in DaVinci Resolve):
-write the sentences in a text file, one per line (`# Chapter: <title>` or `## <title>` marks a chapter, `[pause 1.5s]`
-adds extra silence, and other `#` lines are skipped), and run `npm run voice -- my-script.txt [folder]`. It writes
-`01.wav`, `02.wav`, ... in the configured voice, `combined.wav` (all clips with natural spacing), `subtitles.srt`
-(two-line captions), `resolve.fcpxml` (a DaVinci Resolve timeline with every voice clip and chapter marker placed on the
-timeline), and `index.txt`. The default folder is `out/<script name>-voice`.
-
-## Tips
-
-- Record against demo data on the local site, so names and numbers look the same every time and no real
-  contestants appear.
-- Map steps in the route editor replay exactly (`map.view` and `map.click` are coordinates). Mouse steps elsewhere
-  (`page.mouse...`, such as dragging a slider) are positions on the page: they replay correctly only at the same
-  page size (`TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT`) as when the clicks were recorded.
-- Remotion's licence is free for individuals and companies of up to three people; check it if that changes.
+Remotion's licence is free for individuals and companies of up to three people; check it if that changes.

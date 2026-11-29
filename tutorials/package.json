@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "make": "tsx src/runner/make.ts",
+    "check": "tsx src/runner/check.ts",
     "login": "tsx src/runner/login.ts",
     "codegen": "tsx src/runner/codegen.ts",
     "live": "tsx src/runner/codegen.ts --live",

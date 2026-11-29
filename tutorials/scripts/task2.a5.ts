@@ -1,6 +1,6 @@
 import { defineTutorial } from "../src/runner/tutorial";
 
-// A starting point: copy this file, record the clicks with windows/codegen.ps1 (see GUIDE.md) and paste them into run().
+// A starting point: copy this file, record the clicks with windows/codegen.ps1 (see README.md) and paste them into run().
 export default defineTutorial({
   title: "Task 2.A5 Navigation with unknown legs",
   subtitle: "This tutorial shows how to create a navigation task with unknown legs.",

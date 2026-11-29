@@ -896,8 +896,9 @@ export function stepsBeforeChapter(source, title) {
 }
 
 // Plays steps back quickly to reach the state a chapter starts from: narration, highlights and pauses are skipped,
-// map steps go straight to their result
-export async function replaySteps(page, steps) {
+// map steps go straight to their result. replayHelpers() is what the steps use (page, map, say, ...): npm run check runs
+// a whole tutorial with it too.
+export function replayHelpers(page) {
   // A map step may come right after the step that opens the route editor: wait for its map
   const mapCall = async (body, argument) => {
     await page.waitForFunction(() => Boolean(window.__routeEditorMap), null, { timeout: 15000 });
@@ -1021,6 +1022,11 @@ export async function replaySteps(page, steps) {
     pdfPage: () => page.locator("body"),
     pdfRegion: async () => page.locator("body"),
   };
+  return helpers;
+}
+
+export async function replaySteps(page, steps) {
+  const helpers = replayHelpers(page);
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   await new AsyncFunction(...Object.keys(helpers), steps)(...Object.values(helpers));
 }
