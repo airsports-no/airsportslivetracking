@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import './frontendapp.css';
 import { FrontendRouter } from './FrontendRouter';
 import { initUrls } from './urls';
+import { installStaleBuildReload } from './utils/staleBuildReload';
 import { Loading } from './features/route-editor/components/basicComponents';
 
 // sentryDsn/release are injected server-side into document.configuration (base_tailwind.html,
@@ -18,6 +19,9 @@ if (document.configuration.sentryDsn) {
     sendDefaultPii: false,
   });
 }
+
+// Reload once when a lazy chunk of a replaced deploy is gone (see utils/staleBuildReload.ts).
+installStaleBuildReload();
 
 const App = () => {
   const [urlsInitialized, setUrlsInitialized] = useState(false);
