@@ -7,7 +7,7 @@ sent to production. Fictional seeded names only.
 
 ```
 node app/record-app.mjs up              # boot (headless), install the debug APK, give it the address and token, clean the status bar
-node app/record-app.mjs clip home live  # scenarios: home (home, my-flights, preflight), live (live-timer, flight-recorded)
+node app/record-app.mjs clip home live  # scenarios: home (home, my-flights, preflight), live (live-timer, flight-recorded), fly-today (open-today, register)
 node app/record-app.mjs sheet           # contact sheet of the stills
 node app/record-app.mjs down            # adb emu kill; checks that no emulator process is left
 node app/record-app.mjs all             # all of it
@@ -20,11 +20,16 @@ names as environment variables). Needs: Docker containers `tracker_daphne` and `
 
 ## The debug switch (in the app repository, branch `debug-local-server`)
 `androidApp/src/debug/.../DebugSeam.kt` reads `files/debug-server.json` in the app's private storage (pushed by `up` with
-`run-as`, so it survives a restart): `apiBase`, `token` (sent as `Authorization: Token <token>`), `email`, `traccarUrl`. The
+`run-as`, so it survives a restart): `apiBase`, `token` (sent as `Authorization: Token <token>`), `email`, `traccarUrl`, and for the web views `webBase` and `cookies` (the account's Django session and CSRF cookies from `tutorial_account --json`: the Android web view sets them and loads its pages from `webBase`, no Firebase login). The
 `release` source set has a no-op `DebugSeam`; the cleartext exception (`localhost`, `127.0.0.1`, `10.0.2.2` only) is a debug
 manifest overlay. The token is fetched at run time from `manage.py tutorial_account --json --api-token --app-tracking`
-(development only) and is never stored here. Web-view screens (live map, declaration page) still go to production and are not
-filmed; they sign in with a Firebase token.
+(development only) and is never stored here. The web-view screens (booking page, declaration, live map) open on the local site as the account.
+
+## fly-today (a pilot finds a local club flight and books it)
+`clip fly-today` seeds the club flight (`tutorial_app_flights --open-club-flight`, nothing booked), gives the phone a position near the club, films
+`app-open-today.mp4` (Home, "Register today", the list narrowed to the club by typing its name) and `app-register.mp4` (the whole booking: list,
+the site's booking page in the web view, "Book start time", Home with the flight, its flight order "being made", then "ready"; about a minute).
+Needs the Celery worker (the flight order). The booked flight is removed by the next run.
 
 ## What happens
 * Seeding: `manage.py tutorial_app_flights` gives the account flights in "Precision navigation" of its own contest "Starmoen Club Day" (made by the command, never the demonstration contest "Starmoen Open"; a run also removes what older versions put into "Starmoen Open"): two over and

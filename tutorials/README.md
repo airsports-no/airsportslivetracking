@@ -658,6 +658,7 @@ Run in `tutorials/` as `npm run <command> -- <arguments>`.
 | `cleanup -- <name>` | delete what the script's `cleanUp` names |
 | `voice -- <file.txt> [folder]` | narration and Resolve timeline for camera footage |
 | `pdf-grid -- <file.pdf>` | each PDF page with a 10% grid, into `out/` |
+| `pdf-pages -- <file.pdf> [scale]` | each PDF page as a clean image (2x by default), `out/<file>-page-<n>.png`, for a still or push-in in an advertisement |
 | `music -- <track.mp3>` | level a new background track |
 | `fetch-assets` | download music and PDFs from the team's bucket |
 | `typecheck` | `tsc --noEmit` |

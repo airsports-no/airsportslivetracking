@@ -230,3 +230,25 @@ mechanism; what to know when writing:
   words (the report's "Tied lines" table), so trust those numbers, not the reviewer's seconds. A line about a feature shown
   elsewhere (photo management) or only by an overlay is reported "never shown" every time: the edit has the overlay at that time.
 - What is left for the reviewer: pronunciation, accent, music over the voice, and a picture that contradicts the words.
+
+## The app's booking flow against the local site (checked 2026-11-30, making fly-today)
+
+- **Seed**: `manage.py tutorial_app_flights --owner tutorials@demo.invalid --open-club-flight` (a precision task of "Starmoen Flying Club",
+  named for the day, window from local midnight to 21:00 or five hours ahead, the account's team in the contest with aeroplane
+  `LN-TA<owner id>-C1` and the club; three fictional club pilots ahead; nothing booked for the account). The owner of a contest can book
+  in it (`NavigationTaskParticipantPermissions` lets whoever may change the contest take part). Running it again removes every flight in
+  the contest and moves the window to the clock.
+- **The booking page in the app's web view works against the local site** with the debug seam's `webBase` and `cookies` (`record-app.mjs up`
+  writes them): the form is prefilled from the account's team (aircraft, airspeed, club) and a start time one hour ahead; one press of
+  "Book start time" books; the Home card then shows "Flight registered", the take-off time and "Your flight order is being made" and
+  about ten seconds later "Your flight order is ready" with a download button (the Celery worker makes it).
+- **The web content's buttons are not in the uiautomator tree** (only its headings and hints are): tap the button by position (the form's
+  "Book start time" is at 805, 2225 on the 1080x2400 device when the form is scrolled to its end). A swipe that STARTS on an input field
+  focuses it and raises the keyboard: swipe from the right margin (x 1055).
+- **Venue distances**: the emulator's position is in California ("8143 km away"). The list reads Google's last known position, which only
+  moves while something requests GPS: start tracking in the app, send `adb emu geo fix <lon> <lat>` four times, stop (`primeLocation` in
+  `record-app.mjs`). This leaves "N recorded" on Home's Track history tile.
+- **Mail in development**: the flight order's e-mail goes through SMTP with an empty host, so it fails after the order is made
+  (`SMTPServerDisconnected` in the Celery log); nothing is sent, the order still shows "ready".
+- **Flight order of a booked flight**: take the PDF from `EmailMapLink.orders` (`manage.py shell`, `docker cp`); page 1 is the
+  welcome page with the contest and task names, page 4 the map.

@@ -25,6 +25,12 @@ own flights from there (and says so), and nothing else in it. --task (and --cont
 manages instead of the account's own contest (never one of the demonstration contest). --remove only removes. --json prints
 only a JSON object.
 
+--open-club-flight does something else: it makes (or renews) the small club contest "Starmoen Flying Club" with a task named for the day ("Sunday
+morning navigation") that is open for registration today, so that the app's "Register today" list has a flight the account can book (the account owns
+the contest, which is enough to register in it, and has its team there with an aeroplane and the club; nothing is booked for it) and a few fictional
+club pilots have flights ahead. Every run removes the flights in that contest first and moves the window to the clock; with --remove it removes the
+contest and the club pilots. Same marker, so seed_tutorial_data --reset removes it too. Nothing is e-mailed in development: see the notes of the command.
+
 Example: python manage.py tutorial_app_flights --owner tutorials@demo.invalid --past 1 --ahead-minutes 20
 """
 
@@ -49,6 +55,7 @@ class Command(BaseCommand):
         parser.add_argument("--past", type=int, default=1, help="Flights that are over and scored (0 to 5, default 1).")
         parser.add_argument("--ahead-minutes", type=float, help="One more flight that takes off this many minutes from now.")
         parser.add_argument("--gpx", metavar="PATH", help="Write the GPX file of the flight that is ahead here.")
+        parser.add_argument("--open-club-flight", action="store_true", help="Make (or renew) the club flight open for registration today.")
         parser.add_argument("--seed", type=int, default=7)
         parser.add_argument("--remove", action="store_true", help="Only remove what was made earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
@@ -59,6 +66,20 @@ class Command(BaseCommand):
                 "tutorial_app_flights only runs in development (MODE=dev, so DEBUG is on): it makes flights and changes the "
                 "access enforcement mode of its process. Nothing was changed."
             )
+        if options["open_club_flight"]:
+            try:
+                club = tutorial_app_flights.open_club_flight(options["owner"], remove_only=options["remove"])
+            except SeedError as error:
+                raise CommandError(str(error)) from error
+            if options["json"]:
+                self.stdout.write(json.dumps(club.as_dict(), indent=2))
+            elif club.removed:
+                self.stdout.write("Removed the club contest and its pilots")
+            else:
+                self.stdout.write(f"Task {club.task_name!r} (id {club.task_id}) in {club.contest_name!r} (id {club.contest_id}), open until {club.window_end:%H:%M}Z")
+                for pilot in club.pilots:
+                    self.stdout.write(f"  club pilot {pilot}")
+            return
         try:
             result = tutorial_app_flights.add_account_flights(
                 options["owner"],

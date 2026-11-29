@@ -245,12 +245,18 @@ function registerTrackingDevice() {
   const result = run("docker", ["exec", "-w", "/src", param("processor-container"), "python", "-c", script], { allowFailure: true });
   if (!/device ok/.test(result.stdout || "")) log("WARNING: could not register the tracking device in Traccar: live positions will not be accepted");
 }
-function configureApp(token, email) {
+function configureApp(account) {
+  // The web views: the site's own address and the account's session cookies (nothing is stored on this side: both come from the
+  // development-only command at run time), so that the app's web pages (booking, declaration, live map) open on the local site
+  // as the tutorial account instead of the production login
+  const cookies = [account.sessionCookie, account.csrfCookie].filter((c) => c && c.name && c.value).map((c) => ({ name: c.name, value: c.value }));
   const config = JSON.stringify({
-    apiBase: "http://localhost:8002/api/v1/",
-    token,
-    email,
+    apiBase: `${param("site")}/api/v1/`,
+    token: account.apiToken,
+    email: account.email,
     traccarUrl: `http://localhost:${param("traccar")}/`,
+    webBase: param("site"),
+    cookies,
   });
   // The file lives in the debug app's private storage (run-as works for debuggable builds only). Written through stdin: not in a command line.
   const result = spawnSync(ADB, ["-s", SERIAL, "shell", `run-as ${PACKAGE} sh -c 'mkdir -p files && cat > files/debug-server.json'`], { env, input: config });
@@ -290,7 +296,7 @@ async function up() {
   installApk();
   const account = accountToken();
   registerTrackingDevice();
-  configureApp(account.apiToken, account.email);
+  configureApp(account);
   cleanDevice();
   log(`ready: the app is pointed at ${param("site")} and signed in as ${account.displayName}`);
 }
@@ -381,6 +387,35 @@ async function freshApp(waitForText = /Hello, /) {
 // ---------------------------------------------------------------------------------------------------------------------------
 // Scenarios: what is seeded, and the clips, with a little real interaction each
 // ---------------------------------------------------------------------------------------------------------------------------
+/** The emulator's position is far from Norway and the "Register today" list says how far each venue is: give the phone a position at
+ *  the club (a few fixes while the app tracks, which also updates Google's last known position that the list reads), then stop. */
+async function primeLocation(lon = 11.25, lat = 60.67) {
+  await freshApp();
+  const hint = await waitFor("Tap play to share your position.", 15);
+  if (!hint) return;
+  tapAt(136, hint.cy - 40);
+  await sleep(2500);
+  for (let i = 0; i < 4; i++) {
+    adbTry("emu", "geo", "fix", String(lon), String(lat));
+    await sleep(1000);
+  }
+  await tapText("Later", { optional: true });
+  await sleep(500);
+  tapAt(136, hint.cy - 40);
+  await tapText("Stop", { seconds: 10 });
+  await sleep(1000);
+}
+/** Open "Register today" and narrow the list to the club by its name, as a pilot would; the keyboard is put away again. */
+async function openList(search = "Flying Club") {
+  await tapText("Register today");
+  await tapText("Search contest, task or country");
+  await sleep(800);
+  adb("shell", "input", "text", search.replace(/ /g, "%s"));
+  await sleep(1500);
+  back();
+  await sleep(1200);
+}
+
 const SCENARIOS = {
   // A flight is coming up: Home, the list of flights, the pre-flight checks
   home: {
@@ -418,6 +453,52 @@ const SCENARIOS = {
           await sleep(2500);
         });
       }
+    },
+  },
+  // (helper below)
+  // A pilot finds a local club flight open today and books it: the native "Register today" list, then the site's booking page in the
+  // app's web view (on the local site as the account, see the debug switch), and Home with the new flight and its flight order.
+  // Seeds the club flight (tutorial_app_flights --open-club-flight: nothing is booked for the account) and, so that Home has no upcoming
+  // flight before the booking, only flights that are over.
+  "fly-today": {
+    clips: ["open-today", "register"],
+    async run(only) {
+      const club = JSON.parse(manage("tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", "--json").stdout.replace(/^[^{]*/, ""));
+      log(`club flight: ${club.task.name} in ${club.contest.name} (task ${club.task.id})`);
+      seed({ ahead: null, past: 1 });
+      await primeLocation();
+      if (only("open-today")) {
+        await freshApp();
+        await record("app-open-today", Number(param("seconds")) || 22, async () => {
+          await sleep(2500);
+          await openList();
+          await sleep(5000);
+        });
+      }
+      if (only("register")) {
+        // Starting again: nothing booked (the first clip books nothing)
+        manage("tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", "--json");
+        await freshApp();
+        await record("app-register", Number(param("seconds")) || 70, async () => {
+          await sleep(1500);
+          await openList();
+          await sleep(1500);
+          await tapText("Register a flight");
+          await waitFor(/Book start time/, 40);
+          await sleep(3000);
+          swipe(1055, 1700, 1055, 800, 600); // down the form (from the margin: a swipe that starts on a field focuses it): what is already filled in, the time, the wind
+          await sleep(3500);
+          // The page's own button, at the foot of the form (the web content's accessibility tree does not list it: tapped by position,
+          // the device being fixed at 1080x2400)
+          tapAt(805, 2225);
+          await waitFor(/Hello, /, 60);
+          await sleep(3000);
+          // The flight order: "being made", then "ready" (the Celery worker makes it)
+          await waitFor(/Your flight order is ready/, 90);
+          await sleep(3000);
+        });
+      }
+      adbTry("shell", "am", "force-stop", PACKAGE);
     },
   },
   // A flight is on: tracking, the gate countdown on the Timer page, and the end of the flight

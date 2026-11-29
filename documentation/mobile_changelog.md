@@ -32,6 +32,11 @@ that says what a pilot, an organiser or an admin gets.
 - **A failed flight-order e-mail no longer turns the flight order into "failed" (no API change):** the flight order stays `ready` with its download path, and `flight_order_status.reason` (otherwise `null` for `ready`) then says that the e-mail could not be sent, which the Home card may show next to the download.
 - **Booking your own flight checks the task's hours (no API change):** `contestant_self_registration` (the booking page, also in the app's web view) refuses a Starting Point Time outside the task's start and finish time with a 400 whose message names the allowed hours in the contest's time zone; with adaptive start the chosen time is what counts. Organisers adding contestants and the MSFS practice flight are not affected.
 - **A saved partial declaration survives a visit to the live map (no API change):** loading a contestant's score data (`/api/v1/contestant/<id>/score_data/`) for a flight whose declaration is not complete no longer replaces the saved declaration by an empty one, so "Declaration needed" no longer comes back after the pilot opened the map.
+### 2026-11-30
+#### Backend
+- **Development-only filming support, update:** `tutorial_app_flights --open-club-flight` makes the small club contest "Starmoen Flying Club" with a task named for the day that is open for registration today (the app's "Register today" list), with the account's team (aeroplane and club) in it and a few fictional club pilots ahead; nothing is booked for the account, which books it itself in the app. No API change, no production effect.
+#### App
+- **Debug builds only: the web views can use the local site too (release builds compile a no-op):** `debug-server.json` may also hold `webBase` and session `cookies`; the Android web view then sets those cookies for that address and loads its pages from there (no Firebase login) and accepts the host. Without them the web views are unchanged. Nothing changes for a pilot.
 
 ### 2026-11-29
 #### Backend

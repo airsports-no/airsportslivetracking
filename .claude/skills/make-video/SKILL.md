@@ -30,6 +30,10 @@ is the method and the things the README cannot tell you.
   "--flights", "2", "--json"])` adds fictional pilots with generated, scored flights to a task the script has just
   created, for any task type, and returns the live map path, the replay path and each contestant's flight order path.
   It takes about ten seconds per pilot, so call it between `startHidden()` and `endHidden()`.
+- **A club flight open for registration today.** `tutorial_app_flights --owner tutorials@demo.invalid
+  --open-club-flight` makes "Starmoen Flying Club" with a task named for the day, the account's team ready in it and
+  three fictional pilots ahead; the account books the flight itself, in the app. Every run renews it to the clock, so
+  run it in daytime: the task's name and the times on screen follow the clock.
 - **Replay** of flown flights on the live map: the `replay_path` (`?mode=playback&autoplay=true`), with `&speed=12`.
 
 If a contest or an account is missing, run the two commands above (and `tutorial_account`) rather than making data by
@@ -172,8 +176,10 @@ check after the final recording that words and picture agree.
 **The mobile app can be filmed.** `tutorials/app/record-app.mjs` boots an Android emulator, installs a debug build of
 the app from `~/dev/airsports_mobile` (branch `debug-local-server`), points it at the local site as the tutorial
 account, plays a GPS track into it and records named clips; `tutorials/app/README.md` has the commands. The app's own
-screens show the seeded data and real live scoring. Screens that open web pages still go to production: do not film
-them.
+screens show the seeded data and real live scoring. The web views (booking page, declaration, live map) open on the
+local site as the tutorial account through the debug switch. The native "Register today" list shows every public task
+of the development database, real contests among them: narrow it by typing the seeded club's name, and use only the
+filtered stretch. `clip fly-today` films finding and booking a flight.
 
 **A flight order exists only after it is generated.** For a task the script has just created, generate it in a hidden
 part with `await flightOrder(taskId, contestantId)` (it returns the path `showPdf` takes) before `showPdf`. To find the
@@ -213,10 +219,16 @@ tutorial is rarely good ad footage.
 Footage from elsewhere (generated mood shots, clips of the mobile app) goes in `tutorials/public/media/` and into an
 ad as a `video` scene; `ads/pilot-teaser.ts` is a finished ad to start from. For an ad, judge frames of every scene in
 every shape: the listening review has nothing to say about a film without narration.
+A `video` scene needs about 0.3 s of source beyond its seconds (more at a slow speed), because the fade into the next
+scene plays the clip's tail; `focus` and `override` are keyed by shape. A paper the product makes (a flight order) is
+shown as the real document: `npm run pdf-pages -- <file.pdf>` writes its pages as images.
 
 Generated video (the `gemini-omni-flash-api` skill, key in `tutorials/.env.local`) is for mood footage of flying only,
 never for anything presented as the product. It costs money per clip: reuse what is in `public/media/`, and ask the
 owner before generating more than a couple of shots.
+Film a take-off from behind the aircraft, starting from a still of it parked with a low camera behind: side views
+drift within two seconds. Look at every 0.25 s of a generated clip and cut before the shape changes (the tailplane
+rising above the wing line); slow the clean part down if it is short.
 
 After seeding, count the rows of the ranking in the footage: a duplicate name or a "Not started yet" row ruins a
 "ten pilots" scene.

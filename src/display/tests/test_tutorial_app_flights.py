@@ -198,3 +198,116 @@ class TutorialAppFlightsOwnContest(TransactionTestCase):
         removed = run_own_json("--remove")
         self.assertEqual(removed["removed"], 0)
         self.assertFalse(Contest.objects.filter(name=tutorial_seed.APP_CONTEST_NAME).exists())
+
+
+def run_club_json(*arguments):
+    out = io.StringIO()
+    call_command("tutorial_app_flights", "--owner", EMAIL, "--open-club-flight", "--json", *arguments, stdout=out)
+    return json.loads(out.getvalue())
+
+
+@override_settings(DEBUG=True)
+class TutorialClubFlight(TransactionTestCase):
+    """--open-club-flight: a small club contest with a flight open for registration today, which the account can book."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = MyUser.objects.create(email=EMAIL)
+        self.person = Person.objects.create(first_name="Ace", last_name="Demo", email=EMAIL)
+
+    def test_refused_outside_development_and_nothing_is_made(self):
+        with override_settings(DEBUG=False):
+            with self.assertRaises(CommandError):
+                run_club_json()
+        self.assertFalse(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).exists())
+
+    def test_the_flight_is_in_the_list_for_today_and_nothing_is_registered_for_the_account(self):
+        from display.services.open_registration import describe, open_registration_tasks_today
+
+        made = run_club_json()
+        contest = Contest.objects.get(pk=made["contest"]["id"])
+        self.assertEqual(contest.name, tutorial_seed.CLUB_CONTEST_NAME)
+        self.assertEqual(contest.contest_website, f"{tutorial_seed.MARKER_PREFIX}{self.owner.pk}/club")
+        self.assertNotEqual(contest.name, tutorial_seed.DEMO_CONTEST_NAME)
+        task = contest.navigationtask_set.get()
+        self.assertTrue(task.allow_self_management)
+        self.assertRegex(task.name, r"^\w+day (morning|afternoon|evening) navigation$")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        listed = open_registration_tasks_today("Europe/Oslo", now, self.owner)
+        self.assertEqual([item.pk for item in listed], [task.pk])
+        described = describe(listed[0], now)
+        self.assertTrue(described["is_open_now"])
+        self.assertIsNotNone(described["latitude"])
+        self.assertEqual(described["task_type"]["coarse_family"], "precision")
+        # Not listed for a stranger: the task is private
+        stranger = MyUser.objects.create(email="stranger@example.invalid")
+        self.assertEqual(list(open_registration_tasks_today("Europe/Oslo", now, stranger)), [])
+        # The account has its team in the contest (aeroplane and club, as the booking form needs) but no flight
+        contest_team = contest.contestteam_set.get(team__crew__member1=self.person)
+        self.assertEqual(contest_team.team.club.name, tutorial_seed.CLUB_NAME)
+        self.assertTrue(contest_team.team.aeroplane.registration.startswith(f"LN-TA{self.owner.pk}-"))
+        self.assertFalse(task.contestant_set.filter(team=contest_team.team).exists())
+        # A few other club pilots have flights ahead, with a start time
+        others = task.contestant_set.all()
+        self.assertEqual(others.count(), 3)
+        self.assertTrue(all(item.takeoff_time > now for item in others))
+
+    def test_the_account_registers_by_the_websites_own_endpoint_and_the_flight_order_is_queued(self):
+        from unittest.mock import patch
+
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+
+        made = run_club_json()
+        task = Contest.objects.get(pk=made["contest"]["id"]).navigationtask_set.get()
+        contest_team = task.contest.contestteam_set.get(team__crew__member1=self.person)
+        client = APIClient()
+        client.force_authenticate(user=self.owner)
+        start = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        with patch("display.tasks.generate_and_maybe_notify_flight_order.apply_async") as queued:
+            with tutorial_seed.seeding_environment():
+                response = client.put(
+                    reverse("navigationtasks-contestant-self-registration", kwargs={"contest_pk": task.contest_id, "pk": task.pk}),
+                    data={
+                        "starting_point_time": start.isoformat(),
+                        "contest_team": contest_team.pk,
+                        "adaptive_start": False,
+                        "wind_speed": 0,
+                        "wind_direction": 0,
+                        "flight_mode": "real",
+                    },
+                    format="json",
+                )
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(queued.call_count, 1)
+        self.assertEqual(queued.call_args[0][0][1], EMAIL)
+        self.assertTrue(task.contestant_set.filter(team=contest_team.team, self_registered=True).exists())
+
+    def test_running_again_keeps_one_contest_removes_flights_and_follows_the_clock(self):
+        first = run_club_json()
+        task = Contestant.objects.filter(navigation_task_id=first["task"]["id"]).first().navigation_task
+        Contestant.objects.filter(navigation_task=task).first().delete()
+        second = run_club_json()
+        self.assertEqual(first["contest"]["id"], second["contest"]["id"])
+        self.assertEqual(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).count(), 1)
+        self.assertEqual(second["removed_flights"], 2)
+        self.assertEqual(Contestant.objects.filter(navigation_task=task).count(), 3)
+        self.assertEqual(Person.objects.filter(email__startswith=f"demo-pilot-{self.owner.pk}-9").count(), 3)
+        self.assertEqual(Crew.objects.filter(member1=self.person).count(), 1)
+
+    def test_remove_and_the_seed_reset_remove_everything_it_made_and_leave_the_account(self):
+        from display.models import Club
+
+        tutorial_seed.seed(EMAIL, flights=1, seed=1)
+        run_club_json()
+        removed = run_club_json("--remove")
+        self.assertTrue(removed["removed"])
+        self.assertFalse(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).exists())
+        self.assertFalse(Club.objects.filter(name=tutorial_seed.CLUB_NAME).exists())
+        self.assertFalse(Aeroplane.objects.filter(registration__startswith=f"LN-TA{self.owner.pk}-C").exists())
+        run_club_json()
+        tutorial_seed.seed(EMAIL, flights=1, seed=1, reset=True)
+        self.assertFalse(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).exists())
+        self.assertFalse(Club.objects.filter(name=tutorial_seed.CLUB_NAME).exists())
+        self.assertFalse(Person.objects.filter(email__startswith=f"demo-pilot-{self.owner.pk}-9").exists())
+        self.assertTrue(Person.objects.filter(email=EMAIL).exists())

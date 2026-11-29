@@ -73,6 +73,10 @@ APP_CONTEST_NAME = "Starmoen Club Day"  # the tutorial account's own flights (tu
 KIND_TUTORIAL = "tutorial"
 KIND_DEMO = "demo"
 KIND_APP = "app"
+KIND_CLUB = "club"
+# A small local club with a flight open for registration today (tutorial_app_flights --open-club-flight), the account's to book
+CLUB_CONTEST_NAME = "Starmoen Flying Club"
+CLUB_NAME = "Starmoen Flying Club"
 # An address that cannot exist and names the owner: it says that the command made the contest for that owner
 MARKER_PREFIX = "https://seed.tutorial-data.invalid/"
 DEMO_ROUTE_NAME = "Starmoen Open route"
@@ -334,7 +338,7 @@ def _marker(owner: MyUser, kind: str) -> str:
 def _own_contests(owner: MyUser) -> list[Contest]:
     """The contests the command made for [owner] (the marker names the owner and the kind; the name is free)."""
     return list(
-        Contest.objects.filter(contest_website__in=[_marker(owner, kind) for kind in (KIND_TUTORIAL, KIND_DEMO, KIND_APP)])
+        Contest.objects.filter(contest_website__in=[_marker(owner, kind) for kind in (KIND_TUTORIAL, KIND_DEMO, KIND_APP, KIND_CLUB)])
     )
 
 
@@ -431,6 +435,10 @@ def remove_seeded_data(owner: MyUser) -> list[str]:
     if orphans:
         removed.append(f"{orphans} team(s) of the account's own flights")
     left = _remove_persons(owner)
+    from display.services.tutorial_app_flights import remove_unused_club
+
+    if remove_unused_club():
+        removed.append(f"the club {CLUB_NAME!r}")
     removed.append(
         "the fictional persons, teams and aeroplanes"
         if not left
@@ -515,6 +523,8 @@ def _make_demo_task(
     first_take_off: datetime.datetime,
     last_finish: datetime.datetime,
     route_name: str = DEMO_ROUTE_NAME,
+    task_name: str = DEMO_TASK_NAME,
+    allow_self_management: bool = False,
 ):
     """The task as the website's task creation makes it (NavigationTaskSerialiser.create)."""
     scorecard = _scorecard()
@@ -527,7 +537,8 @@ def _make_demo_task(
         for permission in ("view_route", "delete_route", "change_route"):
             assign_perm(f"display.{permission}", owner, route)
         return NavigationTask.create(
-            name=DEMO_TASK_NAME,
+            name=task_name,
+            allow_self_management=allow_self_management,
             contest=contest,
             route=route,
             editable_route=editable_route,

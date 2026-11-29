@@ -35,12 +35,13 @@ from display.services.tutorial_seed import (
     APP_CONTEST_NAME,
     DEMO_TASK_NAME,
     KIND_APP,
+    KIND_CLUB,
+    CLUB_NAME,
     KIND_DEMO,
     FINISHED_BY_MINUTES_AFTER_TAKE_OFF,
     ROLE_CLEAN,
     ROLE_TYPICAL,
     TRACKER_START_MINUTES_BEFORE_TAKE_OFF,
-    _contest_name,
     _make_demo_task,
     _new_contest,
     _own_contest,
@@ -295,4 +296,185 @@ def add_account_flights(
                     output.write(positions_to_gpx(synthetic.positions))
                 flight.gpx_path = gpx_path
             result.flights.append(flight)
+    return result
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A local club flight that is open for registration today (the app's "Register today" list)
+# ---------------------------------------------------------------------------------------------------------------------
+
+CLUB_AEROPLANE = "LN-TA{owner}-C1"  # the account's aeroplane in the club contest: LN-TA<owner id>- is what the reset recognises
+CLUB_AIR_SPEED_KT = 90.0
+# Fictional club pilots with a start time ahead, so the task looks alive: minutes from now (the account books between them)
+CLUB_PILOTS = ((11, 30), (12, 90), (13, 150))
+CLUB_PILOT_NUMBER_BASE = 90  # demo-pilot-<owner id>-9n@demo.invalid, LN-DM<owner id>-9n: never one of the demonstration contest's
+LAST_CLUB_HOUR = 21  # the window is open until this hour local time, or five hours from now when that is later
+
+
+@dataclass
+class ClubFlightResult:
+    owner: str
+    contest_id: int = 0
+    contest_name: str = ""
+    task_id: int = 0
+    task_name: str = ""
+    window_start: Optional[datetime.datetime] = None
+    window_end: Optional[datetime.datetime] = None
+    pilots: list[str] = field(default_factory=list)
+    removed_flights: int = 0
+    removed: bool = False
+
+    def as_dict(self) -> dict:
+        return {
+            "owner": self.owner,
+            "contest": {"id": self.contest_id, "name": self.contest_name},
+            "task": {"id": self.task_id, "name": self.task_name},
+            "window_start": self.window_start.isoformat() if self.window_start else None,
+            "window_end": self.window_end.isoformat() if self.window_end else None,
+            "pilots": self.pilots,
+            "removed_flights": self.removed_flights,
+            "removed": self.removed,
+        }
+
+
+def club_task_name(local: datetime.datetime) -> str:
+    """A club event named by the day it is for: "Sunday morning navigation"."""
+    part = "morning" if local.hour < 12 else "afternoon" if local.hour < 17 else "evening"
+    return f"{local:%A} {part} navigation"
+
+
+def remove_unused_club() -> bool:
+    """The club of the club contest, when no team refers to it any more (the reset has just removed the teams)."""
+    from display.models import Club
+    from display.models.access_control import ClubManagerMembership
+
+    club = Club.objects.filter(name=CLUB_NAME).first()
+    if club is None or Team.objects.filter(club=club).exists() or ClubManagerMembership.objects.filter(club=club).exists():
+        return False
+    club.delete()
+    return True
+
+
+def _remove_club_pilots(owner) -> int:
+    """The fictional club pilots (demo-pilot-<owner id>-91 and up) with their teams; returns how many could not be removed."""
+    from display.services.tutorial_seed import PILOT_EMAIL, remove_person
+
+    emails = [PILOT_EMAIL.format(owner=owner.pk, number=CLUB_PILOT_NUMBER_BASE + index + 1) for index in range(len(CLUB_PILOTS))]
+    return sum(1 for person in Person.objects.filter(email__in=emails) if not remove_person(person))
+
+
+def _remove_club_flights(contest) -> int:
+    """Every flight in the club contest's tasks (the account's and the fictional pilots'), with their results."""
+    removed = 0
+    for task in contest.navigationtask_set.all():
+        for contestant in list(task.contestant_set.all()):
+            contestant.delete()
+            removed += 1
+    return removed
+
+
+def open_club_flight(owner_email: str, *, remove_only: bool = False, now: Optional[datetime.datetime] = None) -> ClubFlightResult:
+    """
+    A small local club ("Starmoen Flying Club") with a flight that is open for registration today, for the app's "Register today"
+    list: a task named for the day ("Sunday morning navigation": precision, on the demonstration route) that allows self
+    management, with a window from before now to tonight, and the contest's location set. The account owns the contest, which
+    is enough to register in it (NavigationTaskParticipantPermissions lets whoever may change the contest take part), and
+    already has its team there: its crew, an aeroplane and the club, so the booking form is filled and asks only for a time. A
+    few fictional club pilots have flights ahead. Nothing is registered for the account: it books the flight itself, in the
+    app. Running it again makes the window follow the clock and removes every flight in the contest first; with [remove_only]
+    the contest and its pilots are removed (as seed_tutorial_data --reset does).
+    """
+    from display.models import Club, ContestTeam, MyUser
+    from display.services.tutorial_seed import (
+        CLUB_CONTEST_NAME,
+        PILOT_EMAIL,
+        PILOT_NAMES,
+        TIME_ZONE,
+        _local_as_utc,
+        _remove_contest,
+        new_pilot_team,
+    )
+    from zoneinfo import ZoneInfo
+
+    owner = MyUser.objects.filter(email__iexact=(owner_email or "").strip()).first()
+    if owner is None:
+        raise FlightsError(f"There is no user with the e-mail address {owner_email!r}.")
+    person = Person.objects.filter(email__iexact=owner.email).first()
+    if person is None:
+        raise FlightsError(f"{owner.email} has no profile (Person): run tutorial_account first.")
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    result = ClubFlightResult(owner.email)
+    with seeding_environment():
+        with transaction.atomic():
+            contest = _own_contest(owner, KIND_CLUB)
+            if remove_only:
+                if contest is not None:
+                    _remove_contest(contest)
+                    result.removed = True
+                _remove_club_pilots(owner)
+                remove_orphaned_account_teams(owner)
+                remove_unused_club()
+                return result
+            local = now.astimezone(ZoneInfo(TIME_ZONE))
+            window_start = datetime.datetime.combine(local.date(), datetime.time(0), tzinfo=ZoneInfo(TIME_ZONE)).astimezone(
+                datetime.timezone.utc
+            )  # from local midnight: open now whatever the hour
+            window_end = max(
+                datetime.datetime.combine(local.date(), datetime.time(LAST_CLUB_HOUR), tzinfo=ZoneInfo(TIME_ZONE)),
+                now + datetime.timedelta(hours=5),
+            ).astimezone(datetime.timezone.utc)
+            if contest is None:
+                contest = _new_contest(owner, KIND_CLUB, CLUB_CONTEST_NAME, local.date(), 8, LAST_CLUB_HOUR)
+                _make_demo_task(
+                    owner,
+                    contest,
+                    window_start,
+                    window_end,
+                    route_name=f"{contest.name} route",
+                    task_name=club_task_name(local),
+                    allow_self_management=True,
+                )
+            task = contest.navigationtask_set.get()
+            result.removed_flights = _remove_club_flights(contest)
+            contest.start_time = _local_as_utc(local.date(), 8).replace(tzinfo=ZoneInfo(TIME_ZONE))
+            contest.finish_time = _local_as_utc(local.date(), LAST_CLUB_HOUR).replace(tzinfo=ZoneInfo(TIME_ZONE))
+            contest.save(update_fields=["start_time", "finish_time"])
+            task.name = club_task_name(local)
+            task.start_time, task.finish_time = window_start, window_end
+            task.allow_self_management = True
+            task.save(update_fields=["name", "start_time", "finish_time", "allow_self_management"])
+
+            # The account's team in the club contest: its crew, an aeroplane and the club (the booking form needs both)
+            club, _ = Club.objects.get_or_create(name=CLUB_NAME, defaults={"country": "NO"})
+            crew = Crew.objects.filter(member1=person, member2__isnull=True).first() or Crew.objects.create(member1=person)
+            registration = CLUB_AEROPLANE.format(owner=owner.pk)
+            aeroplane, _ = Aeroplane.objects.get_or_create(registration=registration)
+            team = Team.objects.filter(aeroplane=aeroplane).first() or Team.objects.create(crew=crew, aeroplane=aeroplane, club=club)
+            if team.club_id != club.pk or team.crew_id != crew.pk:
+                team.club, team.crew = club, crew
+                team.save(update_fields=["club", "crew"])
+            ContestTeam.objects.update_or_create(
+                contest=contest,
+                team=team,
+                defaults={"air_speed": CLUB_AIR_SPEED_KT, "tracking_device": TRACKING_PILOT, "tracker_device_id": ""},
+            )
+
+            # The fictional club pilots, with start times ahead
+            _remove_club_pilots(owner)
+            number = 0
+            for index, (name_index, minutes) in enumerate(CLUB_PILOTS):
+                first, last = PILOT_NAMES[name_index]
+                email = PILOT_EMAIL.format(owner=owner.pk, number=CLUB_PILOT_NUMBER_BASE + index + 1)
+                club_team = new_pilot_team(email, first, last, f"LN-DM{owner.pk}-{CLUB_PILOT_NUMBER_BASE + index + 1}")
+                club_team.club = club
+                club_team.save(update_fields=["club"])
+                ContestTeam.objects.create(contest=contest, team=club_team, air_speed=80.0 + 5 * index, tracking_device=TRACKING_PILOT)
+                takeoff = (now + datetime.timedelta(minutes=minutes)).replace(second=0, microsecond=0)
+                takeoff -= datetime.timedelta(minutes=takeoff.minute % 5)
+                number += 1
+                _make_contestant(task, club_team, number, takeoff)
+                result.pilots.append(f"{first} {last} {takeoff:%H:%M}Z")
+    result.contest_id, result.contest_name = contest.pk, contest.name
+    result.task_id, result.task_name = task.pk, task.name
+    result.window_start, result.window_end = window_start, window_end
     return result

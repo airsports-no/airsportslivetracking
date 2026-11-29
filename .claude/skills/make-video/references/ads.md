@@ -83,3 +83,25 @@ the seeding command, not by recording real data.
 - **The gate popup in wide**: end the push-in on a rectangle of about 0.26 x 0.29 of the page placed below the hook text
   (`{ x: 0.4, y: 0.38, width: 0.26, height: 0.29 }`): the popup then reads at phone size, and a higher rectangle puts the previous
   gate's label under the hook text. The recording is made at twice the page size, so this crop is still sharp enough.
+
+## What shooting the second ad (fly-today, 2026-11-30) taught
+
+- **A story ad needs a cast of footage kinds, each from its own source**: generated mood footage (place, engine, take-off), the
+  phone app (native list, then the site's own page in the app's web view, then Home), and the REAL document the product makes
+  (the flight order of the flight that was just booked). Cut from a generated blank sheet to the real flight order on a wood-toned
+  table; the real page is rendered by `npm run pdf-pages -- file.pdf` and pushed in with ffmpeg `zoompan` (a 2x supersampled composite;
+  encode at crf 36 or so: a map is heavy, 20 MB otherwise).
+- **A `video` scene needs footage beyond its `seconds`**: the fade into the next scene plays the clip's tail too (`--check` says "needs
+  X s of a Y s file"). Keep about 0.3 s of extra source after each stretch (more at a slow `speed`).
+- **`focus` and `override` take shapes**: `focus: { square: ..., wide: ... }` at scene level (an override may carry its own `focus`, also
+  keyed by shape). A square from a 16:9 file wants a rectangle with w x 1920 = h x 1080 (w = 0.5625 h); from a 9:16 file h = 0.5625 w.
+- **Generated take-off**: a side view drifts (wheels, tail and wing doubling within two seconds). The same aircraft filmed from BEHIND
+  (a still of the parked aircraft from a low camera 30 m behind it as the first frame, "accelerates away from the camera, lifts off after
+  three seconds, camera tilts up") held for 2.5 s around lift-off at 1080p in both shapes; it turns to a cone and the tailplane lifts
+  above the wing line after about 5.2 s. Cut there, and slow it (0.6 to 0.8x) so that roll, lift-off and climb fill the scene. Look at
+  every 0.25 s; a 0.5 s sheet misses the moment the shape changes.
+- **Phone scenes**: record the whole booking once (about a minute), then cut the stretches that tell it (list, form, Home with the flight,
+  flight order ready) with ffmpeg `trim` + `concat`, a hard cut each, 5 to 6 s in all. A native list that shows every public task of the
+  development database must be narrowed by typing the club's name in its search box (a real user action), and the other contests are
+  never on screen; type it and press back to put the keyboard away; do not cut the clip where the unfiltered list shows other contests.
+- **Square phone scenes** are small (the phone is about 700 px high beside a four-line text); keep their text short.
