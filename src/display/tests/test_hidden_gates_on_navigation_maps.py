@@ -8,10 +8,16 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 from django.test import TestCase
 
-from display.calculators.tests.flight_simulator import build_task, curve_with_hidden_gates_route_geojson
+from display.calculators.tests.flight_simulator import (
+    build_task,
+    curve_with_hidden_gates_route_geojson,
+    precision_route_geojson,
+)
 from display.flight_order_and_maps import map_plotter
-from display.flight_order_and_maps.effective_route_rendering import get_effective_route_waypoints, get_task_catalogue_targets
-from display.services.route_geojson import precision_route_geojson
+from display.flight_order_and_maps.effective_route_rendering import (
+    get_effective_route_waypoints,
+    get_task_catalogue_targets,
+)
 from display.utilities.coordinate_utilities import project_position_lat_lon
 from display.utilities.task_types import (
     CURVE_NAVIGATION_TIME_ESTIMATION,

@@ -8,7 +8,7 @@ from copy import deepcopy
 from django.test import TestCase
 
 from display.calculators.tests.cima_scenario_support import CimaScenarioCase
-from display.calculators.tests.flight_simulator import build_task
+from display.calculators.tests.flight_simulator import build_task, precision_route_geojson
 from display.flight_order_and_maps import map_plotter
 from display.flight_order_and_maps.effective_route_rendering import get_task_catalogue_targets
 from display.models import EditableRoute
@@ -20,7 +20,6 @@ from display.services.route_compatibility import (
     get_compatible_task_subtypes,
     get_route_warnings,
 )
-from display.services.route_geojson import precision_route_geojson
 from display.tests.test_hidden_gates_on_navigation_maps import DrawnByThePlotter, lines_pass_near
 from display.utilities.coordinate_utilities import calculate_bearing
 from display.utilities.task_types import UNKNOWN_LEGS, get_task_type
