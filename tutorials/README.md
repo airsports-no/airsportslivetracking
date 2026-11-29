@@ -76,7 +76,7 @@ the site answers and that the saved login is still valid. Output is in `out/`:
 | `<name>-resolve.fcpxml` | DaVinci Resolve timeline: picture, every sentence as its own clip, music, markers (`--final`) |
 | `<name>.srt` | the narration as subtitles, at most two lines at a time |
 | `<name>-title.txt` | the video's title for the upload (`videoTitle` in the script, otherwise the title with the series and the product's name) |
-| `<name>-description.txt` | the description to paste: the script's `description`, the chapter list, the script's `links` (pages of the application and the documentation the video is about), and where to go from here |
+| `<name>-description.txt` | the description to paste: the script's `description` (two or three short paragraphs), its `learn` points under "What you will learn", the chapter list, the script's `links` (pages of the application and the documentation the video is about), and where to go from here |
 | `<name>-chapters.txt` | the chapter list alone, in the form YouTube reads (first at 0:00, each at least ten seconds: a shorter chapter of the video joins the one before it, and the render says so) |
 
 ## Checking that the tutorials still work

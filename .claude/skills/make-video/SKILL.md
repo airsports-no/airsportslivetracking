@@ -84,14 +84,23 @@ hand: every recording then starts from the same state.
    - `out/<name>-description.txt`: the description to paste, made of the script's `description`, the chapter list, the
      script's `links`, and the links every video shares.
    - `out/<name>-chapters.txt`: the chapter list alone.
-   So every script states, beside `title`, `subtitle` and `series`: a `description` (what the viewer will learn, two
-   to four plain sentences in the narration's voice, no sales talk) and `links` to the pages the video is about: the
-   pages of the application it shows (a `url` starting with "/" is a page of the application, for example
-   `/routeeditor/`; never a page that needs an id of the seeded data) and the documentation pages that cover the same
-   ground (`airsports.no/docs/...`: check that the page exists). Set `videoTitle` only when the default title is over
-   100 characters or reads badly. The tool refuses nothing but warns: about a missing description or links, a title
+   So every script states, beside `title`, `subtitle` and `series`:
+   - `description`: two or three short paragraphs, not one line. The first says what the task or feature IS and what is
+     particular about it, for someone who has only heard its name; the second who the video is for and what it shows,
+     from start to end; an optional third, one thing that makes it easy or worth doing. Write it for a person deciding
+     whether to watch, in the narration's plain voice: no sales talk, no "in this video we will", nothing the video
+     does not show. Take the facts from the user documentation, not from memory.
+   - `learn`: three to six points under "What you will learn", each something the viewer can DO or understands
+     afterwards, starting with a verb ("Draw the segments the contestants see"). They follow the video's order and
+     together cover its chapters.
+   - `links`: the pages the video is about: the pages of the application it shows (a `url` starting with "/" is a page
+     of the application, for example `/routeeditor/`; never a page that needs an id of the seeded data) and the
+     documentation pages that cover the same ground (`airsports.no/docs/...`).
+   - `videoTitle` only when the default title is over 100 characters or reads badly.
+   The tool refuses nothing but warns: about a missing or thin description, missing learn points or links, a title
    that is too long, and any address that is not https on the product's own sites (a local address must never reach a
-   public description). Fetch every link once before you report; a description with a dead link is worse than none.
+   public description). Read the finished description file as a viewer would, and fetch every link once before you
+   report: a description with a dead link is worse than none.
    YouTube shows chapters only when the first is at 0:00, there are at least three and each lasts at least ten
    seconds, and it ignores a list that breaks a rule without saying so. The tool keeps the list valid by joining a
    shorter chapter to the one before it and says what it joined: when that hides a chapter a viewer would want to jump

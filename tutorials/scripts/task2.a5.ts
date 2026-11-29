@@ -59,11 +59,24 @@ export default defineTutorial({
   subtitle: "Draw the segments, connect them with unknown legs, make the task, and see what the contestants get.",
   series: "Route creation",
   next: "",
-  description:
-    "How to set up task 2.A5, navigation with unknown legs, from an empty map to a flown task. You draw the segments the " +
-    "contestants see, connect them with unknown legs, and place a hidden gate. Then you see what the contestants get: the " +
-    "flight order with its navigation map and the photos of the unknown-leg points, and the live map with and without the " +
-    "secret elements.",
+  description: [
+    "Navigation with unknown legs (CIMA task 2.A5) is a navigation task where part of the route is hidden from the pilots. " +
+      "They follow segments drawn on their map, and somewhere along a segment they must recognise a ground feature from a " +
+      "photo. The photo gives the course to turn onto, and that leg, the unknown leg, is not on the map.",
+    "This tutorial is for contest organisers. It builds such a task in Air Sports Live Tracking from an empty map: the " +
+      "route in the route editor, the navigation task, and a flight on it. It then shows the task from the other side: " +
+      "the flight order the contestants receive, and the live map as the organiser and as the spectators see it.",
+    "The route editor's guide takes you through the steps in order, so you do not need to know the task's rules by heart " +
+      "to set one up.",
+  ],
+  learn: [
+    "Draw the segments the contestants see, with straight and curved legs",
+    "Connect the segments by choosing where the pilot leaves each one",
+    "Put two unknown legs in a row, each with its own photo and course",
+    "Place hidden gates on the unknown legs",
+    "Create the navigation task and read the contestants' flight order: the map and the unknown-leg photos",
+    "Follow a flight on the live map, with the secret elements shown and hidden",
+  ],
   links: [
     { label: "Route editor", url: "/routeeditor/" },
     { label: "Task guide, 2.A5 navigation with unknown legs", url: "airsports.no/docs/11_CIMA_Task_Guide" },

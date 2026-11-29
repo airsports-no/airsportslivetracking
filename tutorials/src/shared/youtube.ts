@@ -93,8 +93,10 @@ export const addressProblem = (address: string, allowedHosts: string[]): string 
 export type UploadLink = { label: string; url: string };
 
 export type YoutubeDescriptionInput = {
-  /** What the viewer will learn: the script's description, or its subtitle. */
-  text: string;
+  /** What the video is about: the script's description (one or more paragraphs), or its subtitle. */
+  text: string | string[];
+  /** What the viewer will learn, as short points. */
+  learn?: string[];
   chapters: ChapterMark[];
   /** The pages the video is about. */
   links: UploadLink[];
@@ -103,12 +105,17 @@ export type YoutubeDescriptionInput = {
   product: string;
 };
 
-/** The description to paste into YouTube: what the video is, the chapters, the pages it is about, where to go next. */
-export const youtubeDescription = ({ text, chapters, links, general, product }: YoutubeDescriptionInput): string => {
+/**
+ * The description to paste into YouTube: what the video is about (paragraphs), what the viewer will learn (points),
+ * the chapters, the pages it is about, where to go next. Plain text: YouTube shows no markup.
+ */
+export const youtubeDescription = ({ text, learn = [], chapters, links, general, product }: YoutubeDescriptionInput): string => {
+  const paragraphs = (Array.isArray(text) ? text : [text]).map((paragraph) => paragraph.trim()).filter(Boolean);
+  const points = learn.map((point) => point.trim()).filter(Boolean);
   const block = (heading: string, rows: UploadLink[]) => (rows.length ? [heading, ...rows.map((row) => `${row.label}: ${row.url}`), ""] : []);
   return [
-    text.trim(),
-    "",
+    ...paragraphs.flatMap((paragraph) => [paragraph, ""]),
+    ...(points.length ? ["What you will learn", ...points.map((point) => `- ${point}`), ""] : []),
     ...(chapters.length ? ["Chapters", ...chapterLines(chapters), ""] : []),
     ...block("In this video", links),
     ...block(product, general),

@@ -139,9 +139,12 @@ export type Tutorial = {
   series?: string;
   // The title of the tutorial to watch next, on the end screen
   next?: string;
-  // For the upload (out/<name>-description.txt): what the viewer will learn, in two to four plain sentences. Without it
-  // the subtitle is used
-  description?: string;
+  // For the upload (out/<name>-description.txt): what the video is about, as one to three short paragraphs (a string
+  // is one paragraph). The first says what the task or feature is and who it is for; then what the video shows. Without
+  // it the subtitle is used
+  description?: string | string[];
+  // "What you will learn": three to six short points, each something the viewer can do or understands afterwards
+  learn?: string[];
   // The pages of the web application and of the documentation that the video is about, listed in the description. A
   // url that starts with "/" is a page of the application (https://app.airsports.no); otherwise give the whole address
   links?: { label: string; url: string }[];

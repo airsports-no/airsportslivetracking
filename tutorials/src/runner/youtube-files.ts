@@ -57,7 +57,10 @@ export async function writeUploadFiles(
   if (title.length > YOUTUBE_TITLE_MAX) warnings.push(`the title is ${title.length} characters; YouTube allows ${YOUTUBE_TITLE_MAX}: set videoTitle in the script`);
 
   const text = script.description ?? timeline.subtitle ?? "";
-  if (!script.description) warnings.push("the script has no description: the subtitle is used (say what the viewer will learn, in two to four sentences)");
+  if (!script.description) warnings.push("the script has no description: the subtitle is used (write two or three short paragraphs)");
+  const words = (Array.isArray(text) ? text.join(" ") : text).split(/\s+/).filter(Boolean).length;
+  if (script.description && words < 40) warnings.push(`the description is ${words} words: say what the task or feature is, who it is for and what the video shows`);
+  if (!script.learn?.length) warnings.push('the script has no "learn" points: three to six things the viewer can do afterwards');
   const hosts = [brand.site];
   const address = (link: UploadLink): UploadLink => {
     const url = uploadAddress(link.url, brand.app);
@@ -76,7 +79,7 @@ export async function writeUploadFiles(
     chapters: path.join(OUT_DIR, `${name}-chapters.txt`),
   };
   writeFileSync(files.title, `${title}\n`);
-  writeFileSync(files.description, youtubeDescription({ text, chapters: youtube.chapters, links, general, product: brand.name }));
+  writeFileSync(files.description, youtubeDescription({ text, learn: script.learn, chapters: youtube.chapters, links, general, product: brand.name }));
   writeFileSync(files.chapters, chapterLines(youtube.chapters).join("\n") + "\n");
   // The one file an earlier version wrote in place of the title and the description
   rmSync(path.join(OUT_DIR, `${name}-youtube.txt`), { force: true });

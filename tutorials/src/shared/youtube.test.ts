@@ -106,3 +106,18 @@ test("a description without chapters or links of its own leaves those blocks out
   const text = youtubeDescription({ text: "Short.", chapters: [], links: [], general: [{ label: "Site", url: "https://airsports.no" }], product: "P" });
   assert.equal(text, ["Short.", "", "P", "Site: https://airsports.no", ""].join("\n"));
 });
+
+test("a description of several paragraphs with what the viewer will learn", () => {
+  const text = youtubeDescription({
+    text: ["What the task is.", " What the video shows. "],
+    learn: ["Draw the segments", " Connect them "],
+    chapters: marks([0, "Introduction"]),
+    links: [],
+    general: [],
+    product: "P",
+  });
+  assert.equal(
+    text,
+    ["What the task is.", "", "What the video shows.", "", "What you will learn", "- Draw the segments", "- Connect them", "", "Chapters", "0:00 Introduction", ""].join("\n"),
+  );
+});

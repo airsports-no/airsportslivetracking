@@ -19,10 +19,22 @@ export default defineTutorial({
   subtitle: "Build the route, make the task, and see what the pilot declares, the flight order and the flight.",
   series: "Route creation",
   next: "",
-  description:
-    "How to set up task 2.A3, contract navigation with time controls. You build the route with its three fixed points and " +
-    "the free turn points the pilots choose from, and make the task. Then you see the pilot's side: the declaration of " +
-    "points and time, the flight order made from it, and the flight on the live map with its score.",
+  description: [
+    "Contract navigation with time controls (CIMA task 2.A3) lets each pilot plan their own flight. The organiser fixes " +
+      "three points, the start, a middle point and the finish, and publishes a catalogue of free turn points. Each pilot " +
+      "declares which of the free points they will fly, in what order and in how long, and is scored on keeping that " +
+      "contract.",
+    "This tutorial is for contest organisers, and useful for pilots who want to see what is expected of them. It builds " +
+      "the route and the task in Air Sports Live Tracking, then follows one pilot: the declaration, the flight order " +
+      "made from it, and the flight on the live map with its score.",
+  ],
+  learn: [
+    "Build the route: the three fixed points and the free turn points",
+    "Create the navigation task from the route",
+    "See what a pilot declares, and where they do it",
+    "Read the flight order made from the declaration",
+    "Follow the declared route and the score on the live map",
+  ],
   links: [
     { label: "Route editor", url: "/routeeditor/" },
     { label: "Task guide, 2.A3 contract navigation", url: "airsports.no/docs/11_CIMA_Task_Guide" },
