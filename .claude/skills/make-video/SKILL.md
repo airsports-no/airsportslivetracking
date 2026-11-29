@@ -48,7 +48,8 @@ hand: every recording then starts from the same state.
    they were checked: treat them as leads to verify.
 3. **Write the script**, starting from `tutorials/scripts/task2.a5.ts` as the worked example of a full task-type
    tutorial. Define the route as named coordinates at the top, give `cleanUp` everything the script creates, and keep
-   long waits (backend commands, flight order generation, heavy page loads) inside hidden parts.
+   long waits (backend commands, flight order generation, heavy page loads) inside hidden parts. Plan chapters of at least ten
+   seconds each: they become the video's YouTube chapters, and a shorter one is joined to its neighbour.
 4. **Develop with the fast replay**: `cd tutorials && npm run check -- <name>`. It runs the script without video and
    stops at the first failing step with a screenshot. Look at the screenshot before changing anything: most failures
    are a window or banner covering the target, or two elements with the same name. `check` is also the quickest way
@@ -77,7 +78,15 @@ hand: every recording then starts from the same state.
    (look at the frames: usually the reviewer, but it can be a result the edit does not model, such as a dialog that
    opens after an untied click: tie that click) or "not checkable" (an untied line: check against the frames). Do not
    iterate until the reviewer is silent: repeated runs on the same picture give different mismatch findings.
-8. **Report** to the owner: the draft's path and length, the chapter list, the listening review's summary and what you could
+8. **Hand over the upload files with the video.** Every render of a tutorial writes `out/<name>-youtube.txt` (a
+   description to paste into YouTube: title, the chapter list, links) and `out/<name>-chapters.txt` (the list alone);
+   `npm run youtube -- <name>` writes them without rendering. They are part of every tutorial you deliver: name them in
+   the report next to the video. YouTube shows chapters only when the first is at 0:00, there are at least three and
+   each lasts at least ten seconds, and it ignores a list that breaks a rule without saying so. The tool keeps the
+   list valid by joining a shorter chapter to the one before it and prints what it joined: when that hides a chapter
+   a viewer would want to jump to, make the chapter longer or fold it into its neighbour in the script, so the
+   video's own chapter banners and the list agree.
+9. **Report** to the owner: the draft's path and length, the chapter list, the listening review's summary and what you could
    not check, and every place where the website misbehaved for you. Do not render `--final` until they have seen the
    draft.
 
