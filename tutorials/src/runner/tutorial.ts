@@ -81,6 +81,15 @@ export type TutorialContext = {
   // in the past (the recorder writes fill(`${day(7)}T18:00`) for a date picked a week after the day it recorded)
   day(offset?: number): string;
   map: MapSteps;
+  // Runs one of the site's management commands (python manage.py <command> <args>), waits for it and returns what it printed:
+  // the parsed JSON for a command run with --json (the way tutorial_flights makes a pilot fly a task), else the text. The
+  // command is run through TUTORIAL_BACKEND_COMMAND (by default the development container's manage.py) and really runs in
+  // check as well as in record: later steps depend on what it made. A command that takes a while belongs between
+  // startHidden() and endHidden(). A failing command stops the script with what it said.
+  backend(command: string, args?: string[], options?: { timeoutMs?: number }): Promise<any>;
+  // The account the tool is logged in as (the tutorial account), so that no script types its e-mail address: pass
+  // account.email as --owner. A login made by hand needs TUTORIAL_ACCOUNT_EMAIL.
+  account: { readonly email: string; readonly displayName: string };
 };
 
 // What an earlier recording created and the next one would create again, removed (by exact name) before every
@@ -134,4 +143,6 @@ declare global {
   const nextDialog: TutorialContext["nextDialog"];
   const day: TutorialContext["day"];
   const map: TutorialContext["map"];
+  const backend: TutorialContext["backend"];
+  const account: TutorialContext["account"];
 }

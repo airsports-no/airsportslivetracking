@@ -6,6 +6,7 @@ import { STEP_LEAD_MS, STEP_PAUSE_AFTER_MS } from "../shared/edit";
 import type { Timeline } from "../shared/timeline";
 import { AUTH_FILE, RECORDINGS_DIR, SCRIPTS_DIR, settings, tutorialName } from "./config";
 import { cleanUp } from "./cleanup";
+import { account, backend } from "../../windows/backend.mjs";
 import { showPdfInPage, zoomPdfInPage } from "./pdf-viewer";
 import { differenceBeforeChapter, joinRecordings, keptRecording, type Earlier } from "./join";
 import { narrate, writeTimingTemplate } from "./narrate";
@@ -686,6 +687,16 @@ const tutorialContext: TutorialContext = {
     return page.locator(`#${id}`);
   },
   map: mapSteps,
+  backend,
+  // Read when used (an object with getters: it is copied by reference into globals and spreads)
+  account: {
+    get email() {
+      return account().email;
+    },
+    get displayName() {
+      return account().displayName;
+    },
+  },
 };
 
 console.log(`Recording ${name}: ${tutorial.title}${fromChapter ? `, from "${fromChapter}"` : ""}`);

@@ -30,7 +30,7 @@ import re
 import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional, Sequence
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -45,6 +45,7 @@ from display.models import (
     Contest,
     ContestTeam,
     ContestantTrack,
+    Contestant,
     Crew,
     EditableRoute,
     MyUser,
@@ -79,7 +80,7 @@ EMAIL_DOMAIN = "demo.invalid"
 PILOT_EMAIL = "demo-pilot-{owner}-{number:02d}@" + EMAIL_DOMAIN
 TEAM_EMAIL = "tutorial-team-{owner}-{number}@" + EMAIL_DOMAIN
 OWN_EMAIL = re.compile(r"^(demo-pilot-\d+-\d{2}|tutorial-team-\d+-\d)@" + re.escape(EMAIL_DOMAIN) + "$", re.IGNORECASE)
-OWN_REGISTRATION = re.compile(r"^LN-(DM|TT)\d+-\d+$")
+OWN_REGISTRATION = re.compile(r"^LN-(DM|TT|TP)\d+-\d+(-\d+)?$")
 
 TIME_ZONE = "Europe/Oslo"
 AREA = (60.8, 11.1)  # Hamar / Starmoen
@@ -203,7 +204,7 @@ class SeedResult:
 
 
 @contextmanager
-def _seeding_environment():
+def seeding_environment():
     """Traccar is replaced (the persons and contestants are made without devices, and nothing is sent to it) and the
     contestant limit is audited, not enforced, for this process only. The server's own setting is not touched: a limit that
     would stop the fictional pilots from being scored in this contest must not decide whether the demonstration exists,
@@ -296,23 +297,27 @@ def _remove_contest(contest: Contest) -> str:
     return label
 
 
+def remove_person(person: Person) -> bool:
+    """One fictional person with their crews, teams (and so the contestants and contest registrations of those) and
+    aeroplanes. False when something that is not the person's own refers to them and nothing could be removed."""
+    try:
+        for crew in list(Crew.objects.filter(member1=person)) + list(Crew.objects.filter(member2=person)):
+            for team in Team.objects.filter(crew=crew):
+                aeroplane = team.aeroplane
+                team.delete()
+                if OWN_REGISTRATION.match(aeroplane.registration) and not Team.objects.filter(aeroplane=aeroplane).exists():
+                    aeroplane.delete()
+            crew.delete()
+        person.delete()
+    except ProtectedError:
+        return False
+    return True
+
+
 def _remove_persons(owner: MyUser, kind: str = "") -> int:
     """The persons the command made, with their crews, teams and aeroplanes. Returns how many were left because something
     the command did not make refers to them."""
-    left = 0
-    for person in _own_persons(owner, kind):
-        try:
-            for crew in list(Crew.objects.filter(member1=person)) + list(Crew.objects.filter(member2=person)):
-                for team in Team.objects.filter(crew=crew):
-                    aeroplane = team.aeroplane
-                    team.delete()
-                    if OWN_REGISTRATION.match(aeroplane.registration) and not Team.objects.filter(aeroplane=aeroplane).exists():
-                        aeroplane.delete()
-                crew.delete()
-            person.delete()
-        except ProtectedError:
-            left += 1
-    return left
+    return sum(1 for person in _own_persons(owner, kind) if not remove_person(person))
 
 
 def remove_seeded_data(owner: MyUser) -> list[str]:
@@ -353,7 +358,7 @@ def _new_contest(owner: MyUser, kind: str, base: str, day: datetime.date, first_
     return contest
 
 
-def _new_person(email: str, first_name: str, last_name: str, registration: str) -> Team:
+def new_pilot_team(email: str, first_name: str, last_name: str, registration: str) -> Team:
     person = Person.objects.create(first_name=first_name, last_name=last_name, email=email, country=COUNTRY)
     crew = Crew.objects.create(member1=person)
     aeroplane = Aeroplane.objects.create(registration=registration)
@@ -364,7 +369,7 @@ def _make_tutorial_contest(owner: MyUser, day: datetime.date, name: str) -> Cont
     with transaction.atomic():
         contest = _new_contest(owner, KIND_TUTORIAL, name, day, 8, 18)
         for index, (first, last) in enumerate(TEAM_NAMES, start=1):
-            team = _new_person(TEAM_EMAIL.format(owner=owner.pk, number=index), first, last, f"LN-TT{owner.pk}-{index}")
+            team = new_pilot_team(TEAM_EMAIL.format(owner=owner.pk, number=index), first, last, f"LN-TT{owner.pk}-{index}")
             assert_can_register_team(contest, team)
             ContestTeam.objects.create(contest=contest, team=team, air_speed=75.0 + 5 * index, tracking_device=TRACKING_PILOT)
     return contest
@@ -427,7 +432,7 @@ class Plan:
     deviations: list[Deviation]
 
 
-def _describe(deviation: Deviation) -> str:
+def describe_deviation(deviation: Deviation) -> str:
     if isinstance(deviation, TimeOffset):
         return f"{deviation.gate} {deviation.seconds:+g} s"
     if isinstance(deviation, MissGate):
@@ -437,9 +442,33 @@ def _describe(deviation: Deviation) -> str:
     return repr(deviation)
 
 
-def _time_offsets(rng: random.Random, count: int, low: int, high: int, avoid=()) -> list[Deviation]:
-    gates = rng.sample([gate for gate in TIMED_GATES if gate not in avoid], count)
+def _time_offsets(
+    rng: random.Random, count: int, low: int, high: int, avoid=(), timed: Sequence[str] = TIMED_GATES
+) -> list[Deviation]:
+    candidates = [gate for gate in timed if gate not in avoid]
+    gates = rng.sample(candidates, min(count, len(candidates)))
     return [TimeOffset(gate, rng.choice((-1, 1)) * rng.randint(low, high)) for gate in gates]
+
+
+def role_deviations(
+    rng: random.Random,
+    role: str,
+    clean_seen: int,
+    timed: Sequence[str] = TIMED_GATES,
+    miss_candidates: Sequence[str] = HIDDEN_GATE_NAMES + ("TP2", "TP5"),
+    wide_candidates: Sequence[str] = ("TP3", "TP4"),
+) -> list[Deviation]:
+    """The errors of one flight of [role] (the recipe of make_plans), on the gates of [timed] (the names of the gates of the
+    route; the defaults are those of the demonstration route). [clean_seen]: how many clean flights came before this one."""
+    if role == ROLE_CLEAN:
+        return [] if clean_seen == 0 else _time_offsets(rng, 1, 1, 2, timed=timed)
+    if role == ROLE_TYPICAL:
+        return _time_offsets(rng, rng.choice((3, 4)), 3, 9, timed=timed)
+    if role == ROLE_MISSED_GATE:
+        gate = rng.choice(miss_candidates)
+        return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [MissGate(gate)]
+    gate = rng.choice(wide_candidates)
+    return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [LateralOffset(gate, 700.0)]
 
 
 def make_plans(flights: int, seed: int) -> list[Plan]:
@@ -468,17 +497,8 @@ def make_plans(flights: int, seed: int) -> list[Plan]:
         speeds += block
     plans, minute, clean_seen = [], 0, 0
     for index, role in enumerate(roles):
-        if role == ROLE_CLEAN:
-            deviations = [] if clean_seen == 0 else _time_offsets(rng, 1, 1, 2)
-            clean_seen += 1
-        elif role == ROLE_TYPICAL:
-            deviations = _time_offsets(rng, rng.choice((3, 4)), 3, 9)
-        elif role == ROLE_MISSED_GATE:
-            gate = rng.choice(HIDDEN_GATE_NAMES + ("TP2", "TP5"))
-            deviations = _time_offsets(rng, 2, 2, 5, avoid=(gate,)) + [MissGate(gate)]
-        else:
-            gate = rng.choice(("TP3", "TP4"))
-            deviations = _time_offsets(rng, 2, 2, 5, avoid=(gate,)) + [LateralOffset(gate, 700.0)]
+        deviations = role_deviations(rng, role, clean_seen)
+        clean_seen += role == ROLE_CLEAN
         if index < len(PILOT_NAMES):
             first, last = PILOT_NAMES[index]
         else:
@@ -519,39 +539,76 @@ def _make_demo_contest(
     with transaction.atomic():
         contest = _new_contest(owner, KIND_DEMO, name, day, 6, 20)
         task = _make_demo_task(owner, contest, first_take_off, last_finish)
-        contestants = []
-        for number, plan in enumerate(plans, start=1):
-            team = _new_person(
-                PILOT_EMAIL.format(owner=owner.pk, number=number), plan.first_name, plan.last_name, f"LN-DM{owner.pk}-{number}"
-            )
-            takeoff = (first_take_off + datetime.timedelta(minutes=plan.minutes_after_first)).astimezone(datetime.timezone.utc)
-            tracker_start = takeoff - datetime.timedelta(minutes=TRACKER_START_MINUTES_BEFORE_TAKE_OFF)
-            contestant = create_contestant_with_related_state(
-                task,
-                {
-                    "team": team,
-                    "contestant_number": number,
-                    "takeoff_time": takeoff,
-                    "tracker_start_time": tracker_start,
-                    "finished_by_time": takeoff + datetime.timedelta(minutes=FINISHED_BY_MINUTES_AFTER_TAKE_OFF),
-                    "minutes_to_starting_point": task.minutes_to_starting_point,
-                    "air_speed": plan.air_speed,
-                    "wind_speed": 0,
-                    "wind_direction": 0,
-                    "tracking_service": TrackingService.TRACCAR,
-                    "tracking_device": TRACKING_PILOT,
-                    "tracker_device_id": "",
-                    "schedule_locked": True,
-                },
-            )
-            contestants.append((contestant, plan, team))
+        contestants = create_pilot_contestants(
+            task,
+            plans,
+            first_take_off,
+            email=lambda number: PILOT_EMAIL.format(owner=owner.pk, number=number),
+            registration=lambda number: f"LN-DM{owner.pk}-{number}",
+        )
     result.demo_contest, result.demo_task = contest, task
+    result.flights, result.scoring_seconds = fly_and_score(contestants, seed)
+
+
+def create_pilot_contestants(
+    task: NavigationTask,
+    plans: Sequence[Plan],
+    first_take_off: datetime.datetime,
+    *,
+    email: Callable[[int], str],
+    registration: Callable[[int], str],
+    first_number: int = 1,
+) -> list[tuple[Contestant, Plan, Team]]:
+    """A fictional pilot (person, crew, aeroplane, team) and a contestant of [task] for each of [plans], the way the website's
+    contestant form makes them: take-offs [plan.minutes_after_first] after [first_take_off], numbered from [first_number].
+    [email] and [registration] give the pilot's e-mail address and the aeroplane's registration from the contestant's number.
+    The caller decides what to do in one transaction."""
+    contestants = []
+    for number, plan in enumerate(plans, start=first_number):
+        team = new_pilot_team(email(number), plan.first_name, plan.last_name, registration(number))
+        takeoff = (first_take_off + datetime.timedelta(minutes=plan.minutes_after_first)).astimezone(datetime.timezone.utc)
+        tracker_start = takeoff - datetime.timedelta(minutes=TRACKER_START_MINUTES_BEFORE_TAKE_OFF)
+        contestant = create_contestant_with_related_state(
+            task,
+            {
+                "team": team,
+                "contestant_number": number,
+                "takeoff_time": takeoff,
+                "tracker_start_time": tracker_start,
+                "finished_by_time": takeoff + datetime.timedelta(minutes=FINISHED_BY_MINUTES_AFTER_TAKE_OFF),
+                "minutes_to_starting_point": task.minutes_to_starting_point,
+                "air_speed": plan.air_speed,
+                "wind_speed": 0,
+                "wind_direction": 0,
+                "tracking_service": TrackingService.TRACCAR,
+                "tracking_device": TRACKING_PILOT,
+                "tracker_device_id": "",
+                "schedule_locked": True,
+            },
+        )
+        contestants.append((contestant, plan, team))
+    return contestants
+
+
+def demonstration_flight(contestant: Contestant, plan: Plan, seed: int):
+    """The generated flight of a pilot of the demonstration route: the plan's errors on its gates."""
+    return synthetic_flight_for(contestant, seed=seed + contestant.contestant_number, deviations=plan.deviations)
+
+
+def fly_and_score(
+    contestants: Sequence[tuple[Contestant, Plan, Team]],
+    seed: int,
+    fly: Callable[[Contestant, Plan, int], object] = demonstration_flight,
+) -> tuple[list[SeededFlight], float]:
+    """Each contestant's flight ([fly] makes it: the demonstration route's by default) scored by the real calculators in this
+    process. Returns the flights and the seconds the scoring took."""
     started = time.monotonic()
+    flights = []
     for contestant, plan, team in contestants:
-        flight = synthetic_flight_for(contestant, seed=seed + contestant.contestant_number, deviations=plan.deviations)
+        flight = fly(contestant, plan, seed)
         outcome = score_flight(contestant, flight.positions)
         track = ContestantTrack.objects.get(contestant=contestant)
-        result.flights.append(
+        flights.append(
             SeededFlight(
                 contestant_id=contestant.pk,
                 number=contestant.contestant_number,
@@ -560,12 +617,12 @@ def _make_demo_contest(
                 air_speed=plan.air_speed,
                 takeoff_time=contestant.takeoff_time,
                 role=plan.role,
-                deviations=[_describe(deviation) for deviation in plan.deviations],
+                deviations=[describe_deviation(deviation) for deviation in plan.deviations],
                 score=outcome["score"] if outcome["score"] is not None else track.score,
                 positions=len(flight.positions),
             )
         )
-    result.scoring_seconds = time.monotonic() - started
+    return flights, time.monotonic() - started
 
 
 def _demo_is_complete(contest: Contest) -> bool:
@@ -629,7 +686,7 @@ def seed(
     for kind, base in ((KIND_TUTORIAL, tutorial_name), (KIND_DEMO, demo_name)):
         if not (reset and _own_contest(owner, kind)):
             _contest_name(owner, kind, base)
-    with _seeding_environment():
+    with seeding_environment():
         if reset:
             result.removed = remove_seeded_data(owner)
         # The tutorial contest

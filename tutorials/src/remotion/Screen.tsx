@@ -640,6 +640,9 @@ const OverlayCard = ({
         ...(isTop ? { top: WINDOW_MARGIN.top + 32 } : { bottom: WINDOW_MARGIN.bottom + 205 }),
         transform: `translate(${isLeft ? "0" : "-100%"}, 0) translateX(${slideX}px)`,
         opacity,
+        // max-content: a card anchored near the right edge (the default, top-right) would otherwise be as wide as the room
+        // between its anchor and the edge, a column of one word per line
+        width: "max-content",
         maxWidth: 620,
         display: "flex",
         alignItems: "stretch",

@@ -32,7 +32,7 @@ and kept in order by the site's development-only command `python manage.py tutor
 the `ContestCreator` group (create routes and contests, as after "upgrade to organizer"), has a validated profile, and has
 personal grants for the legacy and CIMA task types. The command also prints a fresh login session; the tool turns it into
 `.auth/state.json` (cookies only) when that file is missing or the site no longer accepts it, and prints one line saying
-so. A login that still works is never replaced. If Traccar is misconfigured on your machine the profile (Person) cannot be
+so. Who it logged in as is kept beside it (`.auth/account.json`), so that scripts can say `account.email` (see "The site's own commands"). A login that still works is never replaced. If Traccar is misconfigured on your machine the profile (Person) cannot be
 created: the account and its login still work, and the command says so.
 
 The command that gets the session is `TUTORIAL_LOGIN_COMMAND` in `.env` (default
@@ -85,7 +85,7 @@ npm run check -- task2.a5 example  # only these
 
 A dry replay against the current website, with no frames, no voice and no video. Each script's steps run headlessly,
 narration and pauses are skipped, map steps go straight to their result (the same replay as the steps before a chapter
-when a chapter is re-recorded), and a `highlight()` has to find its element. Per script it prints `OK`, or the first
+when a chapter is re-recorded), and a `highlight()` has to find its element. A `backend()` step really runs (later steps depend on what it makes). Per script it prints `OK`, or the first
 failing step: the script line, the step's code, Playwright's error and a screenshot (`out/check/<name>-failed.png`).
 The exit code is 1 if any script fails. A step that waits for something that never comes fails after 15 s
 (`TUTORIAL_CHECK_TIMEOUT_MS`).
@@ -107,7 +107,7 @@ refers to steps by these names.
 | `title`, `subtitle`, `series`, `next` | title card, header during the video (series and title), end screen ("Next tutorial: ..."; without `next` it says "Thanks for watching"). Saved with the recording but re-read when rendering |
 | `startUrl` | path the recording starts from (`/` by default) |
 | `viewport: { width, height }` | the page size of this script, over `TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT` (540x960: the phone layout, see "Advertisements") |
-| `cleanUp: { routes, navigationTasks, contest }` | what the tutorial creates, deleted by exact name through the site's API before every recording and check (and by `npm run cleanup -- <name>`), so the replay does not find two of everything. `contest` limits the search for tasks to that contest. Use names only the tutorial uses. Local site only, unless `TUTORIAL_ALLOW_CLEANUP=1`. What a recording creates stays afterwards, for you to look at |
+| `cleanUp: { routes, navigationTasks, contest }` | what the tutorial creates, deleted by exact name through the site's API before every recording and check (and by `npm run cleanup -- <name>`), so the replay does not find two of everything. `contest` limits the search for tasks to that contest. Use names only the tutorial uses. Local site only, unless `TUTORIAL_ALLOW_CLEANUP=1`. Fictional pilots made by `tutorial_flights` need no entry: it removes its own pilots of a deleted task the next time it runs. What a recording creates stays afterwards, for you to look at |
 | `captions: false` | no captions |
 | `music: false` or `"brand/music/<file>.mp3"` | no background music, or another track |
 | `edit: { minGapMs, keepGapMs }` | how much stillness is cut for this tutorial (stretches longer than `minGapMs`, 700, are shortened to `keepGapMs`, 250) |
@@ -140,6 +140,29 @@ refers to steps by these names.
 | `map.click(lat, lng)` | clicks the map at this point, wherever it is on screen (you can edit the coordinates by hand) |
 | `map.drag(path, { at, zoom })` | a pan or a dragged point: `[x, y, ms]` for each point; `at` is where on the map it started, so it starts there however the map lies |
 | `map.wheel(ticks, { to })` | wheel zoom: `[x, y, deltaY, ms]` per tick; `to` is the zoom it came to, played as a zoom to there |
+
+**The site's own commands** (`backend()`, `account`)
+
+| Helper | What |
+|---|---|
+| `backend(command, args, { timeoutMs })` | runs `python manage.py <command> <args>` on the site, waits, and returns what it printed: the parsed JSON for a command run with `--json`, else the text. The prefix is `TUTORIAL_BACKEND_COMMAND` in `.env` (default `docker exec tracker_daphne python manage.py`). Arguments are passed as they are, spaces included. It really runs in `check` too, since later steps depend on what it made. A failing command stops the script with what it said. A command that takes a while (some ten seconds per pilot for `tutorial_flights`) belongs between `startHidden()` and `endHidden()`. |
+| `account.email`, `account.displayName` | the account the tool is logged in as, so no script types an e-mail address: `["--owner", account.email]`. The automatic login saves it beside the session (`.auth/account.json`); after a login by hand set `TUTORIAL_ACCOUNT_EMAIL` in `.env` |
+
+For a task the tutorial has just made, `tutorial_flights` adds fictional pilots with generated, scored flights, so the live map
+has something to show:
+
+```ts
+await startHidden();
+const flown = await backend("tutorial_flights", ["--owner", account.email, "--task", "My task", "--contest", "Starmoen Training Day", "--flights", "2", "--json"]);
+await endHidden();
+await page.goto(flown.replay_path + "&speed=8");        // the live map in replay, from the first take-off
+// flown.contestants[0].flight_order_path: where its flight order is downloaded once generated (see task2.a5.ts)
+```
+
+It works for any task type the synthetic flight generator supports, replaces the pilots it made for that task when run again
+(and removes those of deleted tasks), and touches nothing it did not make: see `python manage.py tutorial_flights --help`
+and `display/services/tutorial_flights.py`. Its flights are in the past, from 15 minutes after the task's start: make the task
+start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does).
 
 **PDFs** (the headless browser has no PDF viewer; `showPdf` draws the pages with pdf.js)
 

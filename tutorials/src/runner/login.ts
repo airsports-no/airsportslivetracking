@@ -3,6 +3,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { autoLogin } from "./autologin";
 import { AUTH_FILE, settings } from "./config";
+import { rememberAccount } from "../../windows/backend.mjs";
 
 // npm run login
 //
@@ -57,5 +58,7 @@ console.log("Log in, then close the browser window.");
 await page.waitForEvent("close", { timeout: 0 });
 mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
 await context.storageState({ path: AUTH_FILE });
+// Not the tutorial account, as far as the tool knows: scripts' account.email then needs TUTORIAL_ACCOUNT_EMAIL
+rememberAccount({ manual: true });
 await browser.close();
 console.log(`Saved the session to ${AUTH_FILE}`);

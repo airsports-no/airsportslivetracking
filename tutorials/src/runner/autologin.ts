@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { AUTH_FILE, settings } from "./config";
+import { rememberAccount } from "../../windows/backend.mjs";
 
 // Logs the tool in by itself, as the tutorials' own local account. The site is asked for a login session by running a
 // command (TUTORIAL_LOGIN_COMMAND; by default the development container's `tutorial_account --json`), which prints
@@ -63,5 +64,7 @@ export function autoLogin(): { email: string; displayName: string } {
     }));
   mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
   writeFileSync(AUTH_FILE, JSON.stringify({ cookies, origins: [] }, null, 2));
+  // Beside the session: whose it is, for scripts (account.email)
+  rememberAccount({ email: result.email, displayName: result.displayName });
   return { email: result.email, displayName: result.displayName };
 }

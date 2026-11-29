@@ -13,6 +13,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { account, backend } from "./backend.mjs";
 
 // window.playwright (the locator generator) is only there in this debug mode, which Playwright reads when it loads
 process.env.PWDEBUG = "console";
@@ -1021,6 +1022,17 @@ export function replayHelpers(page) {
     },
     pdfPage: () => page.locator("body"),
     pdfRegion: async () => page.locator("body"),
+    // Really run, also here: what a step makes is what the steps after it use
+    backend,
+    // Read when used (an object with getters: it is copied by reference into globals and spreads)
+    account: {
+      get email() {
+        return account().email;
+      },
+      get displayName() {
+        return account().displayName;
+      },
+    },
   };
   return helpers;
 }
