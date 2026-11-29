@@ -69,8 +69,10 @@ logger = logging.getLogger(__name__)
 
 TUTORIAL_CONTEST_NAME = "Starmoen Training Day"
 DEMO_CONTEST_NAME = "Starmoen Open"
+APP_CONTEST_NAME = "Starmoen Club Day"  # the tutorial account's own flights (tutorial_app_flights), never in the demonstration contest
 KIND_TUTORIAL = "tutorial"
 KIND_DEMO = "demo"
+KIND_APP = "app"
 # An address that cannot exist and names the owner: it says that the command made the contest for that owner
 MARKER_PREFIX = "https://seed.tutorial-data.invalid/"
 DEMO_ROUTE_NAME = "Starmoen Open route"
@@ -150,6 +152,9 @@ PILOT_NAMES = (
     ("Lucky", "Landing"),
     ("Quincy", "Quickturn"),
 )
+# The demonstration contest's field: the same names in the same order, except that the first is not the account's own (a ranking
+# in which the logged-in account's name appears as another pilot is confusing). tutorial_flights keeps PILOT_NAMES.
+DEMONSTRATION_PILOT_NAMES = (("Skipper", "Slipstream"),) + PILOT_NAMES[1:]
 TEAM_NAMES = (("Trixie", "Trainee"), ("Tobias", "Touchdown"), ("Tilda", "Tailwheel"), ("Teddy", "Taxiway"))
 
 ROLE_CLEAN = "clean"
@@ -328,7 +333,9 @@ def _marker(owner: MyUser, kind: str) -> str:
 
 def _own_contests(owner: MyUser) -> list[Contest]:
     """The contests the command made for [owner] (the marker names the owner and the kind; the name is free)."""
-    return list(Contest.objects.filter(contest_website__in=[_marker(owner, KIND_TUTORIAL), _marker(owner, KIND_DEMO)]))
+    return list(
+        Contest.objects.filter(contest_website__in=[_marker(owner, kind) for kind in (KIND_TUTORIAL, KIND_DEMO, KIND_APP)])
+    )
 
 
 def _own_contest(owner: MyUser, kind: str) -> Optional[Contest]:
@@ -418,6 +425,11 @@ def _remove_persons(owner: MyUser, kind: str = "") -> int:
 def remove_seeded_data(owner: MyUser) -> list[str]:
     """Deletes what the command made for [owner] (see the module text) and nothing else. Returns what was removed, in words."""
     removed = [_remove_contest(contest) for contest in _own_contests(owner)]
+    from display.services.tutorial_app_flights import remove_orphaned_account_teams
+
+    orphans = remove_orphaned_account_teams(owner)  # the account's flights' teams of the contest that has just gone
+    if orphans:
+        removed.append(f"{orphans} team(s) of the account's own flights")
     left = _remove_persons(owner)
     removed.append(
         "the fictional persons, teams and aeroplanes"
@@ -453,14 +465,16 @@ def _new_contest(owner: MyUser, kind: str, base: str, day: datetime.date, first_
     return contest
 
 
-def new_pilot_team(email: str, first_name: str, last_name: str, registration: str, picture: bool = False) -> Team:
+def new_pilot_team(
+    email: str, first_name: str, last_name: str, registration: str, picture: bool = False, names: Sequence = PILOT_NAMES
+) -> Team:
     """A person, crew, aeroplane and team. [picture]: the person gets the generated avatar of the name (tutorial_avatar)."""
     person = Person.objects.create(first_name=first_name, last_name=last_name, email=email, country=COUNTRY)
     if picture:
         try:
             from display.services.tutorial_avatar import give_pilot_picture
 
-            give_pilot_picture(person, PILOT_NAMES)
+            give_pilot_picture(person, tuple(names))
         except Exception:  # a picture is decoration: storage that cannot be written to must not stop the seeding
             logger.warning("Could not give %s a generated picture", person, exc_info=True)
     crew = Crew.objects.create(member1=person)
@@ -495,11 +509,17 @@ def _scorecard() -> Scorecard:
     return scorecard
 
 
-def _make_demo_task(owner: MyUser, contest: Contest, first_take_off: datetime.datetime, last_finish: datetime.datetime):
+def _make_demo_task(
+    owner: MyUser,
+    contest: Contest,
+    first_take_off: datetime.datetime,
+    last_finish: datetime.datetime,
+    route_name: str = DEMO_ROUTE_NAME,
+):
     """The task as the website's task creation makes it (NavigationTaskSerialiser.create)."""
     scorecard = _scorecard()
     with transaction.atomic():
-        editable_route = EditableRoute.objects.create(name=DEMO_ROUTE_NAME, route=_demo_route_geojson())
+        editable_route = EditableRoute.objects.create(name=route_name, route=_demo_route_geojson())
         for permission in ("change_editableroute", "delete_editableroute", "view_editableroute"):
             assign_perm(f"display.{permission}", owner, editable_route)
         assert_can_add_navigation_task(contest, task_subtype=None, user=owner)
@@ -583,7 +603,9 @@ def role_deviations(
     return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [LateralOffset(gate, 700.0)]
 
 
-def make_plans(flights: int, seed: int, spacing: Optional[tuple[int, int]] = None) -> list[Plan]:
+def make_plans(
+    flights: int, seed: int, spacing: Optional[tuple[int, int]] = None, names: Sequence = PILOT_NAMES
+) -> list[Plan]:
     """Who flies how, from the seed alone. The recipe (the same seed gives the same field):
 
     * Roles: one flight in five is clean (at least one), a clean flight crosses every gate on time, except that all but the
@@ -591,7 +613,7 @@ def make_plans(flights: int, seed: int, spacing: Optional[tuple[int, int]] = Non
       gate or a turn point passed just outside the end of its gate line, after two small timing errors), from eight one
       more has a wide turn (a turn point flown 700 m to the side, which is inside the gate, after two timing errors).
       The others are typical: timing errors of 3 to 9 seconds, early or late, at three or four of the seven timed gates.
-    * The roles are shuffled over the pilots, the pilots' names go in the order of PILOT_NAMES, and the air speeds are the
+    * The roles are shuffled over the pilots, the pilots' names go in the order of [names] (PILOT_NAMES), and the air speeds are the
       speeds of AIR_SPEEDS_KT in a shuffled order (repeated when there are more pilots than speeds).
     * Take-offs are three, four or five minutes after the previous one, so the field is spread along the route; with
       [spacing] (low, high seconds: see parse_spacing) a number of seconds in that range after the previous one, drawn from a
@@ -615,8 +637,8 @@ def make_plans(flights: int, seed: int, spacing: Optional[tuple[int, int]] = Non
     for index, role in enumerate(roles):
         deviations = role_deviations(rng, role, clean_seen)
         clean_seen += role == ROLE_CLEAN
-        if index < len(PILOT_NAMES):
-            first, last = PILOT_NAMES[index]
+        if index < len(names):
+            first, last = names[index]
         else:
             first, last = f"Pilot {index + 1}", "Demo"
         plans.append(Plan(first, last, float(speeds[index]), offset, role, deviations))
@@ -646,7 +668,7 @@ def _make_demo_contest(
     name: str,
     spacing: Optional[tuple[int, int]] = None,
 ):
-    plans = make_plans(flights, seed, spacing)
+    plans = make_plans(flights, seed, spacing, DEMONSTRATION_PILOT_NAMES)
     day = flight_day(requested_day, plans)
     if day != requested_day:
         result.notes.append(
@@ -668,6 +690,7 @@ def _make_demo_contest(
             first_take_off,
             email=lambda number: PILOT_EMAIL.format(owner=owner.pk, number=number),
             registration=lambda number: f"LN-DM{owner.pk}-{number}",
+            names=DEMONSTRATION_PILOT_NAMES,
         )
     result.demo_contest, result.demo_task = contest, task
     result.flights, result.scoring_seconds = fly_and_score(contestants, seed)
@@ -681,6 +704,7 @@ def create_pilot_contestants(
     email: Callable[[int], str],
     registration: Callable[[int], str],
     first_number: int = 1,
+    names: Sequence = PILOT_NAMES,
 ) -> list[tuple[Contestant, Plan, Team]]:
     """A fictional pilot (person, crew, aeroplane, team) and a contestant of [task] for each of [plans], the way the website's
     contestant form makes them: take-offs [plan.seconds_after_first] after [first_take_off], numbered from [first_number].
@@ -688,7 +712,7 @@ def create_pilot_contestants(
     The caller decides what to do in one transaction."""
     contestants = []
     for number, plan in enumerate(plans, start=first_number):
-        team = new_pilot_team(email(number), plan.first_name, plan.last_name, registration(number), picture=True)
+        team = new_pilot_team(email(number), plan.first_name, plan.last_name, registration(number), picture=True, names=names)
         takeoff = (first_take_off + datetime.timedelta(seconds=plan.seconds_after_first)).astimezone(datetime.timezone.utc)
         tracker_start = takeoff - datetime.timedelta(minutes=TRACKER_START_MINUTES_BEFORE_TAKE_OFF)
         contestant = create_contestant_with_related_state(

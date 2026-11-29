@@ -43,7 +43,7 @@ export default defineAd({
         ],
         wide: [
           { x: 0.3, y: 0.2, width: 0.62, height: 0.7 },
-          { x: 0.42, y: 0.26, width: 0.34, height: 0.42 },
+          { x: 0.4, y: 0.38, width: 0.26, height: 0.29 },
         ],
       },
     },
@@ -77,10 +77,10 @@ export default defineAd({
       seconds: 3.72,
       text: "Your place, as it changes.",
       // Wide: the side panel is the subject, so the text goes over the map half
-      // Square: the list runs to the bottom of the page, so the text goes over the map half
+      // Square: the list ends above the text, which runs the page's full width (two lines, not three)
       textFor: {
         wide: { text: "Your place, as it changes.", position: "bottom", side: "right" },
-        square: { text: "Your place, as it changes.", position: "bottom", side: "right" },
+        square: { text: "Your place, as it changes.", position: "bottom" },
       },
       focus: { wide: { x: 0, y: 0.19, width: 0.5, height: 0.54 } },
     },

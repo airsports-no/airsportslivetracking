@@ -41,8 +41,8 @@ const PARAMETERS = {
   container: ["tracker_daphne", "Docker container that runs the site's manage.py"],
   "processor-container": ["tracker_processor", "Docker container whose Traccar login works (it registers the account's tracking device)"],
   owner: ["tutorials@demo.invalid", "the tutorial account"],
-  contest: ["Starmoen Open", "contest of the task the flights are made in"],
-  task: ["Precision navigation", "task the flights are made in (a contest the account manages)"],
+  contest: ["", "contest of --task (default: the account's own contest \"Starmoen Club Day\", made by the command)"],
+  task: ["", "a task of another contest the account manages, for the flights (default: the own contest's; never the demonstration contest)"],
   site: ["http://localhost:8002", "the site, as the host reaches it (the emulator gets it through `adb reverse`)"],
   traccar: ["5055", "Traccar's OsmAnd port on the host (reversed into the emulator)"],
   out: [path.join(repoRoot, "tutorials/out/app"), "where clips, stills and the contact sheet go"],
@@ -300,7 +300,9 @@ async function up() {
 // ---------------------------------------------------------------------------------------------------------------------------
 let seededGpx = null;
 function seed({ ahead, past = 2, gpx = false } = {}) {
-  const args = ["tutorial_app_flights", "--owner", param("owner"), "--contest", param("contest"), "--task", param("task"), "--past", String(past), "--json"];
+  const args = ["tutorial_app_flights", "--owner", param("owner"), "--past", String(past), "--json"];
+  if (param("task")) args.push("--task", param("task"));
+  if (param("contest")) args.push("--contest", param("contest"));
   if (ahead !== undefined && ahead !== null) args.push("--ahead-minutes", String(ahead));
   if (gpx) args.push("--gpx", "/tmp/app-flight.gpx");
   const result = manage(...args);

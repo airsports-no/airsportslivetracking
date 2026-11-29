@@ -74,9 +74,9 @@ export default defineTutorial({
 
     // ── Phase: Choose the task ──
     await chapter("Choose the task");
-    await say("A new route starts with a question: what is this route for? Choose 2.A5, navigation with unknown legs.", {
-      wait: false,
-    });
+    // Said before the click: the line that announces the choice is finished while the window is still there
+    await say("A new route starts with a question: what is this route for?");
+    await say("Choose 2.A5, navigation with unknown legs.", { wait: false });
     await page.getByRole("button", { name: /2\.A5 Navigation with unknown legs/ }).click();
 
     // ── Phase: The guide ──
@@ -93,12 +93,11 @@ export default defineTutorial({
 
     // ── Phase: The first segment ──
     await chapter("The first segment");
-    await say(
-      "The first segment starts at the starting point. Click its waypoints, with a curved leg if you like. Tick Add Curved Leg before the curve's end.",
-      { wait: false },
-    );
+    await say("The first segment starts at the starting point. Click its first waypoints.", { wait: false });
     await map.click(...SP);
     await map.click(...TP1);
+    // The tick is announced when it is made, not four clicks earlier
+    await say("For a curved leg, tick Add Curved Leg before the curve's end.", { wait: false });
     await page.getByRole("checkbox", { name: "Add Curved Leg" }).check();
     await map.click(...TP2);
     await page.getByRole("checkbox", { name: "Add Curved Leg" }).uncheck();
@@ -114,12 +113,13 @@ export default defineTutorial({
     const newSegment = page.locator('[data-step="route_waypoint"]').getByRole("button", { name: /new segment/i });
     await newSegment.click();
     await map.click(...TP3);
-    await say("There is no leg between the two segments. The pilot has to find the way across with the photos.", {
-      wait: false,
-    });
+    await say(
+      "The map marks where each segment starts and ends. There is no leg between the two segments: the pilot has to find the way across with the photos.",
+      { wait: false },
+    );
     await map.click(...TP4);
     await map.click(...TP5);
-    await pause(2500);
+    await pause(4500);
     await newSegment.click();
     await map.click(...TP6);
     await say("The last segment ends at the finish point.", { wait: false });
@@ -151,14 +151,13 @@ export default defineTutorial({
 
     // ── Phase: Two unknown legs in a row ──
     await chapter("Two unknown legs in a row");
-    await say(
-      "One photo gives one course. For a second photo and a second course, add a further unknown-leg point on an unknown leg.",
-      { wait: false },
-    );
+    await say("One photo gives one course. For a second photo and a second course, you add a further unknown-leg point.");
+    await say("Press Add a further point.", { wait: false });
     await page
       .locator('[data-step="chained_unknown_leg_point"]')
       .getByRole("button", { name: "Add a further point" })
       .click();
+    await say("Then click an unknown leg.", { wait: false });
     await map.click(...C1);
     await say(
       "The pilot flies the first course until they recognise the second photo, and then the new course, to the next segment.",
@@ -166,9 +165,8 @@ export default defineTutorial({
     );
     await pause(2000);
     await page.keyboard.press("Escape");
-    await say("An unknown leg is always one straight leg, so drag the point to give the second leg its own course.", {
-      wait: false,
-    });
+    await say("An unknown leg is always one straight leg.");
+    await say("So drag the point to give the second leg its own course.", { wait: false });
     const from = pixels(...C1, ZOOM);
     const to = pixels(...C1_MOVED, ZOOM);
     await map.drag(
@@ -183,10 +181,8 @@ export default defineTutorial({
 
     // ── Phase: Hidden gate ──
     await chapter("Hidden gate");
-    await say(
-      "A hidden gate can lie on a segment or on an unknown leg. Choose Hidden gate in the toolbar and click the unknown leg.",
-      { wait: false },
-    );
+    await say("A hidden gate can lie on a segment or on an unknown leg.");
+    await say("Choose Hidden gate in the toolbar and click the unknown leg.", { wait: false });
     await page.getByRole("button", { name: "Hidden gate", exact: true }).click();
     await map.click(...HG);
     await page.keyboard.press("Escape");
@@ -202,13 +198,11 @@ export default defineTutorial({
 
     // ── Phase: Create the task ──
     await chapter("Create the task");
-    await say(
-      "A route becomes a task in the route list. Find the route, press Create task, and choose the task type.",
-      { wait: false },
-    );
+    await say("A route becomes a task in the route list. Find the route, and press Create task.", { wait: false });
     await page.getByRole("link", { name: "Back" }).click();
     await page.getByRole("searchbox", { name: "Search routes by name" }).fill(ROUTE);
     await page.getByRole("button", { name: "Create task" }).click();
+    await say("Then choose the task type.", { wait: false });
     await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
     await page.getByRole("option", { name: "2.A5 Navigation with unknown legs", exact: true }).click();
     await say("Choose the contest, then name the task and set its times.", { wait: false });
@@ -226,10 +220,10 @@ export default defineTutorial({
     await page.getByRole("button", { name: "Create navigation task" }).click();
     await say("The editor warns about the corridor width at the curve. Only the air navigation race uses a corridor, so continue.");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.waitForURL(/\/mission-dashboard\/\d+\/task\/\d+/);
-
-    // ── Hidden from the video: a field of fictional pilots, and the real flight order of the first ──
+    // ── Hidden from the video: the page that loads (blank for a moment), a field of fictional pilots, and the real flight order
+    // of the first ──
     await startHidden();
+    await page.waitForURL(/\/mission-dashboard\/\d+\/task\/\d+/);
     const flown = await backend("tutorial_flights", [
       "--owner",
       account.email,
@@ -250,11 +244,15 @@ export default defineTutorial({
     // ── Shown again ──
 
     // ── Phase: Flight order ──
+    // The 20 MB flight order takes a while to draw: load it hidden, so that the line is not spoken over the task page
+    await startHidden();
+    await showPdf(flown.contestants[0].flight_order_path, { pages: [4], width: "page" });
+    await endHidden();
     await chapter("Flight order");
     await say("Every contestant gets a flight order. This is the real one for the pilot we have just added to the task.", {
       wait: false,
     });
-    await showPdf(flown.contestants[0].flight_order_path, { pages: [4], width: "page" });
+    await pause(5500);
     await say("Page four is the navigation map. The contestants navigate by it during the flight.", { wait: false });
     await pause(1200);
     await zoomPdf(4, { y: 0.35, height: 0.28, x: 0.15, width: 0.7 });
@@ -262,7 +260,9 @@ export default defineTutorial({
       "It shows the segments, exactly as you drew them, as separate pieces. Nothing marks the unknown-leg points, and nothing is drawn between the segments.",
     );
     await pause(2500);
+    await startHidden();
     await showPdf(flown.contestants[0].flight_order_path, { pages: [5], width: 0.62 });
+    await endHidden();
     await say(
       "Next come the photos. There is one for each unknown-leg point, the further one too, and the number on a photo is the course to fly from it.",
       { wait: false },
@@ -270,6 +270,11 @@ export default defineTutorial({
     await highlight(await pdfRegion(5, { x: 0.04, y: 0.05, width: 0.92, height: 0.53 }), {
       label: "Unknown-leg photos",
       durationMs: 7000,
+    });
+    await overlay("Photo management replaces a satellite picture with a real aerial photo.", {
+      title: "Better photos",
+      position: "bottom-right",
+      durationMs: 5000,
     });
     await say("In photo management you can replace these satellite pictures with real aerial photos.");
     await pause(600);
@@ -292,15 +297,15 @@ export default defineTutorial({
 
     // ── Phase: Live map without the secrets ──
     await chapter("Without the secrets");
-    await say("Now turn the secret gates off in the map settings, and you see what the contestants and spectators see.", {
-      wait: false,
-    });
+    // A click while the replay runs happens about five seconds after its step starts (the page never stands still): the line is
+    // started later in scripts/task2.a5.timing.ts, so that opening the menu and unticking fall inside it
+    await say("Now open the map settings and turn the secret gates off.", { wait: false });
     await page.getByRole("button", { name: "Map settings" }).click();
     await page.getByRole("checkbox", { name: /^Secret gates/ }).uncheck();
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await pause(1000);
     await say(
-      "The hidden gate and the unknown legs are gone. Only the segments are left, and the aircraft flies across the gaps between them.",
+      "You now see what the contestants and spectators see. The hidden gate and the unknown legs are gone. Only the segments are left, and the aircraft flies across the gaps between them.",
       { wait: false },
     );
     await pause(11000);

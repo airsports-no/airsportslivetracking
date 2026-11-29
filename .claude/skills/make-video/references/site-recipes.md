@@ -137,8 +137,9 @@ site when written.)
   first take-off 09:00 UTC; scores there run 0 to 100 and reorder at the gates. Replay buttons: `getByRole("button", { name: "Play",
   exact: true })` / "Pause" / "Back to the start"; slider `getByRole("slider", { name: "Replay time" })` (value in epoch ms,
   React reads a native-setter + `input` event). The phone layout (540x960) has no side panel until its top-left toggle (click at
-  about 30, 56) is pressed; then the ranking lists above the map. Pilots #11 and #12 ("Ace Demo", the account) are listed as "Not
-  started yet" in the ranking at that time of the replay. Contestants API: `/api/v1/contests/<c>/navigationtasks/<t>/contestants/`
+  about 30, 56) is pressed; then the ranking lists above the map. The demonstration field is exactly ten pilots (since 2026-11-29 the account's own flights are in a contest of their own,
+  "Starmoen Club Day", and the first demonstration pilot is "Skipper Slipstream", not the account's name), so the ranking has ten
+  rows and no "Not started yet" row. Contestants API: `/api/v1/contests/<c>/navigationtasks/<t>/contestants/`
   has `contestant_number`, `gate_times` (planned), `id`.
 
 ## 2.A3 Contract navigation (checked 2026-11-29, making the 2.A3 tutorial)
@@ -176,6 +177,29 @@ site when written.)
 7.1"): its random errors are put on the curve's points too. `--recipe clean` works (both pilots score 1000). Pass it in the
 script's `backend(...)` arguments for such routes.
 
+## Timing of a step in a running replay (checked 2026-11-29, 2.A3 and 2.A5 drafts)
+
+Before every page action (a click, a fill) the recorder waits up to 4 s for the page to stand still, and a replay that is playing
+never does: a click in the live map is made about 5 s after the step of the `say` before it. A `say(..., { wait: false })`
+followed straight by the click therefore ends before the click. `delayMs` in the timing file on the `say` step moves the LINE
+later in the picture relative to the click (the click then falls that much earlier in the sentence): `delayMs: 3000` put the
+click 2 s into a 5 s line, `4500` about 1 s into a 3.5 s one. Do not read it the other way round. Each further page action in a
+running replay costs the same wait (opening a menu, then unticking a box in it are 6 s apart), so say one short line per action or
+accept silence between them. `pause()` does not wait for stillness. A line announcing a click on a page that is not moving needs
+none of this.
+
+## Lines that announce an action (checked 2026-11-29)
+
+- In the editor and on forms nothing moves: say the announcing line first as a blocking `say(...)` (or `wait: false` when the
+  steps after it are as long as the line), then the click. Split a long sentence at the full stop: "A hidden gate can lie on a
+  segment or on an unknown leg." (blocking), then "Choose Hidden gate in the toolbar and click the unknown leg." (`wait: false`, the
+  clicks follow at once).
+- `showPdf` of the 20 MB flight order takes several seconds to draw and leaves a blank pane while it does: the line spoken with it
+  runs over the previous page, and a change of page flashes grey. Load each page inside `startHidden()`/`endHidden()` and say the
+  line after `endHidden()`; put the `chapter()` after it too.
+- The page after "Continue" of the task dialog (and after "Create navigation task" for a task without a warning) is blank for a
+  moment: `startHidden()` straight after the click, then `waitForURL`.
+
 ## How long things take (2026-11-29, this development machine)
 
 | Step | Time |
@@ -186,3 +210,15 @@ script's `backend(...)` arguments for such routes.
 | Recording a 4-minute tutorial | 3 to 4 min (6.5 min for 2.A3 with a 45 s flight and a flight order) |
 | Draft render of it | about 2.5 min |
 | Draft render of an 18 s ad, per shape | about 16 s |
+
+## What the listening review gets wrong (2026-11-29, five runs on two drafts)
+
+- It cuts the video into 50 s pieces and a sentence that straddles a cut is often reported as "heard differently" with the end
+  missing ("...the start of" / "...you draw"): the audio had not changed from a run that found it fine, and `review --from/--to`
+  with other boundaries gives it complete. Check the time of such a finding against the piece boundaries (0:50, 1:34, 2:18, 3:02,
+  3:46, 4:30 for the default pieces) before touching anything.
+- Its words/picture findings move from run to run on the same picture (a line it called early in one run is fine in the next), so
+  fix what is demonstrably out of step from the step list (`npm run steps -- <name>`: line start against the click) and stop when the
+  picture and words agree at the second-or-two level the reviewer can resolve. A line about a feature shown elsewhere (photo
+  management) or only by an overlay is reported "never shown" every time.
+- A `say` followed by `endHidden()`'s crossfade starts about a second before the page appears: `delayMs: 800` on that say.

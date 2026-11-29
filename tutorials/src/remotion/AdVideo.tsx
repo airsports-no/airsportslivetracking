@@ -317,8 +317,11 @@ const phoneBox = (shape: AdShape, layout: AdLayout, aspect: number) => {
     return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: width - layout.safe.left - layout.safe.right, height: screen.y - layout.safe.top - 30, align: "flex-start" as const } };
   }
   if (shape === "square") {
-    const screen = place(716, 312);
-    return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: width - layout.safe.left - layout.safe.right, height: screen.y - layout.safe.top - 20, align: "flex-start" as const } };
+    // Beside the text, as in wide: the phone fills the height (the stacked layout left it 716 px high)
+    const h = 900;
+    const w = Math.round(h * aspect);
+    const screen = place(h, Math.round((height - h) / 2), width - layout.safe.right - w);
+    return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: screen.x - layout.safe.left - 24, height: height - layout.safe.top - layout.safe.bottom, align: "center" as const } };
   }
   const h = 900;
   const w = Math.round(h * aspect);

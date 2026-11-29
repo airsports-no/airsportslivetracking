@@ -23,9 +23,9 @@ is the method and the things the README cannot tell you.
 - **Seeded contests** for that account, made by `docker exec tracker_daphne python manage.py seed_tutorial_data
   --owner tutorials@demo.invalid` (idempotent; `--json` prints ids and paths):
   - "Starmoen Training Day": nearly empty, with four registered teams. Tutorials create their tasks here.
-  - "Starmoen Open": ten fictional pilots, flown and scored on a precision task. Live-map footage comes from here
-    (`--spacing-seconds 30-60` puts the field in the air together early; the `--json` result has `busy_window` and
-    `replay_path_busy`, the replay address that starts there).
+  - "Starmoen Open": exactly ten fictional pilots (the first is "Skipper Slipstream"), flown and scored on a
+    precision task. Live-map footage comes from here. It never holds the tutorial account's own flights; those are
+    in "Starmoen Club Day" (`tutorial_app_flights`).
 - **A flown task on demand.** `await backend("tutorial_flights", ["--owner", account.email, "--task", "<task name>",
   "--flights", "2", "--json"])` adds fictional pilots with generated, scored flights to a task the script has just
   created, for any task type, and returns the live map path, the replay path and each contestant's flight order path.
@@ -72,7 +72,10 @@ hand: every recording then starts from the same state.
    the script lines and lists mispronounced codes, the voice's accent, music over the voice, and places where words
    and picture do not match, each with a video time and the script line. Treat the mismatch reports as leads, not
    verdicts: about one in ten is wrong, and its reading of small on-screen text is not to be trusted. Fix what is
-   real before reporting.
+   real before reporting. Two cautions: a finding near a boundary between the reviewer's 50-second pieces (0:50, 1:34,
+   2:18, ...) that says words are missing or changed is usually the cut, not the video, so re-check it with
+   `review --from/--to` around that time before changing anything; and do not iterate until the reviewer is silent,
+   because repeated runs on the same picture give different findings.
 8. **Report** to the owner: the draft's path and length, the chapter list, the listening review's summary and what you could
    not check, and every place where the website misbehaved for you. Do not render `--final` until they have seen the
    draft.
@@ -106,7 +109,8 @@ flight is 70 seconds at 12x and 42 at 20x. Say what is visible at that moment of
 spoken while the aircraft is still on the second leg reads as a mistake.
 
 **Showing what a pilot sees.** The fictional pilots that `tutorial_flights` adds to a task are separate people; the
-first of them only shares the account's name. Their pages (the declaration at `/declaration/<contestant id>`) open for
+first of them only shares the account's name (pilots added to a task by `tutorial_flights` keep "Ace Demo"
+first, which scripts rely on; the demonstration contest's field does not). Their pages (the declaration at `/declaration/<contestant id>`) open for
 the tutorial account because it is the task's organiser. To give the ACCOUNT ITSELF flights, so that "My flights" and
 the mobile app have content, use `tutorial_app_flights` (flown flights, and optionally one ahead or on now). What the
 generator declares for a pilot is random per run: narrate it in general terms ("the points this pilot chose"), and
@@ -156,6 +160,9 @@ every shape: the listening review has nothing to say about a film without narrat
 Generated video (the `gemini-omni-flash-api` skill, key in `tutorials/.env.local`) is for mood footage of flying only,
 never for anything presented as the product. It costs money per clip: reuse what is in `public/media/`, and ask the
 owner before generating more than a couple of shots.
+
+After seeding, count the rows of the ranking in the footage: a duplicate name or a "Not started yet" row ruins a
+"ten pilots" scene.
 
 ## When the task is a different kind of video
 

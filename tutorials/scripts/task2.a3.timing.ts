@@ -7,10 +7,16 @@ export default defineTiming({
   // How still stretches are cut: longer than minGapMs is shortened to keepGapMs
   // edit: { minGapMs: 700, keepGapMs: 250 },
   steps: {
-    // Same as the line in the script: the recording keeps the old wording until it is recorded again
-    "The flight #6": {
-      text: "The log on the left lists the gates and the time error at each, in seconds. This pilot hit all three time gates exactly, and scores the full thousand.",
-    },
+    // The click on the pilot is made about five seconds after the step of the line that announces it (the replay never stands
+    // still, so the recorder waits for a still page): the delay moves the line later in the picture, so that the click falls
+    // 2 s into it and the route is drawn while it is spoken
+    "The flight #3": { delayMs: 3000 },
+    // The click on Back, which brings up the route list the line is about, is made 1.2 s after the line's step: the delay moves the
+    // line later in the picture, so that the list is there when it is said
+    "Create the task #1": { delayMs: 1000 },
+    // The pages the lines are about come out of a hidden part a moment after the line begins: start them a little later
+    "Flight order #6": { delayMs: 800 },
+    "The flight #1": { delayMs: 800 },
     // Twice as fast from this step until the step "until" (by default the next one):
     // "Placing the points #3": { speed: 2, until: "Placing the points #12" },
     // The picture held 1.5 s longer before this step (negative: that much less of the wait before it):

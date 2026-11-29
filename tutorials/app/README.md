@@ -27,7 +27,7 @@ manifest overlay. The token is fetched at run time from `manage.py tutorial_acco
 filmed; they sign in with a Firebase token.
 
 ## What happens
-* Seeding: `manage.py tutorial_app_flights` gives the account flights in "Precision navigation" of "Starmoen Open": two over and
+* Seeding: `manage.py tutorial_app_flights` gives the account flights in "Precision navigation" of its own contest "Starmoen Club Day" (made by the command, never the demonstration contest "Starmoen Open"; a run also removes what older versions put into "Starmoen Open"): two over and
   scored, one ahead (`home`: 45 minutes ahead) or on now (`live`: took off 3 minutes ago, its GPX starts about a minute later).
 * `up` registers the account's tracking device in Traccar through the `tracker_processor` container (the site's own container
   cannot log in to Traccar on this machine).

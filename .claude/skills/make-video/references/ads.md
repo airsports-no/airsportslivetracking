@@ -69,3 +69,17 @@ the seeding command, not by recording real data.
 - **`npm run review` on an ad** found nothing to say (no speech, music fine): it does not judge pictures or text. Look at frames.
 - Times: eight short recordings take 3 to 4 minutes; a 23 s ad renders in about 30 s per shape as a draft and 35 s at full
   quality (about 1 min 45 s for all three).
+
+## Kept clean, and the weak spots of the first cut (2026-11-29)
+
+- **The footage source must be a clean field.** The ranking in a shot shows every contestant of the task: a duplicate name or
+  "Not started yet" rows ruin the "ten pilots" picture. `seed_tutorial_data` makes the ten pilots (the first is "Skipper
+  Slipstream", not the account's name, which `tutorial_flights` keeps for its first pilot); `tutorial_app_flights` puts the
+  account's own flights in "Starmoen Club Day", never in "Starmoen Open". After any seeding, count the rows in the ranking.
+  The phone layout lists only seven of the ten rows over the map; the desktop panel shows all ten.
+- **A phone frame in the square shape** sits beside the text (as in wide), 900 px high, not below it at 716 px: the stacked layout
+  made the phone small. The text then wraps in three short lines, which fits.
+- **A ranking text in the square shape** goes the full width at the bottom (two lines); `side: "right"` made it three lines.
+- **The gate popup in wide**: end the push-in on a rectangle of about 0.26 x 0.29 of the page placed below the hook text
+  (`{ x: 0.4, y: 0.38, width: 0.26, height: 0.29 }`): the popup then reads at phone size, and a higher rectangle puts the previous
+  gate's label under the hook text. The recording is made at twice the page size, so this crop is still sharp enough.

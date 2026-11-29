@@ -2,13 +2,18 @@
 
 `tutorial_flights` and `tutorial_seed` make fictional pilots: the account that the tutorial tool logs in as is never one of
 them, so the account has no flights and the app (which shows the signed-in person's own flights) is empty. This gives the
-account's own Person, in a task that already exists, one or more flights over (generated and scored by the real calculators in
+account's own Person, in a contest and task of its own (APP_CONTEST_NAME, "Starmoen Club Day": the same kind of task and route as the
+demonstration contest's, so that the demonstration contest's field of ten pilots is never mixed with the account), one or more flights over (generated and scored by the real calculators in
 this process, like those of `tutorial_flights`) and optionally one that is still to come, or is on right now, and the GPX
 file of the flight to play into an emulator's GPS (`adb emu geo`), whose times are the flight's own.
 
-How it recognises what it made (nothing is added to any model): the team's aeroplane has the registration
+How it recognises what it made (nothing is added to any model): the contest is the command's own by the marker
+`tutorial_seed.MARKER_PREFIX + <owner id>/app` in its `contest_website`, as the other seeded contests are (so `seed_tutorial_data --reset`
+removes it too, and --remove here empties it); the team's aeroplane has the registration
 `LN-TA<owner id>-<task id>-<n>` (a digit never appears in a real Norwegian registration). Running it again for a task removes
 those teams (with their contestants and results) and makes new ones; the Person and the crew (the account) are never removed or changed.
+Earlier versions put the flights into the demonstration contest ("Starmoen Open"): every run removes the account's flights (recognised
+by the same registrations) from the owner's demonstration contest and says so. Naming a task of the demonstration contest is refused.
 
 The task gets `show_live_score_in_app` switched on, the setting the app's score and training mode (the gate countdown) need.
 It concerns the apps only.
@@ -27,10 +32,18 @@ from display.services.synthetic_flight_choices import positions_to_gpx, score_fl
 from display.services.test_flights import _remove_results_of_team
 from display.services.tutorial_flights import FlightsError, _gate_names, find_task
 from display.services.tutorial_seed import (
+    APP_CONTEST_NAME,
+    DEMO_TASK_NAME,
+    KIND_APP,
+    KIND_DEMO,
     FINISHED_BY_MINUTES_AFTER_TAKE_OFF,
     ROLE_CLEAN,
     ROLE_TYPICAL,
     TRACKER_START_MINUTES_BEFORE_TAKE_OFF,
+    _contest_name,
+    _make_demo_task,
+    _new_contest,
+    _own_contest,
     describe_deviation,
     role_deviations,
     seeding_environment,
@@ -67,6 +80,7 @@ class AppFlightsResult:
     contest_id: int
     contest_name: str
     removed: int = 0
+    removed_from_demonstration: int = 0
     flights: list[AppFlight] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -75,6 +89,7 @@ class AppFlightsResult:
             "contest": {"id": self.contest_id, "name": self.contest_name},
             "task": {"id": self.task_id, "name": self.task_name},
             "removed": self.removed,
+            "removed_from_demonstration": self.removed_from_demonstration,
             "flights": [
                 {
                     "contestant_id": flight.contestant_id,
@@ -110,6 +125,52 @@ def remove_account_flights(owner, task) -> int:
     return removed
 
 
+def remove_from_demonstration_contest(owner) -> int:
+    """What earlier versions of this put into the owner's demonstration contest ("Starmoen Open"): the account's own teams there,
+    recognised by the registration, and nothing else (the demonstration pilots are never touched)."""
+    demonstration = _own_contest(owner, KIND_DEMO)
+    if demonstration is None:
+        return 0
+    return sum(remove_account_flights(owner, task) for task in demonstration.navigationtask_set.all())
+
+
+def remove_orphaned_account_teams(owner) -> int:
+    """The owner's flight teams (registration LN-TA<owner id>-...) that no contestant of any task has any more, with their
+    results and aeroplanes: what is left when the contest they were in has been deleted."""
+    removed = 0
+    for team in list(Team.objects.filter(aeroplane__registration__startswith=f"LN-TA{owner.pk}-")):
+        if team.contestant_set.exists():
+            continue
+        for contest in Contest.objects.filter(Q(contestteam__team=team) | Q(contestsummary__team=team)).distinct():
+            _remove_results_of_team(contest, team)
+        aeroplane = team.aeroplane
+        team.delete()
+        aeroplane.delete()
+        removed += 1
+    return removed
+
+
+def club_contest_and_task(owner, window_start: datetime.datetime, window_end: datetime.datetime):
+    """The owner's own contest for the account's flights and its task (made when missing; the dates follow [window_start] to
+    [window_end] every time, since the flights are made relative to now)."""
+    from display.services.tutorial_seed import TIME_ZONE, _local_as_utc
+    from zoneinfo import ZoneInfo
+
+    contest = _own_contest(owner, KIND_APP)
+    if contest is None:
+        day = window_end.astimezone(ZoneInfo(TIME_ZONE)).date()
+        contest = _new_contest(owner, KIND_APP, APP_CONTEST_NAME, day, 0, 23)
+        _make_demo_task(owner, contest, window_start, window_end, route_name=f"{contest.name} route")
+    task = contest.navigationtask_set.get(name=DEMO_TASK_NAME)
+    local = window_end.astimezone(ZoneInfo(TIME_ZONE))
+    contest.start_time = _local_as_utc(local.date(), 0).replace(tzinfo=ZoneInfo(TIME_ZONE))
+    contest.finish_time = _local_as_utc(local.date(), 23).replace(tzinfo=ZoneInfo(TIME_ZONE))
+    contest.save(update_fields=["start_time", "finish_time"])
+    task.start_time, task.finish_time = window_start, window_end
+    task.save(update_fields=["start_time", "finish_time"])
+    return contest, task
+
+
 def _new_team(person: Person, registration: str) -> Team:
     # One crew per person: the account's own, made with the profile or by an earlier run, is reused
     crew = Crew.objects.filter(member1=person, member2__isnull=True).first() or Crew.objects.create(member1=person)
@@ -142,7 +203,7 @@ def _make_contestant(task, team: Person, number: int, takeoff: datetime.datetime
 
 def add_account_flights(
     owner_email: str,
-    task_name: str,
+    task_name: Optional[str] = None,
     *,
     contest_name: Optional[str] = None,
     past: int = 1,
@@ -167,11 +228,30 @@ def add_account_flights(
         raise FlightsError("The number of flights that are over must be between 0 and 5.")
     if gpx_path and ahead_minutes is None:
         raise FlightsError("A GPX file is written for the flight that is ahead: give --ahead-minutes as well.")
-    task = find_task(owner, task_name, contest_name)
-    result = AppFlightsResult(owner.email, task.pk, task.name, task.contest_id, task.contest.name)
     now = now or datetime.datetime.now(datetime.timezone.utc)
+    own_contest = task_name is None
+    if not own_contest:
+        task = find_task(owner, task_name, contest_name)
+        demonstration = _own_contest(owner, KIND_DEMO)
+        if demonstration is not None and task.contest_id == demonstration.pk:
+            raise FlightsError(
+                f"{task.contest.name!r} is the demonstration contest of seed_tutorial_data: the account's flights never go there. "
+                "Leave out --task to use the account's own contest, or name another task."
+            )
     with seeding_environment():
         with transaction.atomic():
+            demonstration_removed = remove_from_demonstration_contest(owner)
+            if own_contest and remove_only and _own_contest(owner, KIND_APP) is None:
+                return AppFlightsResult(owner.email, 0, "", 0, "", removed_from_demonstration=demonstration_removed)
+            if own_contest:
+                # The window of the task: from before the first flight to after the last (all are relative to now)
+                first = now - datetime.timedelta(hours=FIRST_PAST_TAKE_OFF_HOURS_AGO + 1)
+                last = now + datetime.timedelta(minutes=max(ahead_minutes or 0, 0)) + datetime.timedelta(
+                    minutes=PAST_SPACING_MINUTES * max(past, 1) + FINISHED_BY_MINUTES_AFTER_TAKE_OFF + 30
+                )
+                contest, task = club_contest_and_task(owner, first, last)
+            result = AppFlightsResult(owner.email, task.pk, task.name, task.contest_id, task.contest.name)
+            result.removed_from_demonstration = demonstration_removed
             result.removed = remove_account_flights(owner, task)
             if remove_only:
                 return result

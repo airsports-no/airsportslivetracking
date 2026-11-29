@@ -6,21 +6,26 @@ from django.core.management.base import BaseCommand, CommandError
 from display.services import tutorial_app_flights
 from display.services.tutorial_seed import SeedError
 
-HELP = """Give the tutorial account's own profile flights in a task, for filming the mobile app.
+HELP = """Give the tutorial account's own profile flights in a contest of its own, for filming the mobile app.
 
 Development only (refuses unless the site runs with MODE=dev).
 
 The fictional pilots of tutorial_seed_data and tutorial_flights are other people: the account the app is signed in as has no flights
 of its own, so the app's screens are empty. This makes --past flights over (generated and scored by the real calculators in this
-process, like tutorial_flights) for the account in an existing task of a contest the account manages and, with --ahead-minutes, one
+process, like tutorial_flights) for the account in the contest "Starmoen Club Day" (made on the first run, with a task of the same kind and
+route as the demonstration contest's, recognised as the command's own by the same marker as the other seeded contests, so that
+seed_tutorial_data --reset removes it) and, with --ahead-minutes, one
 that takes off that many minutes from now: further than ten minutes away it is an upcoming flight, ten or less and the tracker
 window is open (the flight is on: the app can track it). --gpx writes the GPX file of that flight, whose times are the flight's own,
 to play into an emulator (the flight is not scored, so the live calculators can). The task gets "show live score in the app" switched on.
 
 Running it again replaces what it made for the task earlier (teams with the aeroplane LN-TA<owner id>-<task id>-n); the account
-is never changed. --remove only removes. --json prints only a JSON object.
+is never changed. Earlier versions put the flights into the demonstration contest "Starmoen Open": every run removes the account's
+own flights from there (and says so), and nothing else in it. --task (and --contest) name a task of another contest the account
+manages instead of the account's own contest (never one of the demonstration contest). --remove only removes. --json prints
+only a JSON object.
 
-Example: python manage.py tutorial_app_flights --owner tutorials@demo.invalid --task "Precision navigation" --past 1 --ahead-minutes 20
+Example: python manage.py tutorial_app_flights --owner tutorials@demo.invalid --past 1 --ahead-minutes 20
 """
 
 
@@ -39,7 +44,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--owner", required=True, help="E-mail address of the account (it must manage the contest).")
-        parser.add_argument("--task", required=True, help="Name of the navigation task.")
+        parser.add_argument("--task", help="Name of a navigation task of another contest (default: the account's own contest).")
         parser.add_argument("--contest", help="Name of the contest, when several contests have a task of that name.")
         parser.add_argument("--past", type=int, default=1, help="Flights that are over and scored (0 to 5, default 1).")
         parser.add_argument("--ahead-minutes", type=float, help="One more flight that takes off this many minutes from now.")
@@ -69,6 +74,13 @@ class Command(BaseCommand):
             raise CommandError(str(error)) from error
         if options["json"]:
             self.stdout.write(json.dumps(result.as_dict(), indent=2))
+            return
+        if result.removed_from_demonstration:
+            self.stdout.write(
+                f"Removed {result.removed_from_demonstration} flight(s) of the account from the demonstration contest "
+                "(where earlier versions put them)"
+            )
+        if not result.task_id:
             return
         self.stdout.write(f"Task {result.task_name!r} (id {result.task_id}) in {result.contest_name!r} (id {result.contest_id})")
         if result.removed:

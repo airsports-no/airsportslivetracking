@@ -156,7 +156,8 @@ class Seeded(TransactionTestCase):
         self.assertEqual(takeoffs, sorted(takeoffs))
         gaps = {(b - a).total_seconds() / 60 for a, b in zip(takeoffs, takeoffs[1:])}
         self.assertTrue(gaps <= {3.0, 4.0, 5.0}, gaps)
-        self.assertEqual(Person.objects.filter(first_name="Ace", last_name="Demo").count(), 1)
+        self.assertEqual(Person.objects.filter(first_name="Ace", last_name="Demo").count(), 0, "the field has no pilot named after the account")
+        self.assertEqual(contestants[0].team.crew.member1.first_name, "Skipper")
 
     def check_scores(self):
         tracks = {c.pk: ContestantTrack.objects.get(contestant=c) for c in self.task.contestant_set.all()}
@@ -180,7 +181,7 @@ class Seeded(TransactionTestCase):
         self.assertIn(tutorial_seed.DEMO_CONTEST_NAME, self.output)
         self.assertIn(f"/competition-map/{self.demo.pk}/{self.task.pk}", self.output)
         self.assertIn("mode=playback&autoplay=true", self.output)
-        self.assertIn("Ace Demo", self.output)
+        self.assertIn("Skipper Slipstream", self.output)
 
     def check_replay_endpoints(self):
         client = APIClient()
@@ -378,7 +379,7 @@ class Surroundings(TransactionTestCase):
         self.assertEqual(data["live_map_path"], f"/competition-map/{demo.pk}/{task.pk}")
         self.assertEqual(data["replay_path"], f"/competition-map/{demo.pk}/{task.pk}?mode=playback&autoplay=true")
         (contestant,) = data["contestants"]
-        self.assertEqual(contestant["name"], "Ace Demo")
+        self.assertEqual(contestant["name"], "Skipper Slipstream")
         self.assertEqual(contestant["score"], ContestantTrack.objects.get().score)
         self.assertEqual(task.editable_route.name, "Starmoen Open route")
         # a reset finds its own contests whatever their names
@@ -453,8 +454,14 @@ class Surroundings(TransactionTestCase):
         pilots, teams = tutorial_seed.PILOT_NAMES, tutorial_seed.TEAM_NAMES
         self.assertGreaterEqual(len(pilots), 20)
         self.assertGreaterEqual(len(pilots), tutorial_seed.MAXIMUM_FLIGHTS, "nobody falls back to 'Pilot 31 Demo'")
-        self.assertEqual(pilots[0], ("Ace", "Demo"), "the tutorial account's own name comes first")
-        labels = [f"{first} {last}" for first, last in pilots + teams]
+        self.assertEqual(pilots[0], ("Ace", "Demo"), "the tutorial account's own name comes first (tutorial_flights)")
+        field = tutorial_seed.DEMONSTRATION_PILOT_NAMES
+        self.assertNotIn(("Ace", "Demo"), field, "the demonstration field has no pilot named after the logged-in account")
+        self.assertEqual(field[1:], pilots[1:])
+        self.assertEqual(len(field), len(pilots))
+        self.assertEqual(tutorial_seed.make_plans(3, 1, names=field)[0].first_name, "Skipper")
+        self.assertEqual(tutorial_seed.make_plans(3, 1)[0].first_name, "Ace")
+        labels = [f"{first} {last}" for first, last in pilots + teams + field[:1]]
         self.assertEqual(len(set(labels)), len(labels))
         self.assertTrue(all(len(label) <= 18 for label in labels), [label for label in labels if len(label) > 18])
         self.assertFalse([label for label in labels if "Sample" in label or "Placeholder" in label or "Dummy" in label])

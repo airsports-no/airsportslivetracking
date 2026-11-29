@@ -215,8 +215,8 @@ It works for any task type the synthetic flight generator supports, replaces the
 and `display/services/tutorial_flights.py`. Its flights are in the past, from 15 minutes after the task's start: make the task
 start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does).
 
-- **Names and pictures.** The pilots are playful, obviously made-up characters ("Ace Demo" first, who is the account's own name,
-  then "Chuck the Pilot", "Wanda Windsock", "Captain Crosswind", ...: `PILOT_NAMES` in `display/services/tutorial_seed.py`, at most
+- **Names and pictures.** The pilots are playful, obviously made-up characters ("Ace Demo" first in `tutorial_flights`, who is the account's own name,
+  then "Chuck the Pilot", "Wanda Windsock", "Captain Crosswind", ...: `PILOT_NAMES` in `display/services/tutorial_seed.py`; the demonstration contest's field of `seed_tutorial_data` has "Skipper Slipstream" first instead, `DEMONSTRATION_PILOT_NAMES`, so that no ranking there shows the logged-in account's name; at most
   18 characters so that the map label and the side panel do not cut them) and each has a generated profile picture (a pilot with
   goggles, a colour of their own), which the live map's follow bar shows for the followed contestant. The commands recognise their
   own objects by e-mail address (`@demo.invalid`) and aeroplane registration, never by name.
@@ -435,7 +435,7 @@ source clips, so keep them small, a few MB; strip the sound with `ffmpeg -an -c:
 
 `seconds` defaults to what is left of the file after `from`, and more than the file has is an error (a clip would freeze; a fade
 into the scene plays under the fade and needs footage too). The phone frame sits nearly the height of the vertical shape
-with the text above it, below the text in square, and to the right of the text in wide; the screen has a thin bezel, rounded
+with the text above it, and to the right of the text in square and wide; the screen has a thin bezel, rounded
 corners and a soft shadow, no brand and no notch. Without `frame` or `focus` a picture whose proportions differ from the shape's
 shows its middle (`--check` warns). A clip or video can also give `textFor: { wide: { text, position, side: "right" } }` to place
 its text differently in a shape (`side` keeps the text to one half of the frame, for a subject on the other half).
