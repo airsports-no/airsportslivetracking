@@ -11,6 +11,7 @@ import TaskManagementMenu from './components/TaskManagementMenu';
 import ScoringExplanationCard from '../../components/common/ScoringExplanationCard';
 import { generatePath } from '../../urls';
 import { formatDateInterval } from '../../utils';
+import { calculatorStatusChanged } from './utils';
 
 const visibilityOf = (task: NavigationTaskDetail): NavigationTaskVisibility => {
   return task.is_public ? 'public' : 'private';
@@ -30,10 +31,11 @@ const NavigationTaskDetailPage: React.FC = () => {
   const [runningStatus, setRunningStatus] = useState<Record<number, boolean>>({});
   const quickAddModalRef = useRef<QuickAddContestantModalHandle>(null);
 
-  const load = useCallback(async () => {
+  // [silent] reloads the data behind the page that is already shown, without replacing it with the loading indicator.
+  const load = useCallback(async (silent?: unknown) => {
     if (!contestId || !navigationTaskId) return;
     try {
-      setLoading(true);
+      if (silent !== true) setLoading(true);
       const data = await fetchNavigationTask(Number(contestId), Number(navigationTaskId));
       setTask(data as unknown as NavigationTaskDetail);
       setError(null);
@@ -51,11 +53,17 @@ const NavigationTaskDetailPage: React.FC = () => {
   useEffect(() => {
     if (!navigationTaskId) return;
     let cancelled = false;
+    // The contestants' state and score are loaded with the page. A calculator that starts or stops (a flight begins or
+    // ends, an uploaded or generated track has been scored) changes them, so the list is then loaded again.
+    let previous: Record<number, boolean> | null = null;
     const poll = async () => {
       try {
         const statuses = await fetchRunningCalculators(Number(navigationTaskId));
         if (!cancelled) {
-          setRunningStatus(Object.fromEntries(statuses));
+          const next: Record<number, boolean> = Object.fromEntries(statuses);
+          setRunningStatus(next);
+          if (previous && calculatorStatusChanged(previous, next)) load(true);
+          previous = next;
         }
       } catch {
         // Transient polling failures aren't worth surfacing as a page-level error.
@@ -67,7 +75,7 @@ const NavigationTaskDetailPage: React.FC = () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [navigationTaskId]);
+  }, [navigationTaskId, load]);
 
   const handleShare = async (visibility: NavigationTaskVisibility) => {
     if (!contestId || !navigationTaskId) return;
