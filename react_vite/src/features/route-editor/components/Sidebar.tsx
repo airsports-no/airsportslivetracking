@@ -29,6 +29,8 @@ interface SidebarProps {
   selectedId: string | null;
   selectionType: SelectionType | null;
   validationErrors: string[];
+  // Not reasons to refuse the route: what is worth knowing about it (a bend at an unknown-leg point)
+  validationWarnings?: string[];
   showCorridor: boolean;
   setShowCorridor: (show: boolean) => void;
   hideLabels: boolean;
@@ -75,6 +77,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   selectedId,
   selectionType,
   validationErrors,
+  validationWarnings = [],
   showCorridor,
   setShowCorridor,
   hideLabels,
@@ -164,6 +167,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         compatibilityStatus={compatibilityStatus}
         activeTool={activeGuideTool}
         startWizardStep={startWizardStep}
+        stepWarnings={{ extension_waypoint: validationWarnings }}
         onDone={finishWizardStep}
         onClose={closeWizard}
       />;
@@ -286,6 +290,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       observationMarkers={observationMarkers}
       polygons={polygons}
       validationErrors={validationErrors}
+      validationWarnings={validationWarnings}
       onSelect={(id: string, type: SelectionType) => { setSelectedId(id); setSelectionType(type); }}
     />;
   };

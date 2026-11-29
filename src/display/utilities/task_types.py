@@ -823,7 +823,9 @@ _DEFINITIONS = (
                 tool=rr.TOOL_EXTENSION_WAYPOINT,
                 help=(
                     "Every unknown-leg point needs at least one extension waypoint after it. Click an amber "
-                    "unknown-leg point, then click the map for each extension waypoint."
+                    "unknown-leg point, then click the map for each extension waypoint. Continue the leg without a "
+                    "bend (the editor shows the continuation as a faint line): contestants can see where the line "
+                    "bends, and that shows them where the point is."
                 ),
             ),
             _optional_hidden_gates("Hidden gates are placed on the true route."),

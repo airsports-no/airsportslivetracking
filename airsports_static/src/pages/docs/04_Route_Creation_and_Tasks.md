@@ -45,6 +45,9 @@ A hidden gate lies on one leg and cannot bend the route. If you move, add or del
 
 On a curved leg, a hidden gate splits the curve in two without changing its shape. When a hidden gate is removed, the two parts become one curve again. If you reshaped one part, the joined curve follows the shape you gave it.
 
+### Unknown-Leg Points and Their Extensions (2.A5)
+For a task with unknown legs, the line the pilots see goes through each unknown-leg point and on to its extension waypoints. It should not bend at the point, because a bend shows where the point is. Place the first extension waypoint on the continuation of the leg into the point: while you place it, the editor draws the continuation as a faint line and puts a click close to it onto it. A bend of more than 2.5 degrees at the point gets a warning (a red ring on the point, a line in the route's list of problems and in the guide). You can still save the route. To put an unknown-leg point on a curve, click a curved leg in the guide's unknown-leg step; the curve is cut in two there and its second part becomes the extension leg. See the CIMA task guide for the details.
+
 ### Georeferenced Maps
 ASLT supports high-precision map overlays.
 *   **Standard Maps:** Built-in satellite and vector maps are available.

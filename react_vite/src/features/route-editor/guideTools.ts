@@ -117,14 +117,14 @@ export const TOOL_ACTIONS: Record<RouteRequirementTool, ToolAction> = {
   unknown_leg_point: {
     buttonLabel: 'Choose point',
     shortLabel: 'Unknown-leg point',
-    prompt: 'Click the route waypoint that should be an unknown-leg point.',
+    prompt: 'Click the route waypoint that should be an unknown-leg point, or click a curved leg to put the point on its curve.',
     step: { kind: 'point', pointType: 'ul', featureType: 'route_waypoint', placement: 'route_insert' },
   },
   // Started through the unknown-leg flow (beginDummyBranchStep): pick the amber point, then click for each waypoint.
   extension_waypoint: {
     buttonLabel: 'Place extensions',
     shortLabel: 'Extension waypoint',
-    prompt: 'Click an amber unknown-leg point, then click the map for each extension waypoint.',
+    prompt: 'Click an amber unknown-leg point, then click the map for each extension waypoint. A faint line shows how to continue the leg without a bend.',
     step: { kind: 'point', pointType: 'dummy', featureType: 'dummy_branch_waypoint', placement: 'free_map' },
   },
   // No placing tool: a leg is made curved in the point editor (or with the curve option while placing waypoints).

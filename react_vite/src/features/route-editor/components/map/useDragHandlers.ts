@@ -3,6 +3,7 @@ import { hasControl } from '../../curveControl';
 import L from 'leaflet';
 import { getQuadraticBezierPoints } from '../../../../utils/bezierPoints';
 import { RoutePoint, Polygon, ObservationMarker, SelectionType, Mode } from '../../../../types';
+import { selectPointByClick } from '../../pointSelection';
 import { nextOnDummyBranch } from '../../unknownLegWizard';
 import { greatCircleLatLngs } from './renderers';
 import { createDragPreview, type DragPreview } from './dragPreview';
@@ -304,9 +305,8 @@ export default function useDragHandlers({
     } else {
       // Click
       if (type === 'point') {
-        setSelectedId(id);
-        setSelectionType(dragRef.current.selectionType || 'point');
-        setMode('view');
+        // The mode first: the selection can start a guide step that sets it (see selectPointByClick)
+        selectPointByClick({ setMode, setSelectedId, setSelectionType }, id, dragRef.current.selectionType || 'point');
       } else if (type === 'poly_body' || type === 'poly_vertex') {
         setSelectedId(polyId);
         setSelectionType('polygon');

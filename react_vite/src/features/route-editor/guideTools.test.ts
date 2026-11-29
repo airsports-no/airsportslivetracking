@@ -71,7 +71,7 @@ describe('tool actions', () => {
   });
 
   it('makes the unknown-leg point a selection of an existing route point', () => {
-    expect(transitionOf('unknown_leg_point')).toMatchObject({ selectExistingRouteType: 'ul', nextSelectionType: 'point' });
+    expect(transitionOf('unknown_leg_point')).toMatchObject({ selectExistingRouteType: 'ul', nextSelectionType: 'wizard' });
   });
 
   it('draws the landing area as the duration landing area polygon', () => {

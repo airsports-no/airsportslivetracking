@@ -12,6 +12,7 @@ import { getQuadraticBezierPoints } from '../../../../utils/bezierPoints';
 import { RoutePoint, Gate, LatLng, Polygon, Mode, SelectionType } from '../../../../types';
 import { hasDraggedPastThreshold, MID_LEG_DOT_HINT } from '../../midLegDrag';
 import { UNKNOWN_LEG_TRIGGER_TYPE } from '../../unknownLegWizard';
+import { selectPointByClick } from '../../pointSelection';
 import { applyLegInsert, findNearestHit, findPlacingModeHit, HIT_RADIUS_PX, legClickAction, type HitKind } from '../../routeEditorMapClickHelpers';
 
 // CIMA 2.A7 (Circle) default inner/outer radius bounds (metres), matching Scorecard's
@@ -222,6 +223,9 @@ export const drawRouteLine = (
   onGestureStart?: () => void,
   // A click that cannot place the point it was meant for: the editor says why
   onNotice?: (message: string) => void,
+  // While the unknown-leg point is being chosen (legInsertType 'ul') a click on a leg goes here: the point is put on the
+  // curve if the leg is curved (see placeUnknownLegOnCurve)
+  onUnknownLegCurveClick?: (latlng: LatLng) => void,
 ) => {
   if (routePoints.length <= 1) return;
 
@@ -275,6 +279,12 @@ export const drawRouteLine = (
   }).addTo(map);
 
   polyline.on('click', (e: L.LeafletMouseEvent) => {
+    if (legInsertType === UNKNOWN_LEG_TRIGGER_TYPE) {
+      if (!onUnknownLegCurveClick) return;
+      stopMapEvent(e);
+      onUnknownLegCurveClick({ lat: e.latlng.lat, lng: e.latlng.lng });
+      return;
+    }
     // A click on a leg places a point only when the hidden gate tool (or a guide step) says so; otherwise it is a click
     // on the map
     const action = legClickAction(routePoints, { lat: e.latlng.lat, lng: e.latlng.lng }, legInsertType);
@@ -527,9 +537,16 @@ export const drawPoints = (
       kind: pointSelectionType === 'standalone_point' ? 'standalone_point' : 'point',
       latlng: L.latLng(p.lat, p.lng),
       select: () => {
-        if (setSelectedId) setSelectedId(p.id);
-        if (setSelectionType) setSelectionType(pointSelectionType);
-        if (setMode && !(options.emphasizeUnknownLegTriggers && p.type === UNKNOWN_LEG_TRIGGER_TYPE)) setMode('view');
+        selectPointByClick(
+          {
+            setMode: setMode ?? (() => undefined),
+            setSelectedId: setSelectedId ?? (() => undefined),
+            setSelectionType: setSelectionType ?? (() => undefined),
+          },
+          p.id,
+          pointSelectionType,
+          !!(options.emphasizeUnknownLegTriggers && p.type === UNKNOWN_LEG_TRIGGER_TYPE),
+        );
       },
       // A secret gate is not dragged: it sits on its leg
       startDrag: p.type === 'secret'
@@ -841,5 +858,65 @@ export const drawPolygonHandles = (
     });
 
     markersRef.current[`poly-ghost-${poly.id}-${idx}`] = ghost;
+  });
+};
+
+// How far the faint continuation of the leg into an unknown-leg point is drawn: far beyond any extension that fits a map.
+const CONTINUATION_GUIDE_METRES = 100_000;
+
+export interface ContinuationGuide {
+  // The unknown-leg point, and the direction the line travels as it arrives there.
+  from: LatLng;
+  bearing: number;
+}
+
+export interface BentUnknownLeg {
+  triggerId: string;
+  name: string;
+  lat: number;
+  lng: number;
+  bendDegrees: number;
+}
+
+/**
+ * What helps the organiser keep the line the contestants see straight through an unknown-leg point (2.A5): while the
+ * point's first extension waypoint is placed, a faint line from the point along the continuation of the leg into it, and
+ * on every unknown-leg point where the line bends a red ring and a label with the bend.
+ */
+export const drawUnknownLegGuides = (
+  map: L.Map,
+  polylinesRef: React.MutableRefObject<L.Layer[]>,
+  continuation: ContinuationGuide | null | undefined,
+  bends: BentUnknownLeg[] | undefined,
+) => {
+  if (continuation) {
+    const end = getDestinationPoint(continuation.from, CONTINUATION_GUIDE_METRES, continuation.bearing);
+    const guide = L.polyline([[continuation.from.lat, continuation.from.lng], [end.lat, end.lng]], {
+      color: '#f59e0b',
+      weight: 2,
+      opacity: 0.55,
+      dashArray: '2 8',
+      interactive: false,
+    }).addTo(map);
+    polylinesRef.current.push(guide);
+  }
+  (bends ?? []).forEach((bend) => {
+    const ring = L.circleMarker([bend.lat, bend.lng], {
+      radius: 17,
+      color: '#dc2626',
+      weight: 3,
+      opacity: 0.9,
+      fill: false,
+      dashArray: '4 3',
+      interactive: false,
+    }).addTo(map);
+    const label = L.marker([bend.lat, bend.lng], {
+      icon: L.divIcon({
+        className: 'bg-transparent',
+        html: `<div class="transform -translate-x-1/2 translate-y-[24px] bg-red-600 text-white px-1.5 py-0.5 rounded text-[10px] font-bold shadow whitespace-nowrap pointer-events-none w-max" title="Contestants can see where the line bends at ${bend.name.replace(/[<>&"]/g, '')}">&#9888; line bends ${bend.bendDegrees.toFixed(0)}&deg;</div>`,
+      }),
+      interactive: false,
+    }).addTo(map);
+    polylinesRef.current.push(ring, label);
   });
 };

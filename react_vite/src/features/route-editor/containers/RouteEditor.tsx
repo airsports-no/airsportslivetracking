@@ -72,6 +72,15 @@ import {
   nameUnknownLegsRoutePoints,
   previousOnDummyBranch,
 } from '../unknownLegWizard';
+import {
+  continuationBearing,
+  extensionsOf,
+  metersPerPixel,
+  snapToContinuation,
+  unknownLegBends,
+  unknownLegBendWarnings,
+} from '../unknownLegBend';
+import { placeUnknownLegOnCurve } from '../unknownLegCurve';
 
 export default function RouteEditor() {
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
@@ -456,7 +465,8 @@ export default function RouteEditor() {
   const handleMapClick = useCallback((latlng: LatLng) => {
     if (mode === 'view') {
       setSelectedId(null);
-      setSelectionType(null);
+      // A guide step has its own panel: a click on empty map does not replace it with the list of points
+      if (!(activeGuideTool && selectionType === 'wizard')) setSelectionType(null);
       return;
     }
 
@@ -538,7 +548,15 @@ export default function RouteEditor() {
         const siblingBranchPoints = standalonePoints.filter(
           (point) => point.featureType === 'dummy_branch_waypoint' && point.triggerPointId === selectedTrigger.id,
         );
-        const newPoint = buildDummyBranchWaypoint(latlng, selectedTrigger, siblingBranchPoints);
+        // The first extension waypoint is the one that decides whether the line the contestants see bends at the point:
+        // a click close to the continuation of the leg is put on it (the guide line drawn on the map)
+        let placeAt = latlng;
+        const continuation = siblingBranchPoints.length === 0 ? continuationBearing(routePoints, selectedTrigger.id) : null;
+        const zoom = (mapInstance as { getZoom?: () => number } | null)?.getZoom?.();
+        if (continuation !== null && zoom !== undefined) {
+          placeAt = snapToContinuation(selectedTrigger, continuation, latlng, metersPerPixel(selectedTrigger.lat, zoom)).point;
+        }
+        const newPoint = buildDummyBranchWaypoint(placeAt, selectedTrigger, siblingBranchPoints);
         setStandalonePoints((prev) => [...prev, newPoint]);
         setIsDirty(true);
         return;
@@ -646,7 +664,24 @@ export default function RouteEditor() {
     dummyBranchTriggerId,
     standalonePointTypes,
     changeRoutePoints,
+    mapInstance,
   ]);
+
+  // A click on a curved leg while the unknown-leg point is being chosen: the point goes on the curve, which is cut there; the
+  // part after it is the extension leg and the waypoint the curve ended at becomes the first extension waypoint (see
+  // placeUnknownLegOnCurve). The extension step then goes on for the next extension waypoints.
+  const handleUnknownLegCurveClick = useCallback((latlng: LatLng) => {
+    const result = placeUnknownLegOnCurve(livePointsRef.current, standalonePoints, latlng);
+    if (result.kind === 'notice') {
+      showToast(result.message, 'info', 6000);
+      return;
+    }
+    markDirty();
+    changeRoutePoints(result.routePoints);
+    setStandalonePoints(result.standalonePoints);
+    setSelectedId(null);
+    beginDummyBranchStep(result.triggerId);
+  }, [standalonePoints, showToast, markDirty, changeRoutePoints, beginDummyBranchStep]);
 
   const updateSelectedPoint = (field: keyof RoutePoint, value: any) => {
     setIsDirty(true);
@@ -1079,6 +1114,15 @@ export default function RouteEditor() {
       : []
   ), [routePoints, standalonePoints, observationMarkers, isThreePointBackboneTask, isCircleStandaloneTask, isTimedTurnpointStandaloneTask, isCurveRequiredTask, hasExtensionWaypoints]);
 
+  // 2.A5: where the line the contestants see bends at an unknown-leg point. A warning, never a reason not to save: it is
+  // shown in the route's list of problems, in the guide's step for the extension waypoints and on the map, and the save
+  // goes through (see handleSave). Recomputed with every change of the points, so it follows an edit as soon as it is made.
+  const unknownLegBendList = useMemo(
+    () => (hasExtensionWaypoints ? unknownLegBends(routePoints, standalonePoints) : []),
+    [routePoints, standalonePoints, hasExtensionWaypoints],
+  );
+  const validationWarnings = useMemo(() => unknownLegBendWarnings(unknownLegBendList), [unknownLegBendList]);
+
   const handleSave = async () => {
     if (!routeName || !routeName.trim()) {
       alert('Please enter a route name before saving.');
@@ -1097,6 +1141,10 @@ export default function RouteEditor() {
     }
 
     showToast('Remember to review the supported task types for this route before saving.', 'info');
+    // Not a reason to stop: the warnings stay in the route's list of problems
+    if (validationWarnings.length > 0) {
+      showToast(`Saving with ${validationWarnings.length === 1 ? 'a warning' : `${validationWarnings.length} warnings`}. ${validationWarnings.join(' ')}`, 'warning');
+    }
 
     const payload: SavePayload = buildRouteEditorSavePayload({
       routeName,
@@ -1151,8 +1199,15 @@ export default function RouteEditor() {
   const activeDummyTrigger = dummyBranchTriggerId
     ? routePoints.find((point) => point.id === dummyBranchTriggerId) ?? null
     : null;
+  // The faint line of the continuation of the leg into the point, until the point has its first extension waypoint
+  const continuationGuide = useMemo(() => {
+    if (dummyBranchPhase !== 'placing' || !activeDummyTrigger) return null;
+    if (extensionsOf(activeDummyTrigger.id, standalonePoints).length > 0) return null;
+    const bearing = continuationBearing(routePoints, activeDummyTrigger.id);
+    return bearing === null ? null : { from: { lat: activeDummyTrigger.lat, lng: activeDummyTrigger.lng }, bearing };
+  }, [dummyBranchPhase, activeDummyTrigger, standalonePoints, routePoints]);
   const bannerText = dummyBranchPhase !== 'idle'
-    ? getWizardBannerText(dummyBranchPhase, activeDummyTrigger?.name)
+    ? getWizardBannerText(dummyBranchPhase, activeDummyTrigger?.name, continuationGuide !== null)
     : null;
   const modeBanner = getModeBanner({
     mode,
@@ -1201,6 +1256,7 @@ export default function RouteEditor() {
           selectedId={selectedId}
           selectionType={selectionType}
           validationErrors={validationErrors}
+          validationWarnings={validationWarnings}
           showCorridor={showCorridor}
           setShowCorridor={(val) => {
             setShowCorridor(val);
@@ -1311,7 +1367,11 @@ export default function RouteEditor() {
           showCorridor={showCorridor}
           hideLabels={hideLabels}
           wizardPolygonType={wizardPolygonType}
-          legInsertType={legInsertTypeFor(mode, wizardRouteInsertType)}
+          // While the unknown-leg point is being chosen a click on a curved leg puts it on the curve
+          legInsertType={pendingPointTypeSelection === 'ul' ? 'ul' : legInsertTypeFor(mode, wizardRouteInsertType)}
+          onUnknownLegCurveClick={pendingPointTypeSelection === 'ul' ? handleUnknownLegCurveClick : undefined}
+          continuationGuide={continuationGuide}
+          unknownLegBends={unknownLegBendList}
           onNotice={showLegNotice}
           onEdit={markDirty}
           onDragGestureStart={history.beginGesture}

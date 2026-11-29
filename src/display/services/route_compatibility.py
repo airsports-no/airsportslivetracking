@@ -11,6 +11,9 @@ This is the single source of truth consulted by:
   server-side as the non-bypassable security boundary - the API filtering above is only a UX
   affordance.
 
+Warnings (``get_route_warnings``) are not requirements: something worth knowing about a route that does not make it
+unfit for any task type, such as a bend at an unknown-leg point that shows contestants where the point is.
+
 ``extract_route_primitives`` is also the implementation backing
 ``TaskCompiler._build_compiled_primitives`` (see ``display.services.task_compiler``) so the two
 never drift apart - the compiler's persisted, task-scoped payload is a strict subset of the
@@ -21,6 +24,10 @@ from dataclasses import dataclass
 
 from django.core.exceptions import ValidationError
 
+from display.services.unknown_leg_bend import (  # noqa: F401 - reported with the compatibility
+    RouteWarning,
+    get_route_warnings,
+)
 from display.utilities import route_requirements as rr
 from display.utilities.gate_definitions import TURNPOINT, UNKNOWN_LEG
 from display.utilities.route_requirements import RouteRequirement

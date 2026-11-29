@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Circle, CircleDot, Wand2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, CircleDot, Wand2, X } from 'lucide-react';
 import { getVisibleTaskTemplates, groupTemplates, getTaskTemplateById } from '../taskTemplates';
 import type { RouteRequirementResult, RouteRequirementTool } from '../api';
 import { type CompatibilityStatus, type WizardChecklist, type WizardStepState } from '../taskRequirements';
@@ -19,6 +19,8 @@ interface TaskWizardPanelProps {
   // The tool of the step that is active, if any.
   activeTool: RouteRequirementTool | null;
   startWizardStep: (tool: RouteRequirementTool) => void;
+  // What is worth knowing about what a step has made, though the step is met (a bend at an unknown-leg point), by tool.
+  stepWarnings?: Partial<Record<RouteRequirementTool, string[]>>;
   // Ends the active step and starts the next unmet required one.
   onDone: () => void;
   onClose: () => void;
@@ -41,6 +43,7 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
   compatibilityStatus,
   activeTool,
   startWizardStep,
+  stepWarnings,
   onDone,
   onClose,
 }) => {
@@ -117,6 +120,12 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
             {state.message && (
               <p className="text-[11px] text-warning mt-1 ml-6">{state.message}</p>
             )}
+            {(stepWarnings?.[state.key] ?? []).map((warning) => (
+              <p key={warning} role="alert" className="text-[11px] text-red-700 mt-1 ml-6 flex items-start gap-1">
+                <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+                <span>{warning}</span>
+              </p>
+            ))}
           </div>
           <div className="shrink-0">{renderButtons(state)}</div>
         </div>

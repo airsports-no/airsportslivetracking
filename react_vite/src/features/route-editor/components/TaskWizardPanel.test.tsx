@@ -41,7 +41,12 @@ describe('TaskWizardPanel', () => {
   const render = (
     templateId: string | null,
     requirements: RouteRequirementResult[],
-    options: { activeTool?: RouteRequirementTool | null; status?: CompatibilityStatus; local?: (tool: RouteRequirementTool) => number } = {},
+    options: {
+      activeTool?: RouteRequirementTool | null;
+      status?: CompatibilityStatus;
+      local?: (tool: RouteRequirementTool) => number;
+      stepWarnings?: Partial<Record<RouteRequirementTool, string[]>>;
+    } = {},
   ) => {
     const template = templateId ? getTaskTemplateById(templateId) : undefined;
     const status = options.status ?? 'ready';
@@ -59,6 +64,7 @@ describe('TaskWizardPanel', () => {
           compatibilityStatus={status}
           activeTool={options.activeTool ?? null}
           startWizardStep={startWizardStep}
+          stepWarnings={options.stepWarnings}
           onDone={onDone}
           onClose={onClose}
         />,
@@ -190,6 +196,24 @@ describe('TaskWizardPanel', () => {
     expect(container.textContent).toContain('Checking the route against the task requirements');
     expect(stepElement('circle_start').textContent).toContain('1 placed');
     expect(stepElement('circle_start').textContent).toContain('Help of circle_start_marker');
+  });
+
+  it('shows a warning under the step it is about, though the step is met', () => {
+    render(
+      'cima_a5',
+      [requirement('unknown_leg_extension', 'extension_waypoint', { minimum: 0, maximum: 0, found: 0, satisfied: true })],
+      { stepWarnings: { extension_waypoint: ['The line bends 35 degrees at the unknown-leg point "TP1".'] } },
+    );
+    const step = stepElement('extension_waypoint');
+    expect(step.querySelector('[role="alert"]')?.textContent).toContain('The line bends 35 degrees at the unknown-leg point "TP1".');
+    expect(stepElement('extension_waypoint').textContent).toContain('bends');
+  });
+
+  it('shows no warning when there is none', () => {
+    render('cima_a5', [requirement('unknown_leg_extension', 'extension_waypoint', { minimum: 0, maximum: 0, satisfied: true })], {
+      stepWarnings: { extension_waypoint: [] },
+    });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('closes and goes back to the task list', () => {

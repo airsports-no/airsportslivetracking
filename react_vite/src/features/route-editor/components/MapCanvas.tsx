@@ -77,6 +77,12 @@ interface MapCanvasProps {
     legInsertType?: RoutePoint['type'] | null;
     // A short message for the user (a click that could not place what it was meant for)
     onNotice?: (message: string) => void;
+    // A click on a leg while the unknown-leg point is being chosen (legInsertType 'ul'): the point goes on the curve
+    onUnknownLegCurveClick?: (latlng: LatLng) => void;
+    // 2.A5: the faint continuation of the leg into an unknown-leg point whose first extension waypoint is being placed, and
+    // the unknown-leg points where the line the contestants see bends
+    continuationGuide?: Renderers.ContinuationGuide | null;
+    unknownLegBends?: Renderers.BentUnknownLeg[];
     activeTriggerId?: string | null;
     emphasizeUnknownLegTriggers?: boolean;
     setRoutePoints: React.Dispatch<React.SetStateAction<RoutePoint[]>>;
@@ -115,6 +121,9 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
   wizardPolygonType,
   legInsertType,
   onNotice,
+  onUnknownLegCurveClick,
+  continuationGuide,
+  unknownLegBends,
   activeTriggerId,
   emphasizeUnknownLegTriggers,
   setRoutePoints,
@@ -597,7 +606,11 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
       legInsertType ?? null,
       onDragGestureStart,
       onNotice,
+      onUnknownLegCurveClick,
     );
+
+    // --- RENDERER: UNKNOWN-LEG GUIDES (2.A5) ---
+    Renderers.drawUnknownLegGuides(map, polylinesRef, continuationGuide, unknownLegBends);
 
     // --- RENDERER: DRAW POINTS ---
     Renderers.drawPoints(map, routePoints, mode, selectedId, markersRef, dragRef, handleDragMove, handleDragEnd, hideLabels, setSelectedId, setSelectionType, setMode, 'point', { activeTriggerId, emphasizeUnknownLegTriggers, hits });
@@ -710,7 +723,8 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
     routePoints, standalonePoints, gates, tempGatePoint, showCorridor, observationMarkers, 
     polygons, tempPolygonPoints, selectedId, selectionType, mode,
     setRoutePoints, setStandalonePoints, setGates, setObservationMarkers, setPolygons, 
-    setSelectedId, setSelectionType, setMode, setTempPolygonPoints, hideLabels, activeTriggerId, emphasizeUnknownLegTriggers, legInsertType, onEdit, onDragGestureStart, onNotice
+    setSelectedId, setSelectionType, setMode, setTempPolygonPoints, hideLabels, activeTriggerId, emphasizeUnknownLegTriggers, legInsertType, onEdit, onDragGestureStart, onNotice,
+    onUnknownLegCurveClick, continuationGuide, unknownLegBends
   ]);
 
   return (

@@ -27,11 +27,17 @@ export function getDummyBranchPhase(
 export function getWizardBannerText(
   phase: DummyBranchPhase,
   triggerName?: string | null,
+  // The point has no extension waypoint yet, so the faint line of its continuation is on the map
+  showsContinuation = false,
 ): { title: string; instruction: string } {
   if (phase === 'placing') {
     return {
       title: `Placing extension waypoints for ${triggerName || 'selected unknown-leg point'}`,
-      instruction: 'Click the map for each extension waypoint on this branch.',
+      instruction: showsContinuation
+        ? 'The faint line is the continuation of the leg into the point: a click close to it is put on it, so that the line '
+          + 'the contestants see does not bend at the point. A click elsewhere is placed where you click, and the point is '
+          + 'then marked with a warning. Click the map for each extension waypoint.'
+        : 'Click the map for each extension waypoint on this branch.',
     };
   }
 

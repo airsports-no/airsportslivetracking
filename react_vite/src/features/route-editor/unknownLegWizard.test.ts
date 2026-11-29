@@ -57,6 +57,14 @@ describe('getWizardBannerText', () => {
     });
   });
 
+  it('says what the faint line is while the first extension waypoint of a point is placed', () => {
+    const { title, instruction } = getWizardBannerText('placing', 'WP3', true);
+    expect(title).toBe('Placing extension waypoints for WP3');
+    expect(instruction).toContain('The faint line is the continuation of the leg into the point');
+    expect(instruction).toContain('a click close to it is put on it');
+    expect(instruction).toContain('A click elsewhere is placed where you click, and the point is then marked with a warning');
+  });
+
   it('returns idle copy when no step is active', () => {
     expect(getWizardBannerText('idle')).toEqual({
       title: 'No active unknown-leg step',

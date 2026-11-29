@@ -9,6 +9,8 @@ interface RouteListViewProps {
     observationMarkers: ObservationMarker[];
     polygons: Polygon[];
     validationErrors: string[];
+    // Worth knowing, but the route is still valid (a bend at an unknown-leg point)
+    validationWarnings?: string[];
     onSelect: (id: string, type: SelectionType) => void;
 }
 
@@ -19,6 +21,7 @@ const RouteListView: React.FC<RouteListViewProps> = ({
   observationMarkers, 
   polygons,
   validationErrors, 
+  validationWarnings = [],
   onSelect 
 }) => {
   const orderedRoutePoints = routePoints.filter((p) => (p.featureType || 'route_waypoint') === 'route_waypoint');
@@ -67,6 +70,19 @@ const RouteListView: React.FC<RouteListViewProps> = ({
           </ul>
         )}
       </div>
+
+      {validationWarnings.length > 0 && (
+        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm" data-testid="route-warnings">
+          <div className="flex items-center gap-2 mb-2">
+            <AlertTriangle className="text-red-600" size={18} />
+            <h3 className="font-semibold text-red-800">Warnings</h3>
+          </div>
+          <ul className="list-disc pl-5 text-xs text-red-800 space-y-1">
+            {validationWarnings.map((warning, i) => <li key={i}>{warning}</li>)}
+          </ul>
+          <p className="text-[11px] text-red-700 mt-2">The route can still be saved.</p>
+        </div>
+      )}
 
       <div>
         <div className="flex items-center justify-between mb-2">
