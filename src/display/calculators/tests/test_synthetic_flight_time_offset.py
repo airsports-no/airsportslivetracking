@@ -7,6 +7,8 @@ flight cannot be made. These tests are about the plan (build_plan and TimeOffset
 
 import datetime
 import itertools
+import math
+import random
 
 from django.test import SimpleTestCase
 
@@ -221,6 +223,29 @@ class TimeOffsetOverUntimedPointsTest(SimpleTestCase):
         times = {name: t for name, _, t in reference if name}
         self.assertEqual((times["SP"], times["TP2"], times["FP"]), (20, 440, 575))
 
+    def test_the_final_gate_times_decide_and_the_point_flown_on_is_shortened_whichever_gate_moved(self):
+        base = self.sharp_plan()
+        gate_at = next(k.t for k in base.knots if k.name == "TP2")
+        flown = next(k.t for k in base.knots if k.overfly_of == "TP2")
+        delay = flown - gate_at
+        # TP2 40 s late and FP 159 s early: the gates are at 440 s and 441 s, which is in order; the old check compared
+        # the point flown on past TP2 (its full delay) with FP and refused it
+        self.assertGreater(delay, 1.0)
+        for given in itertools.permutations([TimeOffset("TP2", 40), TimeOffset("FP", -159)]):
+            plan = self.sharp_plan(*given)
+            times = {k.name: k.t for k in plan.knots if k.name}
+            self.assertEqual((times["TP2"], times["FP"]), (440, 441))
+            self.assertAlmostEqual(next(k.t for k in plan.knots if k.overfly_of == "TP2"), 440.5, places=9)
+            self.assertInOrder(plan)
+        # the full delay is kept when it fits
+        plan = self.sharp_plan(TimeOffset("TP2", 40), TimeOffset("FP", -100))
+        self.assertAlmostEqual(next(k.t for k in plan.knots if k.overfly_of == "TP2"), 440 + delay, places=9)
+        # and gates that really collide are still refused
+        with self.assertRaises(DeviationError):
+            self.sharp_plan(TimeOffset("TP2", 40), TimeOffset("FP", -160))
+        with self.assertRaises(DeviationError):
+            self.sharp_plan(TimeOffset("TP2", 200))
+
     def test_the_point_flown_on_past_a_gate_keeps_its_delay_whatever_the_order(self):
         base = self.sharp_plan()
         gate_at = next(k.t for k in base.knots if k.name == "TP2")
@@ -396,3 +421,46 @@ class SamplePlanLimitTest(SimpleTestCase):
 
     def test_a_plan_a_fraction_longer_than_the_limit_that_makes_exactly_the_limit_is_accepted(self):
         self.assertEqual(len(sample_plan(self.plan(0.0, 25000.25))), 25000)
+
+
+def enumerated_by_the_old_loop(times, interval_s, sample_offset_s):
+    """The sample times of the loop before the count and the loop shared one last index."""
+    n = math.ceil((times[0] - sample_offset_s) / interval_s - 1e-9)
+    found = []
+    while True:
+        t = sample_offset_s + n * interval_s
+        n += 1
+        if t > times[-1] + 1e-9:
+            return found
+        found.append(t)
+
+
+class SamplePlanSameSamplesTest(SimpleTestCase):
+    def plan(self, start, end):
+        return Plan([Knot(0.0, 0.0, start), Knot(1000.0, 0.0, end)], Projector(*ORIGIN), START)
+
+    def test_the_count_and_the_loop_agree_where_the_division_rounds_the_other_way(self):
+        # the sample at 0.7 passes the end check of the loop (0.7 <= 0.7 - 1e-9 + 1e-9), but the division gives 0
+        plan = self.plan(0.5, 0.7 - 1e-9)
+        self.assertEqual(len(sample_plan(plan, interval_s=0.2, sample_offset_s=0.5)), 2)
+        with self.assertRaises(FlightTooLongError):
+            sample_plan(plan, interval_s=0.2, sample_offset_s=0.5, maximum_positions=1)
+
+    def test_the_samples_are_those_of_the_old_loop_for_a_spread_of_plans(self):
+        rng = random.Random(7)
+        starts = [-59.5, 0.0, 0.5, 1.0, 12.3, 0.1 + 0.2, 0.7 - 1e-9]
+        for _ in range(400):
+            start = rng.choice(starts) + rng.choice([0.0, 1e-9, -1e-9, 1e-12, rng.uniform(0, 3)])
+            end = start + rng.choice([0.0, 0.2, 0.7, 1.0, 5.0, rng.uniform(0, 300), 1e-9, 2e-9, 0.2 - 1e-9])
+            if end <= start:
+                end = start + 0.001
+            interval = rng.choice([1.0, 0.2, 0.1, 0.25, 0.3, 2.0])
+            offset = rng.choice([0.5, 0.0, 0.1, 0.25, 0.7])
+            plan = self.plan(start, end)
+            expected = enumerated_by_the_old_loop([start, end], interval, offset)
+            got = sample_plan(plan, interval_s=interval, sample_offset_s=offset)
+            self.assertEqual(
+                [(p.time - START).total_seconds() for p in got],
+                [(START + datetime.timedelta(seconds=t) - START).total_seconds() for t in expected],
+                (start, end, interval, offset),
+            )

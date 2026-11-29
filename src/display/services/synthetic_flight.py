@@ -444,10 +444,10 @@ def apply_time_offsets(plan: Plan, offsets: Sequence["TimeOffset"]):
     pairs = list(zip(anchors, anchors[1:]))
     for first, second in pairs:
         shift_first, shift_second = timed_shift.get(first, 0.0), timed_shift.get(second, 0.0)
-        # The gate and what is flown on past it must come before the next timed gate; a gate that is early must stay
-        # after the one before it (the point flown on past that one is shortened to fit)
-        if shift_first > 0 and original[end_of[first]] + shift_first >= final[second]:
-            room = final[second] - original[end_of[first]]
+        # The final times of the gates must increase, whichever of the two moved; the point flown on past the first is
+        # then shortened to fit between them (it keeps its full delay when that fits)
+        if shift_first > 0 and final[second] <= final[first]:
+            room = final[second] - original[first]
             raise DeviationError(
                 f"{knots[first].name} cannot be {_seconds_text(shift_first)} s late: the next timed point, "
                 f"{knots[second].name or 'the lead-out'}, is only {_seconds_text(room)} s after it. "
@@ -862,6 +862,12 @@ def sample_plan(
     # the end (both ends included, with the same tolerance)
     n = math.ceil((times[0] - sample_offset_s) / interval_s - 1e-9)
     last_n = math.floor((times[-1] + 1e-9 - sample_offset_s) / interval_s)
+    # The loop below stops at the first sample time past the end: its own test, on the time it computes, decides the
+    # last index (the division above can round the other way for a time that is a hair from a grid point)
+    while sample_offset_s + (last_n + 1) * interval_s <= times[-1] + 1e-9:
+        last_n += 1
+    while last_n >= n and sample_offset_s + last_n * interval_s > times[-1] + 1e-9:
+        last_n -= 1
     expected = max(0, last_n - n + 1)
     if expected > maximum_positions:
         raise FlightTooLongError(
@@ -869,11 +875,8 @@ def sample_plan(
             f"positions, more than the {maximum_positions:,} that a flight may have. Choose a shorter flight."
         )
     positions = []
-    while True:
+    for n in range(n, last_n + 1):
         t = sample_offset_s + n * interval_s
-        n += 1
-        if t > times[-1] + 1e-9:
-            break
         index = min(max(bisect.bisect_right(times, t) - 1, 0), len(knots) - 2)
         start, end = knots[index], knots[index + 1]
         fraction = (t - start.t) / (end.t - start.t)

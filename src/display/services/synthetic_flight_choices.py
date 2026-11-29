@@ -1042,15 +1042,13 @@ def _nearest_on_segment(
     return _distance(point, nearest), nearest
 
 
-def _clear_of_gates(
-    points: list[tuple[float, float]],
-    left_out: Sequence[tuple[str, tuple[float, float], float]],
-    flown: Sequence[tuple[str, tuple[float, float]]],
-) -> list[tuple[float, float]]:
-    """`points` (the path, straight between them) with detours round the gates in `left_out` (name, middle, radius) that
-    it passes within the radius of, with `POKER_CLEARANCE_M` to spare. A gate that lies within the radius of the middle of
-    a gate that is flown through cannot be left out. Where a gate that is flown through (its middle is fixed) is closer
-    than the radius and the spare, the spare is only half of what that gate leaves."""
+def _gate_clearances(
+    left_out: Sequence[tuple[str, tuple[float, float], float]], flown: Sequence[tuple[str, tuple[float, float]]]
+) -> dict[str, float]:
+    """The distance from the middle of every gate in `left_out` (name, middle, radius) that the flight keeps: the radius
+    and `POKER_CLEARANCE_M` to spare. A gate that lies within the radius of the middle of a gate that is flown through
+    cannot be left out. Where a gate that is flown through (its middle is fixed) leaves less room than the spare beyond
+    the radius, the spare is half of that room."""
     clearances = {}
     for name, centre, radius in left_out:
         spare = POKER_CLEARANCE_M
@@ -1060,8 +1058,21 @@ def _clear_of_gates(
                     f"{name} cannot be skipped: it is {_distance(centre, middle):.0f} m from {other}, which is flown "
                     f"through, and a card is given within {radius:.0f} m of the middle of a gate."
                 )
-            spare = min(spare, (_distance(centre, middle) - radius) / 2.0)
+            room = _distance(centre, middle) - radius
+            if room < POKER_CLEARANCE_M:
+                spare = min(spare, room / 2.0)
         clearances[name] = radius + spare
+    return clearances
+
+
+def _clear_of_gates(
+    points: list[tuple[float, float]],
+    left_out: Sequence[tuple[str, tuple[float, float], float]],
+    flown: Sequence[tuple[str, tuple[float, float]]],
+) -> list[tuple[float, float]]:
+    """`points` (the path, straight between them) with detours round the gates in `left_out` (name, middle, radius) that
+    it passes within the radius of, with the spare of `_gate_clearances`. The first and the last point are not moved."""
+    clearances = _gate_clearances(left_out, flown)
     result = list(points)
     for _ in range(4 * len(left_out) + 4):
         for name, centre, radius in left_out:
@@ -1087,30 +1098,76 @@ def _clear_of_gates(
     )
 
 
+def _room_of(points, keep) -> float:
+    """How far the straight path through `points` is clear of the gates in `keep` (middle, distance to keep away): the
+    smallest distance beyond the distance to keep (negative: it passes within it)."""
+    return min(
+        (
+            min(_nearest_on_segment(centre, a, b)[0] for a, b in zip(points, points[1:])) - distance
+            for centre, distance in keep
+        ),
+        default=0.0,
+    )
+
+
 def _single_gate_path(
     gate: tuple[float, float], left_out: Sequence[tuple[tuple[float, float], float]]
 ) -> list[tuple[float, float]]:
     """The lead-in, the gate and the lead-out of a poker flight through one gate. The path is east-west unless that
     passes a gate that is left out within its radius (and the spare): the lead-in and lead-out cannot be moved by the
-    detours, so the direction is chosen so that they clear it, the middle of the gate being fixed."""
+    detours, so the direction is chosen so that they clear it, the middle of the gate being fixed. The eight directions
+    that are tried first (east-west, north-south, then the diagonals) keep the flights that have always been made; if
+    none clears, every half degree is tried and the one that clears the most is used."""
+    keep = [(centre, radius + POKER_CLEARANCE_M) for centre, radius in left_out]
     best, best_room = None, -math.inf
-    for degrees in (0, 90, 45, 135, 22.5, 67.5, 112.5, 157.5):
+    candidates = (0, 90, 45, 135, 22.5, 67.5, 112.5, 157.5, *(index * 0.5 for index in range(360)))
+    for degrees in candidates:
         heading = (math.cos(math.radians(degrees)), math.sin(math.radians(degrees)))
         points = [_moved(gate, heading, -1500.0), gate, _moved(gate, heading, 1500.0)]
-        room = min(
-            (
-                min(_nearest_on_segment(centre, a, b)[0] for a, b in zip(points, points[1:]))
-                - radius
-                - POKER_CLEARANCE_M
-                for centre, radius in left_out
-            ),
-            default=0.0,
-        )
+        room = _room_of(points, keep)
         if room >= 0:
             return points
         if room > best_room:
             best, best_room = points, room
     return best
+
+
+LEAD_IN_M = 1000.0
+
+
+def _lead_in(first, towards, keep) -> tuple[float, float]:
+    """The point `LEAD_IN_M` before the first gate that is flown through (`first`; the line to the next, `towards`), on
+    the line of the first leg unless that is within the distance to keep (`keep`: middle, distance) of a gate that is
+    left out: the detours cannot move it, so the direction is the one nearest to that line that clears them all, the
+    gate itself not being moved. When none does, the line of the first leg (the detours then say so)."""
+    straight = _unit_vector(towards, first)
+    if all(_distance(_moved(first, straight, LEAD_IN_M), centre) >= distance for centre, distance in keep):
+        return _moved(first, straight, LEAD_IN_M)
+    # The headings that end within `distance` of a gate are an interval round its bearing: law of cosines
+    blocked = []
+    for centre, distance in keep:
+        separation = _distance(first, centre)
+        cosine = (LEAD_IN_M**2 + separation**2 - distance**2) / (2.0 * LEAD_IN_M * separation)
+        if cosine < 1.0:
+            blocked.append(
+                (
+                    math.degrees(math.atan2(centre[1] - first[1], centre[0] - first[0])),
+                    math.degrees(math.acos(max(-1.0, cosine))),
+                )
+            )
+    base = math.degrees(math.atan2(straight[1], straight[0]))
+    best = None
+    for index in range(720):
+        degrees = index * 0.5
+        if any(abs((degrees - centre + 180.0) % 360.0 - 180.0) <= half + 0.5 for centre, half in blocked):
+            continue
+        offset = abs((degrees - base + 180.0) % 360.0 - 180.0)
+        if best is None or offset < best[0]:
+            best = (offset, degrees)
+    if best is None:
+        return _moved(first, straight, LEAD_IN_M)
+    heading = (math.cos(math.radians(best[1])), math.sin(math.radians(best[1])))
+    return _moved(first, heading, LEAD_IN_M)
 
 
 def _poker(contestant, context: _Context) -> SyntheticFlight:
@@ -1143,7 +1200,12 @@ def _poker(contestant, context: _Context) -> SyntheticFlight:
             points[0], [(middle_of[gate.name], _gate_radius(gate, context.projector)) for gate in left_out]
         )
     else:
-        points = [_moved(points[0], _unit_vector(points[1], points[0]), 1000.0), *points]
+        clearances = _gate_clearances(
+            [(gate.name, middle_of[gate.name], _gate_radius(gate, context.projector)) for gate in left_out],
+            [(gate.name, middle_of[gate.name]) for gate in gates],
+        )
+        keep = [(middle_of[gate.name], clearances[gate.name]) for gate in left_out]
+        points = [_lead_in(points[0], points[1], keep), *points]
     # A card is given for every gate the aircraft gets within the gate's radius of, so the straight flight between the
     # gates that remain must stay clear of the ones that are left out
     points = _clear_of_gates(
@@ -1376,6 +1438,18 @@ def score_flight(contestant, positions: Sequence[SimPosition]) -> dict:
         raise SyntheticFlightError("The flight has no positions to score.")
     gpx = positions_to_gpx(positions)
     validate_gpx_file(gpx)
+    # Everything insert_gpx_file checks before it starts processing is checked here, before the reset: that the file
+    # can be read (with the parser it uses) and has a position with a time. A failure after the reset can then only be
+    # in the processing (the scoring, Redis or Traccar), and the old track is not restored then: the upload of a GPX
+    # file does the same (it resets, then imports on Celery, and a failed import leaves the contestant without a track).
+    try:
+        parsed = gpxpy.parse(gpx.encode("utf-8"))
+    except Exception as error:
+        raise SyntheticFlightError(
+            f"The flight could not be scored: the GPX file could not be read ({error})."
+        ) from error
+    if not any(point.time for track in parsed.tracks for segment in track.segments for point in segment.points):
+        raise SyntheticFlightError("The flight could not be scored: the GPX file has no position with a time.")
     contestant.reset_track_and_score()
     try:
         insert_gpx_file(contestant, gpx.encode("utf-8"))

@@ -673,6 +673,49 @@ class PokerFlightTest(TestCase):
         # nothing in the way: as before, east-west
         self.assertEqual(_single_gate_path(gate, []), [(0.0, 0.0), gate, (3000.0, 0.0)])
 
+    def test_a_retained_gate_that_leaves_room_for_the_whole_spare_does_not_halve_it(self):
+        from display.services.synthetic_flight_choices import POKER_CLEARANCE_M, _gate_clearances
+
+        radius = 926.0
+        # 1050 m from the middle: 124 m of room, more than the 100 m of spare
+        self.assertEqual(
+            _gate_clearances([("TP1", (0.0, 0.0), radius)], [("SP", (1050.0, 0.0))]),
+            {"TP1": radius + POKER_CLEARANCE_M},
+        )
+        # less room than the spare: half of what is left; and on the radius is refused
+        self.assertEqual(_gate_clearances([("TP1", (0.0, 0.0), radius)], [("SP", (976.0, 0.0))]), {"TP1": radius + 25.0})
+        with self.assertRaisesMessage(SyntheticFlightError, "TP1 cannot be skipped"):
+            _gate_clearances([("TP1", (0.0, 0.0), radius)], [("SP", (926.0, 0.0))])
+
+    def test_the_single_gate_is_flown_along_a_heading_between_two_skipped_gates_that_none_of_the_eight_clears(self):
+        from display.services.synthetic_flight_choices import POKER_CLEARANCE_M, _nearest_on_segment, _single_gate_path
+
+        radius = 950.0
+        left_out = [
+            ((1500.0 * math.cos(math.radians(degrees)), 1500.0 * math.sin(math.radians(degrees))), radius)
+            for degrees in (33.75, 123.75)
+        ]
+        path = _single_gate_path((0.0, 0.0), left_out)
+        self.assertEqual(path[1], (0.0, 0.0))
+        for centre, _ in left_out:
+            nearest = min(_nearest_on_segment(centre, a, b)[0] for a, b in zip(path, path[1:]))
+            self.assertGreaterEqual(nearest, radius + POKER_CLEARANCE_M)
+
+    def test_the_lead_in_before_the_first_of_several_gates_clears_a_gate_that_is_skipped(self):
+        from display.services.synthetic_flight_choices import POKER_CLEARANCE_M, _distance, _lead_in
+
+        first, second = (0.0, 0.0), (3000.0, 0.0)
+        # the skipped gate is where the lead-in would end (1000 m west of the first gate)
+        keep = [((-1000.0, 0.0), 926.0 + POKER_CLEARANCE_M)]
+        point = _lead_in(first, second, keep)
+        self.assertAlmostEqual(_distance(point, first), 1000.0)
+        self.assertGreaterEqual(_distance(point, keep[0][0]), keep[0][1])
+        # nothing in the way: straight back along the first leg, as before
+        self.assertEqual(_lead_in(first, second, []), (-1000.0, 0.0))
+        task = self.straight_poker(leg_m=6000.0, legs=3)
+        flight, _ = fly(task, seed=1, skip_gates=["TP2"])
+        self.assertGreater(len(flight.positions), 0)
+
     def test_a_gate_within_the_radius_of_a_gate_that_is_flown_through_cannot_be_skipped(self):
         task = self.straight_poker(leg_m=500.0)  # the gates are 500 m apart, the radius is 926 m
         with self.assertRaisesMessage(SyntheticFlightError, "TP1 cannot be skipped"):
@@ -875,6 +918,30 @@ class CommandScoreTest(TransactionTestCase):
             )
             self.assertNotIn("score is now 0.0", output)
             self.assertGreater(ContestantTrack.objects.get(contestant=task.contestant).score, 0)
+
+
+class ScoreFlightChecksBeforeTheResetTest(TestCase):
+    def test_a_file_that_cannot_be_read_or_has_no_timed_position_is_refused_before_the_track_is_reset(self):
+        from unittest.mock import patch
+
+        from display.services import synthetic_flight_choices
+        from display.services.synthetic_flight_choices import score_flight
+
+        task = build_precision()
+        flight, _ = fly(task, seed=1)
+        for bad, message in (("not a gpx file", "could not be read"), (None, "no position with a time")):
+            with self.subTest(bad=bad):
+                with patch.object(Contestant, "reset_track_and_score") as reset, patch(
+                    "playback_tools.playback.validate_gpx_file"
+                ), patch.object(
+                    synthetic_flight_choices,
+                    "positions_to_gpx",
+                    return_value=bad
+                    or '<gpx version="1.1" creator="x"><trk><trkseg><trkpt lat="1" lon="1"></trkpt></trkseg></trk></gpx>',
+                ):
+                    with self.assertRaisesMessage(SyntheticFlightError, message):
+                        score_flight(task.contestant, flight.positions)
+                reset.assert_not_called()
 
 
 class ScoreFlightEmptyTest(TestCase):

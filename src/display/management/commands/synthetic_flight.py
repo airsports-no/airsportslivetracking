@@ -50,9 +50,10 @@ and an unknown name lists the valid ones):
 unchanged by the upload of a GPX track for a contestant.
 
 --score also scores the flight for the contestant, in this process, through the code of the GPX upload (it does not go
-through Celery). That REPLACES the contestant's existing track, scores and playing cards; when the contestant already
-has a track the command asks for confirmation, or give --yes. The upload also shortens the contestant's finished-by
-time to now if it is in the future, as the upload does.
+through Celery). That REPLACES the contestant's existing track, scores and playing cards, and they are NOT restored if
+the scoring fails (as with an uploaded GPX file); what can be checked beforehand is checked before anything is
+replaced. When the contestant already has a track the command asks for confirmation, or give --yes. The upload also
+shortens the contestant's finished-by time to now if it is in the future, as the upload does.
 """
 
 
@@ -89,7 +90,9 @@ class Command(BaseCommand):
             "--output", metavar="PATH", help="Where to write the GPX file (default synthetic_<pk>.gpx)."
         )
         parser.add_argument(
-            "--score", action="store_true", help="Also score the flight for the contestant (replaces its track)."
+            "--score",
+            action="store_true",
+            help="Also score the flight for the contestant (replaces its track and score, not restored if scoring fails).",
         )
         parser.add_argument("--yes", action="store_true", help="Do not ask before --score replaces an existing track.")
         parser.add_argument("--seed", type=int, help="Seed of the random choices: the same seed gives the same flight.")
@@ -161,7 +164,8 @@ class Command(BaseCommand):
     def _score(self, contestant, flight, options):
         if contestant_has_track(contestant) and not options["yes"]:
             self.stdout.write(
-                f"Contestant {contestant.pk} already has a track. Scoring REPLACES the track, scores and cards."
+                f"Contestant {contestant.pk} already has a track. Scoring REPLACES the track, scores and cards, "
+                "and they are not restored if the scoring fails."
             )
             try:
                 answer = input("Replace it? [y/N] ").strip().lower()
