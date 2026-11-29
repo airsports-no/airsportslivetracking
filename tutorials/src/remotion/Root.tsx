@@ -3,6 +3,8 @@ import { computeEdit } from "../shared/edit";
 import { compositionId, INTRO_MS, OUTRO_MS, TRANSITION_MS, VIDEO } from "../shared/layout";
 import type { Timeline } from "../shared/timeline";
 import type { Timing, Voice } from "../shared/timing";
+import { AD_FPS, AD_SHAPES, AD_SIZES, adCompositionId, adFrames, adRecordings, resolveAd, type Ad } from "../shared/ad";
+import { AdVideo, type AdProps } from "./AdVideo";
 import { TutorialVideo, type TutorialProps } from "./TutorialVideo";
 
 // One composition per recorded tutorial (public/recordings/<name>/timeline.json)
@@ -22,6 +24,29 @@ const timingFiles = (
 const timingOf = (name: string): Timing => {
   const key = timingFiles.keys().find((file) => file === `./${name}.timing.ts`);
   return key ? timingFiles(key).default : {};
+};
+
+// The advertisements (ads/<name>.ts), one composition per shape
+const adFiles = (
+  require as unknown as {
+    context: (directory: string, subdirectories: boolean, pattern: RegExp) => {
+      keys: () => string[];
+      (key: string): { default: Ad };
+    };
+  }
+).context("../../ads", false, /^\.\/[^/]+\.ts$/);
+const ads = adFiles.keys().map((key) => ({ name: key.replace(/^\.\//, "").replace(/\.ts$/, ""), ad: adFiles(key).default }));
+
+const calculateAdMetadata: CalculateMetadataFunction<AdProps> = async ({ props }) => {
+  const timelines: AdProps["timelines"] = {};
+  for (const name of adRecordings(props.ad)) {
+    const response = await fetch(staticFile(`recordings/${name}/timeline.json`));
+    if (!response.ok) throw new Error(`The ad ${props.name} needs the recording "${name}": npm run record -- ${name}`);
+    timelines[name] = await response.json();
+  }
+  const resolved = resolveAd(props.ad, timelines, props.shape);
+  if (resolved.errors.length) throw new Error(`${props.name}: ${resolved.errors.join("; ")}`);
+  return { durationInFrames: Math.max(1, adFrames(resolved, AD_FPS)), props: { ...props, timelines } };
 };
 
 const calculateMetadata: CalculateMetadataFunction<TutorialProps> = async ({ props }) => {
@@ -49,5 +74,20 @@ export const RemotionRoot = () => (
         calculateMetadata={calculateMetadata}
       />
     ))}
+    {ads.flatMap(({ name, ad }) =>
+      AD_SHAPES.map((shape) => (
+        <Composition
+          key={`${name}-${shape}`}
+          id={adCompositionId(name, shape)}
+          component={AdVideo}
+          width={AD_SIZES[shape].width}
+          height={AD_SIZES[shape].height}
+          fps={AD_FPS}
+          durationInFrames={1}
+          defaultProps={{ name, shape, ad, timelines: {} } as AdProps}
+          calculateMetadata={calculateAdMetadata}
+        />
+      )),
+    )}
   </>
 );

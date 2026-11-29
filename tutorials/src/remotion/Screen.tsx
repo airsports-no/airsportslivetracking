@@ -23,7 +23,7 @@ import { theme } from "./theme";
 
 const JUMP_FADE_MS = 500;
 
-const lastAtOrBefore = <T extends { t: number }>(items: T[], t: number): T | undefined => {
+export const lastAtOrBefore = <T extends { t: number }>(items: T[], t: number): T | undefined => {
   let low = 0;
   let high = items.length - 1;
   let found: T | undefined;
@@ -83,9 +83,10 @@ export const Screen = ({
 
   return (
     <AbsoluteFill style={{ background: theme.background, fontFamily: theme.font }}>
+      {/* A narrow window (a phone page) would squeeze the header: it keeps a width of its own */}
       <Header
-        left={(VIDEO.width - windowWidth) / 2}
-        width={windowWidth}
+        left={(VIDEO.width - Math.max(windowWidth, 1100)) / 2}
+        width={Math.max(windowWidth, 1100)}
         series={timeline.series}
         title={timeline.title}
         chapter={chapter?.title}
@@ -189,7 +190,7 @@ const CURSOR_IDLE_FADE_START_MS = 3200;
 const CURSOR_IDLE_FADE_MS = 500;
 
 // A drawn cursor gliding between the clicks on a slight curve, pressing and rippling on each click, and following drags
-const Cursor = ({
+export const Cursor = ({
   actions,
   outMs,
   viewport,
@@ -323,7 +324,7 @@ const Cursor = ({
 };
 
 // Dims the rest of the page and outlines the element, with an optional label
-const HighlightBox = ({
+export const HighlightBox = ({
   box,
   label,
   startMs,

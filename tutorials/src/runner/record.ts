@@ -58,10 +58,13 @@ if (!earlier) rmSync(outputDir, { recursive: true, force: true });
 await cleanUp(tutorial.cleanUp);
 mkdirSync(path.join(outputDir, "frames"), { recursive: true });
 
+// The script's own page size, or the one from .env
+const viewport = tutorial.viewport ?? settings.viewport;
+
 const browser = await chromium.launch({ headless: !headed, slowMo: Number(process.env.TUTORIAL_SLOWMO || 0) });
 const context = await browser.newContext({
   baseURL: settings.baseUrl,
-  viewport: settings.viewport,
+  viewport,
   deviceScaleFactor: DEVICE_SCALE_FACTOR,
   storageState: existsSync(AUTH_FILE) ? AUTH_FILE : undefined,
   ...(settings.geolocation
@@ -83,7 +86,7 @@ const timeline: Timeline = {
   series: tutorial.series,
   next: tutorial.next,
   music: tutorial.music,
-  viewport: settings.viewport,
+  viewport,
   durationMs: 0,
   frames: [],
   actions: [],
@@ -349,8 +352,8 @@ const startRecording = async () => {
   await cdp.send("Page.startScreencast", {
     format: "jpeg",
     quality: 92,
-    maxWidth: settings.viewport.width * DEVICE_SCALE_FACTOR,
-    maxHeight: settings.viewport.height * DEVICE_SCALE_FACTOR,
+    maxWidth: viewport.width * DEVICE_SCALE_FACTOR,
+    maxHeight: viewport.height * DEVICE_SCALE_FACTOR,
   });
   while (!startedAt) await new Promise((resolve) => setTimeout(resolve, 20));
 };

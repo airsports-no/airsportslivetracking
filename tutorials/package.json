@@ -15,6 +15,7 @@
     "studio": "remotion studio src/remotion/index.ts",
     "timing": "tsx src/editor/server.ts",
     "render": "tsx src/runner/render.ts",
+    "ad": "tsx src/runner/ad.ts",
     "music": "tsx src/runner/music.ts",
     "fetch-assets": "tsx src/runner/fetch-assets.ts",
     "cleanup": "tsx src/runner/cleanup.ts",

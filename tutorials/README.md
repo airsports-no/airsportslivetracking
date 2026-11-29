@@ -106,6 +106,7 @@ refers to steps by these names.
 |---|---|
 | `title`, `subtitle`, `series`, `next` | title card, header during the video (series and title), end screen ("Next tutorial: ..."; without `next` it says "Thanks for watching"). Saved with the recording but re-read when rendering |
 | `startUrl` | path the recording starts from (`/` by default) |
+| `viewport: { width, height }` | the page size of this script, over `TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT` (540x960: the phone layout, see "Advertisements") |
 | `cleanUp: { routes, navigationTasks, contest }` | what the tutorial creates, deleted by exact name through the site's API before every recording and check (and by `npm run cleanup -- <name>`), so the replay does not find two of everything. `contest` limits the search for tasks to that contest. Use names only the tutorial uses. Local site only, unless `TUTORIAL_ALLOW_CLEANUP=1`. What a recording creates stays afterwards, for you to look at |
 | `captions: false` | no captions |
 | `music: false` or `"brand/music/<file>.mp3"` | no background music, or another track |
@@ -291,6 +292,83 @@ it while the camera moves; after each step it pauses 0.9 s. `render` (`src/runne
 chapters, captions, voice and music. Rendering never touches the site again. `cleanup` (`src/runner/cleanup.ts`) deletes a
 tutorial's `cleanUp` routes and tasks through the API, logged in with `.auth/state.json`.
 
+## Advertisements
+
+A short video for social media (15 to 30 s, music, no narration) made from the same recordings, in three shapes from one
+definition: `ads/<name>.ts`. Record the footage first with `npm run record` (a script that opens the page and lets
+something happen; `scripts/ad-sample-live-map.ts` is the pattern: it finds the demonstration contest by name through the
+site's API, hides the loading, and `pause()`s while the live map replays, which keeps those seconds). Then:
+
+```ts
+import { defineAd } from "../src/shared/ad";
+
+export default defineAd({
+  scenes: [
+    { kind: "text", lines: ["Every gate.", "Every second."], accent: true },            // hook, 2.4 s
+    {
+      kind: "clip",
+      recording: "ad-sample-live-map-phone",                       // phone page: native for vertical
+      recordingFor: { wide: "ad-sample-live-map" },                // another recording in some shapes
+      at: { chapter: "Replay" },                                   // or { steps: ["Replay #1", "Replay #4"] } or { seconds: [9, 21] }
+      seconds: 5,                                                  // default: the stretch's length / speed
+      speed: 1,
+      text: "Follow the whole field live",                         // or { text, position: "top" | "bottom" }
+      focus: {                                                     // framing per shape, see below
+        square: [{ x: 0, y: 0.1, width: 1, height: 0.85 }, { x: 0.1, y: 0.25, width: 0.8, height: 0.5 }],  // push-in
+        wide: { x: 0.18, y: 0.05, width: 0.8, height: 0.9 },
+      },
+    },
+    { kind: "text", lines: ["Scored as", "they land."], sub: "Live results for air sports", seconds: 2.2 },
+    { kind: "end", line: "Watch your next contest live.", sub: "app.airsports.no" },  // wordmark, line, small line
+  ],
+  // music: false | "brand/music/<file>.mp3" (the brand's track at full level, faded in and out by default)
+  // transitionMs: 280 (a scene's transition: "cut" instead of the default "fade" makes a hard cut into it)
+});
+```
+
+A clip uses the recording's dead-time cutting, so a stretch given by chapter or steps is as long as it is in the
+tutorial video (without the narration); the click holds, cursor, ripples and highlights are kept, the header, chapter
+banners and captions are not. The scenes' lengths add up to the ad's length (a fade overlaps, it does not add).
+
+**Shapes** (all 30 fps, font Inter, brand colours and the same music): `vertical` 1080x1920, `square` 1080x1080, `wide`
+1920x1080. Text sizes are set per shape (`adLayout` in `src/shared/ad.ts`: hook line 124/112/140 px, clip text and closing
+line 92/84/92 px, small line 46/42/46 px) and everything sits inside a safe area:
+
+| Shape | Top | Bottom | Sides |
+|---|---|---|---|
+| vertical | 14% (269 px) | 20% (384 px) | 72 px |
+| square | 72 px | 72 px | 72 px |
+| wide | 72 px | 72 px | 96 px |
+
+The footage itself runs to the edge, behind the apps' interface; only text and the logo keep to the safe area, and clip
+text has a dark band at its edge to read on any map.
+
+**Framing a 16:9 recording in other shapes.** Two ways, and one can be mixed with the other per shape:
+
+- *A focus rectangle* (`focus: { vertical, square, wide }`): fractions of the page (or CSS pixels with `px: true`) that the
+  frame crops to; two rectangles in an array make a slow eased push-in or pan over the scene, which makes a still map feel
+  alive. The frame is the smallest area of the shape's proportions that contains the rectangle (a wide rectangle gets
+  more height, it is not cut). Without a focus the whole page is used, which in vertical and square means its middle
+  (`--check` warns). A focus is fixed: it does not follow an aircraft. Good for a map or a panel that stays put; text is
+  magnified with the crop, and a crop under about 700 px of page width is blurry.
+- *A recording at another page size*: `viewport: { width: 540, height: 960 }` in `defineTutorial` records the site's
+  phone layout, which is what pilots see, and is the natural source for `vertical` (no cropping, nothing small). Use
+  `recordingFor` to cut `wide` from a normal recording. A phone page in `wide` is a blurry strip. Use a focus when the
+  wide page has the better content and a phone recording when what matters is how the site looks on the phone.
+
+A script with its own `viewport` also renders as a tutorial: the page is a narrow window in the middle of the frame. It is
+recorded and checked at that size (`record`, `check`); `codegen` opens at `.env`'s page size, so set `TUTORIAL_WIDTH` and
+`TUTORIAL_HEIGHT` there for the time of recording clicks by hand.
+
+```
+npm run ad -- <name> [--shape vertical|square|wide|all] [--draft] [--check]
+```
+
+Renders `out/ads/<name>-<shape>.mp4` (all three by default; `--draft` is half resolution). `--check` renders nothing and
+reports: the recordings exist, every chapter, step or time resolves, the length of each scene and of the ad (a warning above
+30 s), text that needs more than two lines at its size, music missing, a clip without a focus where the page's proportions
+differ from the shape's. Preview in `npm run studio`: the compositions are named `Ad-<name>-<shape>`.
+
 ## Windows and WSL
 
 Everything runs in WSL (or Linux) except, optionally, the interactive click recorder, which is clumsy inside WSL. On Windows,
@@ -344,7 +422,8 @@ Run in `tutorials/` as `npm run <command> -- <arguments>`.
 | `render -- <name> [--draft] [--clean-picture] [--no-captions]` | the video (and stems, subtitles, chapters, Resolve timeline) from the last recording |
 | `timing -- <name> [--port n]` | the timing editor, http://localhost:3100 |
 | `steps -- <name>` | list the steps with their names and video times |
-| `studio` | Remotion Studio, http://localhost:3000 |
+| `ad -- <name> [--shape vertical\|square\|wide\|all] [--draft] [--check]` | an advertisement from `ads/<name>.ts`, into `out/ads/` |
+| `studio` | Remotion Studio, http://localhost:3000 (tutorials and advertisements) |
 | `replace-chapter -- <name> "<title>"` | put a re-recorded chapter's clicks into the script |
 | `cleanup -- <name>` | delete what the script's `cleanUp` names |
 | `voice -- <file.txt> [folder]` | narration and Resolve timeline for camera footage |

@@ -90,7 +90,7 @@ const Music = ({ timeline, edit, file }: { timeline: Timeline; edit: Edit; file:
 };
 
 // Fades and rises into place, starting delayMs into the scene
-const useEntrance = (delayMs: number) => {
+export const useEntrance = (delayMs: number) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const start = (delayMs / 1000) * fps;
@@ -104,12 +104,12 @@ const useEntrance = (delayMs: number) => {
   };
 };
 
-const Wordmark = ({ height }: { height: number }) => (
+export const Wordmark = ({ height }: { height: number }) => (
   <Img src={staticFile(brand.wordmark)} style={{ height, width: height * brand.wordmarkAspect }} />
 );
 
 // A red line growing from the left, under the logo
-const Rule = ({ delayMs, width }: { delayMs: number; width: number }) => {
+export const Rule = ({ delayMs, width }: { delayMs: number; width: number }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const start = (delayMs / 1000) * fps;

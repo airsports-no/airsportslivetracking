@@ -87,7 +87,7 @@ async function checkOne(name: string): Promise<Failure | undefined> {
 
   const context = await browser.newContext({
     baseURL: settings.baseUrl,
-    viewport: settings.viewport,
+    viewport: tutorial.viewport ?? settings.viewport,
     storageState: AUTH_FILE,
     ...(settings.geolocation
       ? {

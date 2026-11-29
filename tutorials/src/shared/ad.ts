@@ -1,0 +1,349 @@
+import { computeEdit, stepAnchor, type Edit } from "./edit";
+import type { Timeline } from "./timeline";
+
+// Advertisements: short music-led videos (15 to 30 s) for social media, made from the recordings (npm run record) of
+// scripts, in three shapes from one definition in ads/<name>.ts. Pure code shared by the render command, the
+// compositions and `npm run ad -- <name> --check`.
+
+export type AdShape = "vertical" | "square" | "wide";
+export const AD_SHAPES: AdShape[] = ["vertical", "square", "wide"];
+export const AD_FPS = 30;
+export const AD_SIZES: Record<AdShape, { width: number; height: number }> = {
+  vertical: { width: 1080, height: 1920 },
+  square: { width: 1080, height: 1080 },
+  wide: { width: 1920, height: 1080 },
+};
+export const AD_WARN_SECONDS = 30;
+// Shorter scenes are mistakes (a stretch that resolved to nothing)
+export const AD_MIN_SCENE_MS = 400;
+export const AD_DEFAULT_TRANSITION_MS = 280;
+export const adCompositionId = (name: string, shape: AdShape) => `Ad-${name.replace(/[^a-zA-Z0-9-]/g, "-")}-${shape}`;
+
+// A part of the recording's page to frame, as fractions of the page (0 to 1 from its top left), or in the page's CSS
+// pixels with px: true. The frame is the smallest area of the shape's proportions that contains it: a wider rectangle
+// than the shape gets more height, so it is never cropped; one larger than the page ends as the page's middle (cover).
+export type Focus = { x: number; y: number; width: number; height: number; px?: boolean };
+// Two focuses: a slow move from the first to the second over the scene (push-in or pan), eased at both ends
+export type FocusMove = Focus | [Focus, Focus];
+
+export type ClipText = string | { text: string; position?: "top" | "bottom" };
+
+export type TextScene = {
+  kind: "text";
+  // One or two short lines
+  lines: string[];
+  // A smaller line below
+  sub?: string;
+  // The last line in the brand's red
+  accent?: boolean;
+  seconds?: number;
+  transition?: "fade" | "cut";
+};
+
+export type ClipScene = {
+  kind: "clip";
+  // The recording (scripts/<recording>.ts, recorded with npm run record)
+  recording: string;
+  // Another recording in some shapes: a phone-page recording for vertical, the wide one for wide. Its chapters or steps
+  // are found by the same names (`at: { seconds }` is in each recording's own time)
+  recordingFor?: Partial<Record<AdShape, string>>;
+  // Which stretch: a chapter by its title (up to the next chapter), steps `[from, to]` named as in the timing file
+  // (`npm run steps -- <recording>`: from where the camera starts moving to `from` up to `to`, or the end), or
+  // `seconds: [start, end]` in the recording's own time. None: all of it. Dead time is cut as in the tutorial.
+  at?: { chapter: string } | { steps: [string, string?] } | { seconds: [number, number] };
+  // Playback speed of the stretch (2: twice as fast)
+  speed?: number;
+  // Seconds in the ad: the stretch's length divided by speed by default; shorter cuts it, longer holds its last picture
+  seconds?: number;
+  text?: ClipText;
+  // How the page is framed in each shape. Without: the whole page, which in vertical and square is a crop of its middle
+  focus?: Partial<Record<AdShape, FocusMove>>;
+  // The drawn cursor and click ripples (on by default)
+  cursor?: boolean;
+  // The recording's highlights (dimmed page around an element): on by default
+  highlights?: boolean;
+  transition?: "fade" | "cut";
+};
+
+export type EndScene = {
+  kind: "end";
+  // The closing line
+  line: string;
+  // A small line such as the web address
+  sub?: string;
+  seconds?: number;
+  transition?: "fade" | "cut";
+};
+
+export type AdScene = TextScene | ClipScene | EndScene;
+
+export type Ad = {
+  scenes: AdScene[];
+  // Background music: the brand's track by default (brand.music), false for none, or a file in public/
+  music?: false | string;
+  // Length of the cross-fade into a scene whose transition is "fade" (the default), ms
+  transitionMs?: number;
+};
+
+export const defineAd = (ad: Ad) => ad;
+
+// The recordings a clip uses in a shape
+export const clipRecording = (scene: ClipScene, shape: AdShape) => scene.recordingFor?.[shape] ?? scene.recording;
+export const adRecordings = (ad: Ad) => [
+  ...new Set(ad.scenes.flatMap((scene) => (scene.kind === "clip" ? [scene.recording, ...Object.values(scene.recordingFor ?? {})] : []))),
+];
+
+export const DEFAULT_SECONDS = { text: 2.4, end: 3.2 };
+
+// ---- layout per shape ------------------------------------------------------------------------------------------
+
+// Safe areas, in pixels of the shape. Vertical video loses its top 14% and bottom 20% to the apps' own interface (title,
+// account and buttons above; caption, music line and navigation below), so text and the logo stay between y = 269 and
+// 1536; the sides keep 72 px. Square keeps 72 px all round, wide 72 px above and below and 96 px at the sides.
+export type AdLayout = {
+  width: number;
+  height: number;
+  safe: { top: number; bottom: number; left: number; right: number };
+  // Font sizes (px): a line on a text card, the text over a clip and on the closing card, a small line
+  hook: number;
+  line: number;
+  sub: number;
+  wordmarkHeight: number;
+};
+
+export const adLayout = (shape: AdShape): AdLayout => {
+  const { width, height } = AD_SIZES[shape];
+  if (shape === "vertical") {
+    return {
+      width,
+      height,
+      safe: { top: Math.round(height * 0.14), bottom: Math.round(height * 0.2), left: 72, right: 72 },
+      hook: 124,
+      line: 92,
+      sub: 46,
+      wordmarkHeight: 120,
+    };
+  }
+  if (shape === "square") {
+    return { width, height, safe: { top: 72, bottom: 72, left: 72, right: 72 }, hook: 112, line: 84, sub: 42, wordmarkHeight: 104 };
+  }
+  return { width, height, safe: { top: 72, bottom: 72, left: 96, right: 96 }, hook: 140, line: 92, sub: 46, wordmarkHeight: 120 };
+};
+
+// Roughly how many characters of Inter bold fit on a line of the safe width at that font size
+export const charsPerLine = (layout: AdLayout, fontSize: number) =>
+  Math.floor((layout.width - layout.safe.left - layout.safe.right) / (fontSize * 0.6));
+
+// ---- resolving ------------------------------------------------------------------------------------------------
+
+// The recording's edit for an advertisement: dead time cut and click holds kept, but no narration (an ad has no
+// captions, and the tutorial's lines and timing file do not apply)
+export const adEdit = (timeline: Timeline): Edit => computeEdit({ ...timeline, says: [] }, { lines: {} }, {});
+
+export type ResolvedClip = {
+  // The stretch in the recording's edit time (after the cuts, ms): played from startMs at `speed`
+  startMs: number;
+  endMs: number;
+  speed: number;
+};
+
+export type ResolvedScene = {
+  scene: AdScene;
+  index: number;
+  // How long the scene is in the finished ad (ms): a fade into it counts as the end of the scene before
+  durationMs: number;
+  transition: "fade" | "cut";
+  clip?: ResolvedClip;
+};
+
+// Frames: a scene lasts its own length; a fade into it adds the fade's length to it, which it overlaps with the scene
+// before, so the ad is as long as its scenes together
+export const sceneFrames = (item: ResolvedScene, fps: number) => Math.max(1, Math.round((item.durationMs / 1000) * fps));
+export const transitionFrames = (resolved: ResolvedAd, fps: number) => Math.max(1, Math.round((resolved.transitionMs / 1000) * fps));
+export const adFrames = (resolved: ResolvedAd, fps: number) => resolved.scenes.reduce((sum, item) => sum + sceneFrames(item, fps), 0);
+
+export type ResolvedAd = {
+  scenes: ResolvedScene[];
+  transitionMs: number;
+  totalMs: number;
+  errors: string[];
+  warnings: string[];
+};
+
+const similar = (wanted: string, options: string[]) => {
+  const lower = wanted.toLowerCase();
+  return options.filter((option) => option.toLowerCase().includes(lower) || lower.includes(option.toLowerCase())).slice(0, 6);
+};
+
+// The stretch in the recording's own time (ms), or what is wrong with how it is named
+function resolveStretch(clip: ClipScene, recording: string, timeline: Timeline): { start: number; end: number } | string {
+  const at = clip.at;
+  if (!at) return { start: 0, end: timeline.durationMs };
+  if ("chapter" in at) {
+    const chapters = timeline.chapters ?? [];
+    const index = chapters.findIndex((chapter) => chapter.title.toLowerCase() === at.chapter.toLowerCase());
+    if (index < 0) {
+      const titles = chapters.map((chapter) => `"${chapter.title}"`).join(", ");
+      return `${recording} has no chapter "${at.chapter}" (it has: ${titles || "none: add chapter() to its script"})`;
+    }
+    return { start: chapters[index].t, end: chapters[index + 1]?.t ?? timeline.durationMs };
+  }
+  if ("steps" in at) {
+    const [from, to] = at.steps;
+    const ids = timeline.steps.map((step) => step.id);
+    for (const id of [from, to]) {
+      if (id && !ids.includes(id)) {
+        const near = similar(id, ids);
+        return `${recording} has no step "${id}"${near.length ? ` (did you mean ${near.join(", ")}?)` : ""}: npm run steps -- ${recording}`;
+      }
+    }
+    return { start: stepAnchor(timeline, from)!, end: to ? stepAnchor(timeline, to)! : timeline.durationMs };
+  }
+  const [start, end] = at.seconds;
+  if (!(end > start) || start < 0) return `seconds: [${start}, ${end}] is not a stretch`;
+  if (start * 1000 >= timeline.durationMs) {
+    return `seconds: [${start}, ${end}] starts after the end of ${recording} (${(timeline.durationMs / 1000).toFixed(1)} s)`;
+  }
+  return { start: start * 1000, end: Math.min(end * 1000, timeline.durationMs) };
+}
+
+// Works out every scene's length and stretch. timelines: the recordings the clips name (missing ones are errors);
+// edits: a cache of their edits, filled in here
+export function resolveAd(ad: Ad, timelines: Record<string, Timeline | undefined>, shape: AdShape, edits = new Map<string, Edit>()): ResolvedAd {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const transitionMs = ad.transitionMs ?? AD_DEFAULT_TRANSITION_MS;
+  const editOf = (name: string, timeline: Timeline) => {
+    let edit = edits.get(name);
+    if (!edit) {
+      edit = adEdit(timeline);
+      edits.set(name, edit);
+    }
+    return edit;
+  };
+  if (ad.scenes.length === 0) errors.push("The ad has no scenes");
+  const scenes = ad.scenes.map((scene, index): ResolvedScene => {
+    const where = `Scene ${index + 1} (${scene.kind})`;
+    const transition = index === 0 ? "cut" : (scene.transition ?? "fade");
+    let durationMs = 0;
+    let clip: ResolvedClip | undefined;
+    if (scene.kind === "text") {
+      durationMs = (scene.seconds ?? DEFAULT_SECONDS.text) * 1000;
+      if (scene.lines.length < 1 || scene.lines.length > 2) errors.push(`${where}: lines needs one or two lines`);
+    } else if (scene.kind === "end") {
+      durationMs = (scene.seconds ?? DEFAULT_SECONDS.end) * 1000;
+    } else {
+      const recording = clipRecording(scene, shape);
+      const timeline = timelines[recording];
+      if (!timeline) {
+        errors.push(`${where}: there is no recording "${recording}" (npm run record -- ${recording})`);
+      } else {
+        const speed = scene.speed ?? 1;
+        if (!(speed > 0)) errors.push(`${where}: speed must be above 0`);
+        const edit = editOf(recording, timeline);
+        const stretch = resolveStretch(scene, recording, timeline);
+        if (typeof stretch === "string") {
+          errors.push(`${where}: ${stretch}`);
+        } else {
+          const startMs = edit.toOut(stretch.start);
+          const endMs = Math.max(startMs, edit.toOut(stretch.end));
+          clip = { startMs, endMs, speed };
+          const naturalMs = (endMs - startMs) / speed;
+          durationMs = (scene.seconds ?? naturalMs / 1000) * 1000;
+          if (naturalMs < AD_MIN_SCENE_MS) errors.push(`${where}: the stretch of ${recording} is empty after the cuts`);
+          if (scene.seconds !== undefined && scene.seconds * 1000 > naturalMs + 300) {
+            warnings.push(`${where}: ${scene.seconds} s is longer than the stretch (${(naturalMs / 1000).toFixed(1)} s): it ends on a held picture`);
+          }
+        }
+      }
+    }
+    if (durationMs > 0 && durationMs < AD_MIN_SCENE_MS) errors.push(`${where} is shorter than ${AD_MIN_SCENE_MS} ms`);
+    if (index > 0 && transition === "fade" && durationMs < transitionMs * 2) {
+      warnings.push(`${where} is shorter than two fades (${transitionMs * 2} ms)`);
+    }
+    return { scene, index, durationMs, transition, clip };
+  });
+  const totalMs = scenes.reduce((sum, item) => sum + item.durationMs, 0);
+  if (totalMs > AD_WARN_SECONDS * 1000) {
+    warnings.push(`The ad is ${(totalMs / 1000).toFixed(1)} s: social media ads work best at 15 to ${AD_WARN_SECONDS} s`);
+  }
+  if (totalMs > 0 && totalMs < 10000) warnings.push(`The ad is only ${(totalMs / 1000).toFixed(1)} s`);
+  return { scenes, transitionMs, totalMs, errors, warnings };
+}
+
+// Warnings about what will not look right in a shape: text that wraps to more than two lines, and clips without a
+// framing where the page's proportions differ from the shape's
+export function shapeWarnings(ad: Ad, shape: AdShape, timelines: Record<string, Timeline | undefined>): string[] {
+  const layout = adLayout(shape);
+  const warnings: string[] = [];
+  const check = (index: number, what: string, text: string, size: number) => {
+    const perLine = charsPerLine(layout, size);
+    const rows = Math.ceil(text.length / perLine);
+    if (rows > 2) {
+      warnings.push(`Scene ${index + 1} ${what} "${text}" (${text.length} characters) needs about ${rows} lines in ${shape}: shorten it (about ${perLine * 2} fit in two)`);
+    }
+  };
+  ad.scenes.forEach((scene, index) => {
+    if (scene.kind === "text") {
+      scene.lines.forEach((line) => check(index, "line", line, layout.hook));
+      if (scene.sub) check(index, "sub-line", scene.sub, layout.sub);
+    } else if (scene.kind === "end") {
+      check(index, "line", scene.line, layout.line);
+      if (scene.sub) check(index, "sub-line", scene.sub, layout.sub);
+    } else {
+      const text = typeof scene.text === "string" ? scene.text : scene.text?.text;
+      if (text) check(index, "text", text, layout.line);
+      const recording = clipRecording(scene, shape);
+      const timeline = timelines[recording];
+      if (timeline && !scene.focus?.[shape]) {
+        const page = timeline.viewport.width / timeline.viewport.height;
+        if (Math.abs(Math.log(page / (layout.width / layout.height))) > 0.15) {
+          warnings.push(
+            `Scene ${index + 1} (${recording}) has no focus for ${shape}: its page is ${timeline.viewport.width}x${timeline.viewport.height}, so only the middle of it shows`,
+          );
+        }
+      }
+    }
+  });
+  return warnings;
+}
+
+// ---- framing ------------------------------------------------------------------------------------------------
+
+export type Window = { cx: number; cy: number; width: number; height: number };
+
+// The part of the page (CSS pixels) shown for a focus in a frame of this proportion (width / height)
+export function focusWindow(focus: Focus | undefined, viewport: { width: number; height: number }, aspect: number): Window {
+  const rect = !focus
+    ? { x: 0, y: 0, width: viewport.width, height: viewport.height }
+    : focus.px
+      ? focus
+      : { x: focus.x * viewport.width, y: focus.y * viewport.height, width: focus.width * viewport.width, height: focus.height * viewport.height };
+  let height = Math.max(rect.height, rect.width / aspect);
+  let width = height * aspect;
+  const fit = Math.min(1, viewport.width / width, viewport.height / height);
+  width *= fit;
+  height *= fit;
+  const cx = Math.min(viewport.width - width / 2, Math.max(width / 2, rect.x + rect.width / 2));
+  const cy = Math.min(viewport.height - height / 2, Math.max(height / 2, rect.y + rect.height / 2));
+  return { cx, cy, width, height };
+}
+
+const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+// The window at a point of the scene (progress 0 to 1): still for one focus, an eased move for two (the size moves in
+// log space, so a push-in feels even)
+export function windowAt(move: FocusMove | undefined, viewport: { width: number; height: number }, aspect: number, progress: number): Window {
+  if (!Array.isArray(move)) return focusWindow(move, viewport, aspect);
+  const a = focusWindow(move[0], viewport, aspect);
+  const b = focusWindow(move[1], viewport, aspect);
+  const p = easeInOut(Math.min(1, Math.max(0, progress)));
+  const width = Math.exp(Math.log(a.width) + (Math.log(b.width) - Math.log(a.width)) * p);
+  const height = width / aspect;
+  return {
+    width,
+    height,
+    cx: Math.min(viewport.width - width / 2, Math.max(width / 2, a.cx + (b.cx - a.cx) * p)),
+    cy: Math.min(viewport.height - height / 2, Math.max(height / 2, a.cy + (b.cy - a.cy) * p)),
+  };
+}

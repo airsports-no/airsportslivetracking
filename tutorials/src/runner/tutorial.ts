@@ -104,6 +104,10 @@ export type Tutorial = {
   cleanUp?: CleanUp;
   // Path on the site the recording starts from
   startUrl?: string;
+  // The page size this script is recorded at (CSS pixels), over TUTORIAL_WIDTH/TUTORIAL_HEIGHT in .env: 540x960 records
+  // the site's phone layout, the natural source for a vertical advertisement. Its tutorial video shows the page as a
+  // narrow window in the middle of the frame (the rest is background); step positions such as page.mouse are for this size
+  viewport?: { width: number; height: number };
   captions?: boolean;
   edit?: Partial<EditSettings>;
   run(context: TutorialContext): Promise<void>;
