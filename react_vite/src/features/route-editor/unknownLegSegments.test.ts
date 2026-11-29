@@ -415,6 +415,33 @@ describe('moving the points of a segment that carries a turn-off', () => {
     expect(settled.routePoints.some((item) => item.id === 'G')).toBe(false);
   });
 
+  it('removes the hidden gates when only the point is dragged and stays on the straight leg', () => {
+    // A segment along a meridian, so that a point dragged along it is exactly on the leg already (the early return)
+    const connected = expectOk(connectAtLeg(
+      [point('SP', 60, 10, { type: 'sp' }), point('B', 60.3, 10), asSegmentStart(point('C', 60.3, 10.2)), point('FP', 60.3, 10.4, { type: 'fp' })],
+      [],
+      { lat: 60.15, lng: 10 },
+    ));
+    const routePoints = [...connected.routePoints];
+    routePoints.splice(2, 0, secret('G', 60.2, 10.1));
+    const withGate = { routePoints, standalonePoints: connected.standalonePoints };
+    const dragged = { ...withGate, routePoints: withGate.routePoints.map((item) => (item.type === 'ul' ? { ...item, lat: 60.2, lng: 10 } : item)) };
+    const settled = settleRoute(withGate, dragged);
+    expect(settled.removedGates.map((item) => item.id)).toEqual(['G']);
+  });
+
+  it('removes only the hidden gates of the leg that changed when the point has a chained point after it', () => {
+    const state = middle();
+    const routePoints = [...state.routePoints];
+    // SP, P, H (hidden), X (chained), G (hidden), C, FP
+    routePoints.splice(2, 0, secret('H', 60.05, 10.12), point('X', 60.1, 10.2, { type: 'ul' }), secret('G', 60.15, 10.15));
+    const chain = { routePoints, standalonePoints: state.standalonePoints };
+    const moved = { ...chain, standalonePoints: chain.standalonePoints.map((item) => ({ ...item, lat: 60, lng: 10.5 })) };
+    const settled = settleRoute(chain, moved);
+    expect(settled.removedGates.map((item) => item.id)).toEqual(['H']);
+    expect(settled.routePoints.some((item) => item.id === 'G')).toBe(true);
+  });
+
   it('removes a mark that no longer means anything', () => {
     const state = { routePoints: [asSegmentStart(point('SP', 60, 10, { type: 'sp' })), point('FP', 60, 10.1, { type: 'fp' })], standalonePoints: [] };
     expect(settleRoute(null, state).routePoints[0].startsNewSegment).toBeUndefined();

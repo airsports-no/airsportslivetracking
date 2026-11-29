@@ -39,6 +39,8 @@ import {
   renumberRoutePoints,
   reorderItemsById,
   reverseRoutePoints,
+  hasConnectedSegments,
+  CANNOT_REVERSE_CONNECTED_NOTICE,
   SECRET_GATE_CHECKS,
   setWidthOfPoints,
   updateItemById,
@@ -60,7 +62,7 @@ import { getWizardTransition } from '../routeEditorWizardTransitions';
 import { getModeBanner } from '../modeBanner';
 import { editorKeyAction } from '../routeEditorKeys';
 import { selectionAfterRestore, type RouteSnapshot } from '../routeHistory';
-import { hasRemoval, planRouteChange, removalNotice } from '../routeIntegrity';
+import { hasRemoval, planRouteChange, removalNotice, removedByRouteChange } from '../routeIntegrity';
 import RouteChangeNotice, { type RouteNotice } from '../components/RouteChangeNotice';
 import useRouteHistory from '../useRouteHistory';
 import { useToast } from '../../competition-map/hooks/useToast';
@@ -296,10 +298,28 @@ export default function RouteEditor() {
       setStandalonePoints(named.standalonePoints);
       setIsDirty(true);
     }
+    // Photos that the moved point has put out of range go too, as with any other change of the route
+    const movedAway = named.routePoints !== routePoints
+      ? removedByRouteChange(routePoints, named.routePoints, observationMarkers, maxObsDist).photos
+      : [];
+    if (movedAway.length > 0) {
+      const gone = new Set(movedAway.map((photo) => photo.id));
+      setObservationMarkers(observationMarkers.filter((photo) => !gone.has(photo.id)));
+      if (selectedId && gone.has(selectedId)) {
+        setSelectedId(null);
+        setSelectionType(null);
+      }
+    }
+    const texts: string[] = [];
     if (kept.removedGates.length > 0) {
       const gateNames = kept.removedGates.map((gate) => gate.name).join(', ');
-      setMovedGateNotice({ text: `Removed the hidden ${kept.removedGates.length === 1 ? 'gate' : 'gates'} ${gateNames}: the unknown leg ${kept.removedGates.length === 1 ? 'it was' : 'they were'} on moved with its point.` });
+      texts.push(`Removed the hidden ${kept.removedGates.length === 1 ? 'gate' : 'gates'} ${gateNames}: the unknown leg ${kept.removedGates.length === 1 ? 'it was' : 'they were'} on moved with its point.`);
     }
+    if (movedAway.length > 0) {
+      const photoNotice = removalNotice({ hiddenGates: [], photos: movedAway, legCount: 0 }, maxObsDist);
+      if (photoNotice) texts.push(photoNotice);
+    }
+    if (texts.length > 0) setMovedGateNotice({ text: texts.join(' ') });
   }
   // The removal was made while rendering, as part of the step of the change that moved the point: the notice has the same
   // Undo as any other removal. After the history has recorded that render (its effect is declared first, so it has run).
@@ -1193,12 +1213,16 @@ export default function RouteEditor() {
   };
 
   const handleReverseRoute = useCallback(() => {
+    if (hasConnectedSegments(routePoints)) {
+      showToast(CANNOT_REVERSE_CONNECTED_NOTICE, 'info', NOTICE_MS);
+      return;
+    }
     markDirty();
     // Reverse/renumber keeps backbone semantics stable for 3-point tasks:
     // after reversal the authored backbone is still normalized back to SP/MP/FP
     // before persistence, rather than preserving literal pre-reverse labels.
     changeRoutePoints((prevPoints) => reverseRoutePoints(prevPoints, isThreePointBackboneTask));
-  }, [isThreePointBackboneTask, markDirty, changeRoutePoints]);
+  }, [isThreePointBackboneTask, markDirty, changeRoutePoints, routePoints, showToast]);
 
   const handleRenumberWaypoints = useCallback(() => {
     markDirty();

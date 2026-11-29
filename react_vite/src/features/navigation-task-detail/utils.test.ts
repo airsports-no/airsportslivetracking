@@ -1,4 +1,4 @@
-import { calculatorStatusChanged, formatDateKeyInZone, formatTimeInZone, formatWholeNumber, formatWindDirection, joinTmax, splitTmax } from './utils';
+import { calculatorStatusChanged, createLatestGuard, formatDateKeyInZone, formatTimeInZone, formatWholeNumber, formatWindDirection, joinTmax, splitTmax } from './utils';
 
 describe('formatTimeInZone', () => {
   it('formats an ISO time in the given time zone as HH:MM:SS', () => {
@@ -76,5 +76,16 @@ describe('calculatorStatusChanged', () => {
     expect(calculatorStatusChanged({}, { 3: false })).toBe(false);
     expect(calculatorStatusChanged({ 1: true }, {})).toBe(true);
     expect(calculatorStatusChanged({}, { 3: true })).toBe(true);
+  });
+});
+
+describe('createLatestGuard', () => {
+  it('only lets the request started last count', () => {
+    const guard = createLatestGuard();
+    const first = guard.start();
+    expect(first()).toBe(true);
+    const second = guard.start();
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
   });
 });

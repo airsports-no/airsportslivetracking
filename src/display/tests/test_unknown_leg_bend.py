@@ -157,6 +157,12 @@ class BendOfAStraightLegTest(TestCase):
         (bend,) = unknown_leg_bends(route_of(geojson))
         self.assertEqual("TP1", bend.point_name)
 
+    def test_a_chained_point_has_no_bend_even_with_extension_waypoints_on_it(self):
+        # TP2 follows the unknown-leg point TP1, so it lies on no drawn segment: its extension (bearing 125, where the
+        # leg from TP1 flies 160) is not a bend. TP1, whose extension continues SP to TP1, has none either.
+        route = route_of(precision_route_geojson(unknown_legs={"TP1": [(90.0, 3000.0)], "TP2": [(125.0, 3000.0)]}))
+        self.assertEqual([], unknown_leg_bends(route))
+
     def test_a_route_without_unknown_legs_has_no_bends(self):
         self.assertEqual([], unknown_leg_bends(route_of(precision_route_geojson())))
         self.assertEqual([], unknown_leg_bends(None))

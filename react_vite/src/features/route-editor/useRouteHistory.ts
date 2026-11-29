@@ -5,11 +5,13 @@ import {
   canUndo as historyCanUndo,
   createHistory,
   isLatestStep,
+  isLatestStepById,
   recordSnapshot,
   redo as redoHistory,
   type History,
   undo as undoHistory,
   undoStep,
+  undoStepById,
   type RouteSnapshot,
 } from './routeHistory';
 
@@ -173,25 +175,18 @@ export default function useRouteHistory(content: RouteSnapshot, restore: (snapsh
   const latestStep = useCallback((): UndoableStep | null => {
     const latest = historyRef.current;
     if (!historyCanUndo(latest)) return null;
-    const { key } = latest.present;
-    if (key !== undefined) {
-      return {
-        undo: () => {
-          const next = undoStep(historyRef.current, key);
-          if (!next) return false;
-          restoreTo(next);
-          return true;
-        },
-        isLatest: () => isLatestStep(historyRef.current, key),
-      };
-    }
-    // A step without a key: it is the latest for as long as it is the present entry
-    const entry = latest.present;
+    // Identified by the step's own id, not by its key: a later edit of the same field makes another step with that key
+    const { id } = latest.present;
     return {
-      undo: () => (historyRef.current.present === entry ? undo() : false),
-      isLatest: () => historyRef.current.present === entry && historyCanUndo(historyRef.current),
+      undo: () => {
+        const next = undoStepById(historyRef.current, id);
+        if (!next) return false;
+        restoreTo(next);
+        return true;
+      },
+      isLatest: () => isLatestStepById(historyRef.current, id),
     };
-  }, [restoreTo, undo]);
+  }, [restoreTo]);
 
   return {
     canUndo: historyCanUndo(history),

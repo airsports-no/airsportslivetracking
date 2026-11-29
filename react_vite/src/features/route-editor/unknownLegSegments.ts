@@ -591,15 +591,19 @@ export const settleRoute = (
         samePlace(turnOffControl, { lat: now.turnOff.controlLat as number, lng: now.turnOff.controlLng as number })
         && samePlace(extensionControl, { lat: now.extension.controlLat as number, lng: now.extension.controlLng as number })
       );
+      // Only the first unknown leg (from P to the first chained point, or to the next segment) changed with P: hidden gates
+      // on later legs of a chain keep both their end points
+      if (getDistance(old.turnOff, location) > GATE_MOVE_METRES) {
+        const firstChained = now.connection.findIndex((point) => point.type === 'ul');
+        (firstChained < 0 ? now.connection : now.connection.slice(0, firstChained))
+          .filter((point) => point.type === 'secret').forEach((gate) => goneGates.add(gate.id));
+      }
       if (samePlace(location, now.turnOff) && controlsKept) return;
       patches.set(now.turnOff.id, {
         lat: location.lat, lng: location.lng,
         ...(turnOffControl ? { controlLat: turnOffControl.lat, controlLng: turnOffControl.lng } : {}),
       });
       if (extensionControl) patches.set(now.extension.id, { controlLat: extensionControl.lat, controlLng: extensionControl.lng });
-      if (getDistance(old.turnOff, location) > GATE_MOVE_METRES) {
-        now.connection.filter((point) => point.type === 'secret').forEach((gate) => goneGates.add(gate.id));
-      }
     });
     if (patches.size > 0) {
       routePoints = routePoints.map((point) => (patches.has(point.id) ? { ...point, ...patches.get(point.id) } : point));

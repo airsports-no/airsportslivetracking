@@ -47,8 +47,10 @@ const MapModeBanner: React.FC<MapModeBannerProps> = ({
   const doneIsStop = guideAction?.label === 'Stop';
 
   return (
-    // Right of the map selector (21rem from the left) unless the map is wide enough to centre the banner clear of it
-    <div className="pointer-events-none absolute top-20 left-[21rem] right-4 z-[999] flex justify-center min-[1700px]:left-4">
+    // Where the map is narrow (a narrow window, the sidebar beside it) the banner takes the width of the map, below the map
+    // selector. From 1000px of window it goes right of the selector (21rem from the left, which leaves it at least 20rem),
+    // and from 1700px, where the map is wide enough to centre it clear of the selector, it is centred.
+    <div className="pointer-events-none absolute top-32 left-4 right-4 z-[999] flex justify-center min-[1000px]:top-20 min-[1000px]:left-[21rem] min-[1700px]:left-4">
     <div
       className="pointer-events-auto w-max max-w-[min(38rem,100%)]"
       role="status"

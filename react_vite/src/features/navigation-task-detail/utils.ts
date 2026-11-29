@@ -43,3 +43,18 @@ export const calculatorStatusChanged = (previous: Record<number, boolean>, next:
   }
   return false;
 };
+
+/**
+ * For requests of which only the last one started counts: [start] returns a function that says whether its request is
+ * still the latest, to be asked when the response arrives.
+ */
+export const createLatestGuard = () => {
+  let counter = 0;
+  return {
+    start: (): (() => boolean) => {
+      counter += 1;
+      const mine = counter;
+      return () => mine === counter;
+    },
+  };
+};

@@ -82,7 +82,20 @@ const RouteListView: React.FC<RouteListViewProps> = ({
         past: segment.extension,
       });
       const next = segments[position + 1];
-      if (!next) return;
+      if (!next) {
+        // An unfinished route: unknown-leg points with no segment after them yet are still listed (and selectable)
+        if (segment.connection.length > 0) {
+          segmentGroups.push({
+            key: `unknown-${segment.index}`,
+            kind: 'unknown',
+            title: 'Unknown leg',
+            note: 'From the unknown-leg point; no segment follows it yet:',
+            points: segment.connection.map(entry),
+            past: [],
+          });
+        }
+        return;
+      }
       if (segment.connected) {
         segmentGroups.push({
           key: `unknown-${segment.index}`,

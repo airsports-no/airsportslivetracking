@@ -137,10 +137,14 @@ def unknown_leg_bends(
         trigger_id = feature.get("properties", {}).get("triggerPointId")
         if trigger_id:
             extensions.setdefault(trigger_id, []).append(feature)
+    # A chained point lies on no drawn segment: the measure does not apply, whatever waypoints an older route has on it
+    chained_ids = {item.get("properties", {}).get("id") for item in chained_unknown_legs(editable_route)}
     bends = []
     for index, waypoint in enumerate(waypoints):
         properties = waypoint.get("properties", {})
         if index == 0 or properties.get("pointType") != UNKNOWN_LEG or not properties.get("id"):
+            continue
+        if properties["id"] in chained_ids:
             continue
         branch = sorted(
             extensions.get(properties["id"], []), key=lambda item: item["properties"].get("branchSequence") or 0

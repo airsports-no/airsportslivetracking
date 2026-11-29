@@ -6,6 +6,7 @@ import {
   normalizeDeletedBackboneRoutePoints,
   renumberRoutePoints,
   reverseRoutePoints,
+  hasConnectedSegments,
   setWidthOfPoints,
   nauticalMilesToMetres,
   metresToNauticalMiles,
@@ -171,6 +172,43 @@ describe('reverseRoutePoints', () => {
     const points = [makePoint({ id: '1', type: 'sp' }), makePoint({ id: '2', type: 'tp' }), makePoint({ id: '3', type: 'fp' })];
     const result = reverseRoutePoints(points, true);
     expect(result.map((p) => p.name)).toEqual(['SP', 'MP', 'FP']);
+  });
+
+  it('moves the start-of-segment mark to the other side of the break', () => {
+    const points = [
+      makePoint({ id: 'A', type: 'sp' }),
+      makePoint({ id: 'B', type: 'tp' }),
+      makePoint({ id: 'C', type: 'tp', startsNewSegment: true }),
+      makePoint({ id: 'D', type: 'fp' }),
+    ];
+    const result = reverseRoutePoints(points, false);
+    expect(result.map((p) => p.id)).toEqual(['D', 'C', 'B', 'A']);
+    expect(result.map((p) => !!p.startsNewSegment)).toEqual([false, false, true, false]);
+  });
+
+  it('gives a point that starts a segment no leg into it after reversing', () => {
+    const points = [
+      makePoint({ id: 'A', type: 'sp' }),
+      makePoint({ id: 'B', type: 'tp' }),
+      makePoint({ id: 'C', type: 'tp', startsNewSegment: true }),
+      makePoint({ id: 'D', type: 'fp', segmentType: 'curved', controlLat: 60.1, controlLng: 11.1 }),
+    ];
+    const result = reverseRoutePoints(points, false);
+    // B starts the segment B-A now; the curve into D (originally C-D) arrives at C
+    expect(result[2].segmentType).toBe('straight');
+    expect(result[2].controlLat).toBeUndefined();
+    expect(result[1].segmentType).toBe('curved');
+  });
+
+  it('refuses to reverse a route whose segments are connected by unknown legs', () => {
+    const points = [
+      makePoint({ id: 'A', type: 'sp' }),
+      makePoint({ id: 'P', type: 'ul' }),
+      makePoint({ id: 'C', type: 'tp' }),
+      makePoint({ id: 'D', type: 'fp' }),
+    ];
+    expect(hasConnectedSegments(points)).toBe(true);
+    expect(reverseRoutePoints(points, false)).toBe(points);
   });
 
 });
