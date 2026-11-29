@@ -33,6 +33,18 @@ class Command(BaseCommand):
         parser.add_argument(
             "--json", action="store_true", help="Print only a JSON object on stdout (what a browser storage state needs)"
         )
+        parser.add_argument(
+            "--app-tracking",
+            action="store_true",
+            help="Also give the account free app tracking (UserEntitlementGrant 'app_tracking'), so the mobile app does not "
+            "ask for a subscription before it tracks",
+        )
+        parser.add_argument(
+            "--api-token",
+            action="store_true",
+            help="Also create (or reuse) the account's DRF API token and print it (the debug build of the mobile app "
+            "sends it as 'Authorization: Token <key>'); in the JSON output as apiToken",
+        )
 
     def handle(self, *args, **options):
         # First thing, before anything is read or written: this command mints a login session.
@@ -49,11 +61,17 @@ class Command(BaseCommand):
         notes.append(self._ensure_person(user, first_name, last_name))
         notes.append(self._ensure_creator_group(user))
         notes.extend(self._ensure_entitlements(user))
+        if options["app_tracking"]:
+            notes.append(self._ensure_app_tracking(user))
 
         result = self._mint_session(user)
         result["email"] = user.email
         result["displayName"] = f"{user.first_name} {user.last_name}".strip()
         result["notes"] = notes
+        if options["api_token"]:
+            from rest_framework.authtoken.models import Token
+
+            result["apiToken"] = Token.objects.get_or_create(user=user)[0].key
 
         if options["json"]:
             for note in notes:
@@ -66,6 +84,8 @@ class Command(BaseCommand):
                 self.stdout.write(f"  - {note}")
             cookie = result["sessionCookie"]
             self.stdout.write(f"Session cookie {cookie['name']}={cookie['value']} (expires {cookie['expires']})")
+            if "apiToken" in result:
+                self.stdout.write(f"API token {result['apiToken']}")
 
     def _ensure_user(self, email, first_name, last_name):
         User = get_user_model()
@@ -158,6 +178,15 @@ class Command(BaseCommand):
             )
             lines.append(f"Task-type grant '{grant.value}' (UserEntitlementGrant, no expiry)")
         return lines
+
+    def _ensure_app_tracking(self, user) -> str:
+        grant, _ = UserEntitlementGrant.objects.update_or_create(
+            user=user,
+            kind=UserEntitlementGrant.KIND_APP_TRACKING,
+            value="free",
+            defaults={"is_active": True, "expires_at": None, "notes": GRANT_NOTE},
+        )
+        return f"Free app tracking grant '{grant.kind}' (UserEntitlementGrant, no expiry)"
 
     def _mint_session(self, user) -> dict:
         """What django.contrib.auth.login stores, in a new session of the configured engine."""

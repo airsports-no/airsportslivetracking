@@ -48,6 +48,45 @@ class TestTutorialAccount(TestCase):
         self.assertFalse(get_user_model().objects.filter(email=EMAIL).exists())
         self.assertFalse(Person.objects.filter(email=EMAIL).exists())
 
+    def test_api_token_is_only_printed_on_request_and_is_reused(self):
+        from rest_framework.authtoken.models import Token
+
+        self.assertNotIn("apiToken", run_json())
+        self.assertFalse(Token.objects.filter(user__email=EMAIL).exists())
+        first = run_json("--api-token")
+        second = run_json("--api-token")
+        self.assertEqual(first["apiToken"], second["apiToken"])
+        self.assertEqual(Token.objects.filter(user__email=EMAIL).count(), 1)
+        out, _ = run_command("--api-token")
+        self.assertIn(f"API token {first['apiToken']}", out)
+        # The token authenticates the account on the API (DRF TokenAuthentication)
+        response = self.client.get(
+            "/api/v1/userprofile/retrieve_profile/", HTTP_AUTHORIZATION=f"Token {first['apiToken']}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["email"], EMAIL)
+
+    def test_app_tracking_is_only_granted_on_request_and_once(self):
+        from display.models import UserEntitlementGrant
+        from display.services.tracking_access import free_tracking_access
+
+        run_json()
+        user = get_user_model().objects.get(email=EMAIL)
+        self.assertFalse(UserEntitlementGrant.objects.filter(user=user, kind="app_tracking").exists())
+        self.assertFalse(free_tracking_access(user))
+        run_json("--app-tracking")
+        run_json("--app-tracking")
+        self.assertEqual(UserEntitlementGrant.objects.filter(user=user, kind="app_tracking").count(), 1)
+        self.assertTrue(free_tracking_access(user))
+
+    def test_api_token_is_refused_outside_development_and_none_is_made(self):
+        from rest_framework.authtoken.models import Token
+
+        with override_settings(DEBUG=False):
+            with self.assertRaises(CommandError):
+                run_command("--json", "--api-token")
+        self.assertFalse(Token.objects.exists())
+
     def test_creates_the_account_once(self):
         first = run_json()
         second = run_json()

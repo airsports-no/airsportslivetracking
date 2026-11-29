@@ -1,0 +1,82 @@
+import json
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from display.services import tutorial_app_flights
+from display.services.tutorial_seed import SeedError
+
+HELP = """Give the tutorial account's own profile flights in a task, for filming the mobile app.
+
+Development only (refuses unless the site runs with MODE=dev).
+
+The fictional pilots of tutorial_seed_data and tutorial_flights are other people: the account the app is signed in as has no flights
+of its own, so the app's screens are empty. This makes --past flights over (generated and scored by the real calculators in this
+process, like tutorial_flights) for the account in an existing task of a contest the account manages and, with --ahead-minutes, one
+that takes off that many minutes from now: further than ten minutes away it is an upcoming flight, ten or less and the tracker
+window is open (the flight is on: the app can track it). --gpx writes the GPX file of that flight, whose times are the flight's own,
+to play into an emulator (the flight is not scored, so the live calculators can). The task gets "show live score in the app" switched on.
+
+Running it again replaces what it made for the task earlier (teams with the aeroplane LN-TA<owner id>-<task id>-n); the account
+is never changed. --remove only removes. --json prints only a JSON object.
+
+Example: python manage.py tutorial_app_flights --owner tutorials@demo.invalid --task "Precision navigation" --past 1 --ahead-minutes 20
+"""
+
+
+class Command(BaseCommand):
+    help = HELP
+
+    def create_parser(self, *args, **kwargs):
+        from django.core.management.base import DjangoHelpFormatter
+
+        class Formatter(DjangoHelpFormatter):
+            def _fill_text(self, text, width, indent):
+                return "".join(indent + line for line in text.splitlines(keepends=True))
+
+        kwargs["formatter_class"] = Formatter
+        return super().create_parser(*args, **kwargs)
+
+    def add_arguments(self, parser):
+        parser.add_argument("--owner", required=True, help="E-mail address of the account (it must manage the contest).")
+        parser.add_argument("--task", required=True, help="Name of the navigation task.")
+        parser.add_argument("--contest", help="Name of the contest, when several contests have a task of that name.")
+        parser.add_argument("--past", type=int, default=1, help="Flights that are over and scored (0 to 5, default 1).")
+        parser.add_argument("--ahead-minutes", type=float, help="One more flight that takes off this many minutes from now.")
+        parser.add_argument("--gpx", metavar="PATH", help="Write the GPX file of the flight that is ahead here.")
+        parser.add_argument("--seed", type=int, default=7)
+        parser.add_argument("--remove", action="store_true", help="Only remove what was made earlier.")
+        parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
+
+    def handle(self, *args, **options):
+        if not settings.DEBUG:
+            raise CommandError(
+                "tutorial_app_flights only runs in development (MODE=dev, so DEBUG is on): it makes flights and changes the "
+                "access enforcement mode of its process. Nothing was changed."
+            )
+        try:
+            result = tutorial_app_flights.add_account_flights(
+                options["owner"],
+                options["task"],
+                contest_name=options["contest"],
+                past=options["past"],
+                ahead_minutes=options["ahead_minutes"],
+                gpx_path=options["gpx"],
+                seed=options["seed"],
+                remove_only=options["remove"],
+            )
+        except SeedError as error:  # FlightsError is one
+            raise CommandError(str(error)) from error
+        if options["json"]:
+            self.stdout.write(json.dumps(result.as_dict(), indent=2))
+            return
+        self.stdout.write(f"Task {result.task_name!r} (id {result.task_id}) in {result.contest_name!r} (id {result.contest_id})")
+        if result.removed:
+            self.stdout.write(f"Removed {result.removed} earlier flight(s) of the account")
+        for flight in result.flights:
+            score = "" if flight.score is None else f", score {flight.score:g}"
+            self.stdout.write(
+                f"  #{flight.number} {flight.kind}: take-off {flight.takeoff_time:%H:%M}Z (tracker {flight.tracker_start_time:%H:%M}Z, "
+                f"finished by {flight.finished_by_time:%H:%M}Z){score}"
+                + (f", GPX {flight.gpx_path}" if flight.gpx_path else "")
+            )

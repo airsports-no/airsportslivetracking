@@ -36,6 +36,9 @@ that says what a pilot, an organiser or an admin gets.
 ### 2026-11-29
 #### Backend
 - **The live map of a 2.A3 task shows the free catalogue points (no API change):** with no contestant selected the map now draws every free turn point of the task (from the existing `task_catalogue_targets`) as labelled amber rings without legs, and a selected contestant's declared route replaces them as before.
+- **Development-only filming support (no API change, no production effect):** `tutorial_account` can print a DRF API token (`--api-token`) and give the account free app tracking (`--app-tracking`); `tutorial_app_flights` gives that account its own flights (over, upcoming or on now, with a GPX of the flight) so the mobile app has something to show on an emulator. Both refuse unless the site runs in development.
+#### App
+- **Debug builds only: a local-server switch for filming (`DebugSeam`, release builds contain a no-op):** a debug build reads `files/debug-server.json` at start-up and can use another API address, a fixed DRF token (`Authorization: Token ...`, `AirsportsApi` takes the scheme as a parameter, default `JWT` unchanged) and another position-upload address; cleartext http only to `localhost`/`127.0.0.1`/`10.0.2.2` through a debug-only network security config. Nothing changes for a pilot.
 
 ### 2026-11-28
 #### Backend
