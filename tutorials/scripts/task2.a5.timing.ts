@@ -6,7 +6,5 @@ export default defineTiming({
   steps: {
     // Filling in the task form: the same kind of step again and again
     "Create the task #2": { speed: 1.5, until: "Create the task #14" },
-    // Top left, over the sidebar: top right covers the toolbar and the end of the route
-    "Hidden gates #7": { position: "top-left" },
   },
 });

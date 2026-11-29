@@ -15,7 +15,7 @@ map. Nothing behind it can be clicked until a task is chosen or it is closed.
 - Choosing a task opens the guide panel with its first unmet step active.
 
 **The guide panel.** Each step is a card with `data-step="<tool>"`: `route_waypoint`, `unknown_leg_point`,
-`extension_waypoint`, `hidden_gate`, `photo`, and the other tools of `react_vite/src/features/route-editor/guideTools.ts`.
+`chained_unknown_leg_point`, `hidden_gate`, `photo`, and the other tools of `react_vite/src/features/route-editor/guideTools.ts`.
 Every card has buttons with the same names (Add, Done), so scope them: `page.locator('[data-step="hidden_gate"]')
 .getByRole('button', { name: ... })`. The toolbar's "Task Wizard" button reopens the panel.
 
@@ -39,30 +39,44 @@ names. "Gate widths" is under "More".
 **Saving.** Route name: `getByRole('textbox', { name: 'Route Name' })`. Save: `getByRole('button', { name: 'Save Route' })`.
 Back to the list is a link named "Back".
 
-**Unknown-leg points, extension waypoints and the bend warning (checked 2026-11-29, after commit 2b6ac387).**
-- The first extension click after choosing an unknown-leg point works (the old "select it again" step is gone), and the
-  guide panel stays open during the step, so `page.locator('[data-step="unknown_leg_point"]').getByRole('button', { name:
-  'Add more' })` can be clicked straight after "Done, next step" (do not click "Task Wizard" then: it toggles the panel).
-- While the first extension waypoint is placed a faint amber dotted line (opacity 0.55, 2 px) shows the continuation of
-  the inbound leg; it is hard to see on the busy map in a 1080p frame (use `overlay` and `camera("wide")` to point it
-  out). A click within 8 screen pixels of it lands exactly on it (verified: clicked 4 px beside, no warning follows).
-  The map snaps to WHOLE zoom levels: `map.view(lat, lng, 11.5)` becomes 12.
-- A bend over 2.5 degrees: red dashed ring and a red label "line bends 35 deg" on the point (the label is
-  `div[title^="Contestants can see where the line bends"]`, and the DOM holds several copies: use `.first()`), an alert
-  in the guide under the extension card (`[data-step="extension_waypoint"]` `getByRole('alert')`; it is at the bottom of a
-  long card and needs scrolling), a "Warnings" block above the point list when the guide is closed
-  (`getByTestId('route-warnings')`), and toasts when saving. The warning vanishes as soon as the extension is dragged onto
-  the line (`map.drag` from the marker's own position; the drag does not snap, so compute the target on the continuation).
-- Extension on the continuation: compute it with the spherical formulas of `react_vite/src/utils/geoUtils.ts`: bearing
-  = `(bearing(point, previous) + 180) % 360`, `getDestinationPoint(point, 4000, bearing)`, and click 4 px beside it.
-- Unknown-leg point on a curve: tick "Add Curved Leg" (checkbox, shown only while placing backbone points; the control
-  point is then placed by the editor, 0.2 of the chord to the left) before clicking the curve's END, which must be an
-  ordinary turn point followed by at least one more waypoint (the real route continues from the new point to it). In the
-  unknown-leg step click ON the curve (`map.click` at the Bezier point). The curve is cut, the end waypoint becomes the
-  extension, undo restores it in one step. Bezier point: `(1-t)^2 P0 + 2(1-t)t C + t^2 P1` in latitude/longitude.
-- Creating a task from a route with a curved leg shows a "Add a navigation task" dialog with corridor "sharp turn"
-  warnings (the curve is tested as short legs, so any curve gives them); press "Continue".
-- Extension waypoints get the NAME of the backbone point they replaced ("TP 1 (extension)" next to "UL Unknown leg 1").
+**2.A5: segments connected by unknown legs (checked 2026-11-29, after commit 73bbbe84; replaces the old "backbone, then extension
+waypoints" procedure).**
+- Guide steps: 1 "Draw the segments the contestants see (SP first, FP last)" (`route_waypoint`), 2 "Connect the segments with unknown
+  legs" (`unknown_leg_point`), optional "Further unknown-leg points" (`chained_unknown_leg_point`), "Hidden gates", "Photos".
+- Segments: click SP, the waypoints (tick "Add Curved Leg" before a curve's END), then the card's button "Start a new segment"
+  (`page.locator('[data-step="route_waypoint"]').getByRole("button", { name: /new segment/i })`: disabled until the current segment
+  has two points; while waiting its label is "Click the map where the new segment begins", pressing it again cancels), then click where
+  the next one begins. There is NO leg between two segments (no line, no marker: the start of a segment looks like any waypoint). The
+  last click is the FP. "Done, next step" on the card goes on to step 2 (the banner's button of the same name is the same).
+- Connect: step 2 stays active for the next click ("the step stays active"). `map.click` ON a leg: a straight leg gives a point exactly
+  there, a curve is cut there (shape kept), an existing waypoint becomes the point (a RED "line bends N deg" ring if the segment has a
+  corner there), the last waypoint of the segment is allowed. The point shows orange with "UL Unknown leg n", the unknown leg is an
+  orange dashed line to the next segment's first point, the rest of the segment keeps its blue line with grey "(extension)" waypoints.
+  A click on a connected segment again moves the point. Notices (toasts, 6 s, they stack and are not de-duplicated; the toasts cover the
+  top right of the toolbar): last segment ("The last segment ends at FP ..."), first point of a segment ("That is where the segment
+  begins ...", and the click ALSO selects the point, so the sidebar turns into "Edit Point" and the guide is gone). A click on empty
+  map gives NO notice (only clicks on a leg are handled).
+- Clicks hit the leg, not its length label: the "n.n NM" chip sits at about the middle of a leg and swallows a click there, so click a
+  third of the way along (`between(a, b, 0.35)`).
+- Curve geometry for a click: the editor's control point is `((a.lat+b.lat)/2 + 0.2*(b.lng-a.lng), (a.lng+b.lng)/2 - 0.2*(b.lat-a.lat))`
+  in DEGREES (not pixels), bezier in lat/lng; `curveAt(a, b, 0.5)` in `scripts/task2.a5.ts`. Midpoint of a 0.1 degree chord is about
+  60 px off the chord at zoom 12.
+- Further point: `[data-step="chained_unknown_leg_point"]` button "Add a further point", then click the dashed leg. It is placed exactly
+  on the leg (both legs then have the same course): press Escape and drag it (`map.drag`, `at` its position) to give the second leg its own
+  course. Labels are numbered through the route ("Unknown leg 2" is the further point), and can overlap the "(extension)" labels.
+- Hidden gate: toolbar "Hidden gate" (`exact`), click a leg, Escape to stop. On a segment before the point and on an unknown leg it
+  works (label "Secret n", a grey dot); on the part of a segment past the point the toast says "That part of the segment is past the
+  unknown-leg point: the pilot does not fly it."
+- Dragging a waypoint next to a point, or the point itself, removes a hidden gate on a leg that changed (orange toast with Undo). The
+  point stays on the segment. One undo does NOT put the point back exactly (see the findings of 2026-11-29).
+- The guide closes on a reload; "Task Wizard" reopens it but no step is active: press the step's button ("Connect segments") before
+  clicking. A saved half-built route (segments not connected) reloads as the same segments; the sidebar says "Route Valid" while the
+  guide's step 2 is unmet.
+- Escape leaves the active tool (banner gone). Keyboard undo/redo: `Control+z`, `Control+Shift+z`.
+- Creating a task from a route with a curved leg shows a "Add a navigation task" dialog with corridor "sharp turn" warnings (the curve
+  is tested as short legs, so any curve gives them); press "Continue".
+- The route of the 2026-11-29 tutorial fits `map.view(60.83, 11.36, 12)` exactly (three segments, a curved leg, two unknown legs in a
+  row, a hidden gate on an unknown leg).
 
 ## Creating a task from the route list (checked 2026-11-29)
 
@@ -86,13 +100,16 @@ site when written.)
 
 - Find regions once with `npm run pdf-grid -- <file.pdf>` and copy the fractions.
 - `zoomPdf` fills the frame's width, so a 16:9 frame shows a band about 0.4 of an A4 page's height. For the 2.A5 order
-  the map is page 4 (a band is placed round the route: `y 0.34, height 0.28, x 0.14, width 0.70` for the 7-point route of
-  the 2026-11-29 tutorial, which fills the frame; measure again for another route); the unknown-leg photos are page 5,
-  `x 0.04, y 0.05, width 0.92, height 0.27`. Other task types lay their pages out differently: measure.
-- Known fault (fixed in the code in b3cef74a; the worker must run the fix): a hidden gate on a leg that IS drawn on the
-  contestants' map appeared on that map as "Secret n". The 2026-11-29 route keeps its hidden gates on legs after unknown-leg points.
-- 2.A5 flight order map: the contestants' line passes each unknown-leg point unmarked and goes on to the extension (the circle
-  and red label "TP n" are the EXTENSION waypoints); a curved extension is drawn as the curve.
+  the map is page 4 (`y 0.35, height 0.28, x 0.15, width 0.70` for the 8-point route of the 2026-11-29 tutorial, which fills the
+  frame; measure again for another route); the unknown-leg photos are page 5, in a grid of two per row (three photos fill
+  `x 0.04, y 0.05, width 0.92, height 0.53`). One photo per unknown-leg point, the further one too, each with its own course
+  number; no decoy photos were seen. Other task types lay their pages out differently: measure.
+- Known fault (fixed in the code in b3cef74a; the Celery worker must be restarted to run the fix, which had NOT happened on
+  2026-11-29): a hidden gate on a leg that IS drawn on the contestants' map (a segment) may appear on that map as "Secret n". Keep the
+  video's hidden gate on an unknown leg.
+- 2.A5 flight order map (seen 2026-11-29): the segments are drawn as separate pieces exactly as the organiser drew them (a curve
+  as the curve), with the TP circles and red "TP n" labels; nothing marks an unknown-leg point, nothing is drawn between segments,
+  the further unknown-leg point is not there, and the hidden gate on an unknown leg is not there.
 
 ## Live map and replay (checked 2026-11-29)
 
@@ -107,6 +124,10 @@ site when written.)
   `await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())` before the next shot. The toggle
   is only offered when the task has "display secrets" on.
 - The phone layout's map view has no leaderboard; the desktop layout shows it in the side panel.
+- 2.A5 live map (seen 2026-11-29): with secrets shown the organiser sees the TRUE route: the unknown-leg points (label "Unknown leg
+  n"), the unknown legs, the further point, the hidden gate ("Secret n") and the rest of a segment past its point only as a grey
+  extension circle; with "Secret gates" unticked only the segments remain (a curve drawn whole), and the aircraft's track crosses the gaps.
+  A flight of the 8-point route lasts about 75 s at `&speed=12` (not timed exactly). At about 22 s into the chapter (4:15 in the draft) the aircraft is at the first unknown-leg point.
 - Labels on the map call hidden gates "Secret n"; the documentation says "hidden gate". Use the documentation's word in
   narration and expect the other on screen.
 

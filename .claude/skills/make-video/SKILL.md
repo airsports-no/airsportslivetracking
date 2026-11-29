@@ -55,7 +55,8 @@ hand: every recording then starts from the same state.
    to SEE a page you do not know yet: put temporary `await page.screenshot({ path: "out/check/<what>.png" })` lines
    in the script, run it, read the images, and remove the lines. That is faster than reading components for a page
    you only need to look at (a declaration page, a task page, a flight order), and it shows the page as the tutorial
-   account really gets it.
+   account really gets it. When there is a lot to explore, write a throwaway explorer script for it and delete it
+   afterwards, so the tutorial's own script stays clean (a screenshot line counts as a step in a recording).
 5. **Make a draft**: `npm run make -- <name>` (record, voice, half-resolution render). A full cycle of a task-type
    tutorial with a flown task takes 10 to 15 minutes of machine time, so do not spend cycles one fault at a time:
    review the whole draft (step 6), fix everything you found in one batch, then re-record. After a change to a late
@@ -116,6 +117,16 @@ when it had to use the day before.
 **Fictional people only.** Pilots, teams and contests in videos are the seeded fictional ones. Never record with real
 contests or real pilots' names from the development database on screen; the tutorial account sees only its own data,
 which is why recordings use it.
+
+**The local site follows the working tree.** A frontend watcher in the web container rebuilds on every file change,
+so the site you record is whatever is in `react_vite/` at that moment. Do not record while someone is editing the
+frontend (a half-written change breaks pages mid-recording), and never run a build yourself.
+
+**`cleanUp` deletes what earlier runs made.** If an older route or task is worth looking at first (to see how
+something used to be built, or to test opening old data), look before the first run.
+
+**Waiting for a long command.** Run `make` in the foreground and wait for it. If you must poll, look for its last
+line in the output; a process search for the command's name matches the waiting shell itself and never ends.
 
 ## Advertisements
 
