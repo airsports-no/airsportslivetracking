@@ -18,12 +18,14 @@ is the method and the things the README cannot tell you.
 
 ## What is already there for you
 
-- **The tool logs itself in** as its own local account ("Alex Demo", `tutorials@demo.invalid`), an ordinary user with
+- **The tool logs itself in** as its own local account ("Ace Demo", `tutorials@demo.invalid`), an ordinary user with
   the organiser role and all task types. `account.email` in a script is that address.
 - **Seeded contests** for that account, made by `docker exec tracker_daphne python manage.py seed_tutorial_data
   --owner tutorials@demo.invalid` (idempotent; `--json` prints ids and paths):
   - "Starmoen Training Day": nearly empty, with four registered teams. Tutorials create their tasks here.
-  - "Starmoen Open": ten fictional pilots, flown and scored on a precision task. Live-map footage comes from here.
+  - "Starmoen Open": ten fictional pilots, flown and scored on a precision task. Live-map footage comes from here
+    (`--spacing-seconds 30-60` puts the field in the air together early; the `--json` result has `busy_window` and
+    `replay_path_busy`, the replay address that starts there).
 - **A flown task on demand.** `await backend("tutorial_flights", ["--owner", account.email, "--task", "<task name>",
   "--flights", "2", "--json"])` adds fictional pilots with generated, scored flights to a task the script has just
   created, for any task type, and returns the live map path, the replay path and each contestant's flight order path.
@@ -96,15 +98,16 @@ too. Hidden parts do not nest: a second `startHidden()` inside one is accepted s
 flight is 70 seconds at 12x and 42 at 20x. Say what is visible at that moment of the replay; a line about the finish
 spoken while the aircraft is still on the second leg reads as a mistake.
 
-**The tutorial account is also a pilot.** Fictional pilot number one of a flown task is "Alex Demo", the account the
+**The tutorial account is also a pilot.** Fictional pilot number one of a flown task is "Ace Demo", the account the
 tool is logged in as, so the pilot's own pages (the declaration at `/declaration/<contestant id>`, "My flights") open
 as that pilot. Use this to show what a pilot sees. What the generator declares for a pilot is random per run: narrate
 it in general terms ("the points this pilot chose"), and check after the final recording that words and picture
 agree.
 
 **A flight order exists only after it is generated.** For a task the script has just created, generate it in a hidden
-part (see `generateFlightOrder` in `tutorials/scripts/task2.a5.ts`) before `showPdf`. To find the regions to zoom to,
-save one PDF from a `check` run and run `npm run pdf-grid` on it; layouts differ per task type.
+part with `await flightOrder(taskId, contestantId)` (it returns the path `showPdf` takes) before `showPdf`. To find the
+regions to zoom to, save one PDF from a `check` run (`flightOrder(..., { saveTo: "out/findings/fo.pdf" })`) and run
+`npm run pdf-grid` on it; layouts differ per task type.
 
 **Flights must be in the past.** A generated flight ahead of the clock cannot be scored. Give a task the script
 creates a start time early on the recording day (`day(0)` with an early hour); the flights command says in its notes

@@ -13,7 +13,12 @@ from django.core.management.base import CommandError
 from django.test import TransactionTestCase, override_settings
 from guardian.shortcuts import assign_perm
 
-from display.calculators.tests.flight_simulator import build_task, precision_route_geojson
+from display.calculators.tests.flight_simulator import (
+    build_task,
+    curve_with_hidden_gates_route_geojson,
+    precision_route_geojson,
+)
+from display.calculators.tests.test_synthetic_flight_tool import build_contract, build_duration, build_hunt
 from display.models import (
     Aeroplane,
     Contest,
@@ -26,7 +31,8 @@ from display.models import (
     Person,
     Team,
 )
-from display.utilities.task_types import UNKNOWN_LEGS
+from display.tests.test_test_flights import build_circle, build_poker
+from display.utilities.task_types import TURNPOINT_HUNT, UNKNOWN_LEGS
 
 PILOT_EMAIL_START = "tutorial-pilot-"
 LEGS = ((120.0, 5000.0), (50.0, 5000.0), (335.0, 5000.0), (60.0, 5000.0))
@@ -215,3 +221,87 @@ class TutorialFlights(TransactionTestCase):
         self.assertEqual((Person.objects.count(), Contestant.objects.count()), before)
         self.assertEqual(NavigationTask.objects.filter(name="Not mine").count(), 2)
         self.assertEqual(Contest.objects.filter(navigationtask__name="Not mine").distinct().count(), 2)
+
+    def flown_with_errors(self, simulated, recipe=None):
+        """Two pilots on the task (the clean one and a typical one, as the mixed recipe gives from two flights): what they were
+        given and what they scored."""
+        self.manage(simulated)
+        options = {"recipe": recipe} if recipe else {}
+        flights = run_json(simulated.navigation_task, **options)
+        by_role = {item["role"]: item for item in flights["contestants"]}
+        for item in flights["contestants"]:
+            self.assertTrue(ContestantTrack.objects.get(contestant_id=item["id"]).calculator_finished)
+            self.assertIsNotNone(item["score"])
+        return flights, by_role
+
+    def assertImperfect(self, flights, by_role):
+        """A flight goes wrong in this task: a pilot has errors listed, the clean one none, and the scores are not all the same
+        (so the best of them is better than another)."""
+        self.assertEqual(by_role["clean"]["deviations"], [])
+        self.assertTrue(by_role["typical"]["deviations"], by_role)
+        scores = [item["score"] for item in flights["contestants"]]
+        self.assertGreater(len(set(scores)), 1, f"every pilot scored the same: {by_role}")
+
+    def test_a_contract_task_gets_flights_that_go_wrong(self):
+        flights, by_role = self.flown_with_errors(build_contract())
+        self.assertImperfect(flights, by_role)
+        self.assertRegex(" ".join(by_role["typical"]["deviations"]), r"(MP|FP) [+-]\d+ s")
+        self.assertGreater(by_role["clean"]["score"], by_role["typical"]["score"])  # contract scores: the more the better
+
+    def test_a_hunt_task_gets_flights_that_go_wrong(self):
+        flights, by_role = self.flown_with_errors(build_hunt(TURNPOINT_HUNT), recipe="mixed")
+        self.assertImperfect(flights, by_role)
+        self.assertRegex(" ".join(by_role["typical"]["deviations"]), r"CP\d [+-]\d+ s")
+
+    def test_a_circle_task_gets_flights_that_go_wrong(self):
+        flights, by_role = self.flown_with_errors(build_circle())
+        self.assertImperfect(flights, by_role)
+        self.assertIn("radius", by_role["typical"]["deviations"][0])
+        self.assertGreater(by_role["clean"]["score"], by_role["typical"]["score"])
+
+    def test_a_duration_task_gets_flights_that_go_wrong(self):
+        flights, by_role = self.flown_with_errors(build_duration())
+        self.assertImperfect(flights, by_role)
+        self.assertIn("airborne", by_role["typical"]["deviations"][0])
+        self.assertGreater(by_role["clean"]["score"], by_role["typical"]["score"])
+
+    def test_a_poker_run_gets_flights_that_leave_a_gate_out(self):
+        flights, by_role = self.flown_with_errors(build_poker())
+        self.assertImperfect(flights, by_role)
+        self.assertIn("not flown", by_role["typical"]["deviations"][0])
+
+    def test_the_typical_recipe_makes_every_pilot_of_a_contract_task_imperfect(self):
+        flights, _ = self.flown_with_errors(build_contract(), recipe="typical")
+        self.assertTrue(all(item["deviations"] for item in flights["contestants"]), flights["contestants"])
+
+    def test_the_busy_window_is_in_the_json_and_a_close_spacing_makes_the_pilots_take_off_together(self):
+        simulated = build_task(precision_route_geojson(legs=LEGS), name="Busy task")
+        self.manage(simulated)
+        task = simulated.navigation_task
+        flights = run_json(task, spacing_seconds="30-30")
+        contestants = [Contestant.objects.get(pk=item["id"]) for item in flights["contestants"]]
+        self.assertEqual((contestants[1].takeoff_time - contestants[0].takeoff_time).total_seconds(), 30)
+        window = flights["busy_window"]
+        self.assertEqual((window["airborne"], window["pilots"]), (1, 2))
+        self.assertGreater(window["seconds"], 300)
+        self.assertEqual(flights["replay_path_busy"], f"{flights['replay_path']}&time={window['start']}")
+        with self.assertRaisesMessage(CommandError, "--spacing-seconds"):
+            run(task=task.name, contest=task.contest.name, spacing_seconds="2")
+        output = run(task=task.name, contest=task.contest.name, flights=2, spacing_seconds="30-30")
+        self.assertIn("Busy from", output)
+
+    def test_a_route_with_a_curved_leg_gets_errors_on_real_gates_only_for_every_recipe_and_seed(self):
+        simulated = build_task(
+            curve_with_hidden_gates_route_geojson(hidden_timing=True), name="Curved task", whole_second_gate_times=True
+        )
+        self.manage(simulated)
+        task = simulated.navigation_task
+        for recipe, seed, flights in (("typical", 1, 2), ("typical", 2, 2), ("typical", 3, 2), ("mixed", 1, 4), ("mixed", 2, 4)):
+            with self.subTest(recipe=recipe, seed=seed):
+                result = run_json(task, recipe=recipe, seed=seed, flights=flights)
+                self.assertEqual(len(result["contestants"]), flights)
+                for item in result["contestants"]:
+                    self.assertTrue(ContestantTrack.objects.get(contestant_id=item["id"]).calculator_finished)
+                    self.assertFalse([d for d in item["deviations"] if "Curve" in d], item["deviations"])
+                if recipe == "typical":
+                    self.assertTrue(any(item["deviations"] for item in result["contestants"]))

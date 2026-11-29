@@ -18,6 +18,7 @@ import {
   type ResolvedClip,
   type ResolvedScene,
   type TextScene,
+  endSub,
 } from "../shared/ad";
 import type { Edit } from "../shared/edit";
 import { isHidden, type Timeline } from "../shared/timeline";
@@ -177,9 +178,7 @@ const EndCard = ({ scene, layout }: { scene: EndScene; layout: AdLayout }) => (
         <Rule delayMs={200} width={layout.hook * 1.2} />
       </div>
       <div style={{ ...useEntrance(350), ...bigText(layout.line) }}>{scene.line}</div>
-      {scene.sub && (
-        <div style={{ ...useEntrance(600), color: theme.muted, fontSize: layout.sub, fontWeight: 600, marginTop: 36 }}>{scene.sub}</div>
-      )}
+      <div style={{ ...useEntrance(600), color: theme.muted, fontSize: layout.sub, fontWeight: 600, marginTop: 36 }}>{endSub(scene)}</div>
     </SafeBox>
   </AbsoluteFill>
 );

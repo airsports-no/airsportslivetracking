@@ -13,7 +13,8 @@ from display.models import Person, UserEntitlementGrant
 from display.utilities.task_type_group_definitions import CIMA_TASK_TYPE_GROUP, LEGACY_TASK_TYPE_GROUP
 
 DEFAULT_EMAIL = "tutorials@demo.invalid"
-DEFAULT_FIRST_NAME = "Alex"
+# "Ace Demo": a name with flair, and the first pilot of tutorial_seed.PILOT_NAMES, so a flown task has the account as its first pilot
+DEFAULT_FIRST_NAME = "Ace"
 DEFAULT_LAST_NAME = "Demo"
 CONTEST_CREATOR_GROUP = "ContestCreator"
 GRANT_NOTE = "Made by the tutorial_account command for the tutorial video tool (tutorials/)"
@@ -99,7 +100,19 @@ class Command(BaseCommand):
         Person.objects.filter(pk=person.pk).update(**defaults)
         if not created and not warning:
             warning = self._register_missing_devices(person)
-        return f"Person profile {'created' if created else 'present'} (validated){warning}"
+        picture = self._ensure_picture(person)
+        return f"Person profile {'created' if created else 'present'} (validated){warning}{picture}"
+
+    def _ensure_picture(self, person) -> str:
+        """The generated profile picture: the top bar shows the first letter of the e-mail address unless the person has a
+        picture (display.context_processors.user_profile). Drawn in code (display.services.tutorial_avatar), saved through the
+        model's storage (/data/media in development, served at /media/); the same file every time."""
+        from display.services.tutorial_avatar import give_account_picture
+
+        try:
+            return f", picture {give_account_picture(person)}"
+        except Exception as error:  # decoration only: the account works without it
+            return f" WARNING: the profile picture could not be saved ({type(error).__name__}: {str(error)[:120]})"
 
     def _create_person_without_traccar(self, user, defaults):
         from unittest.mock import patch

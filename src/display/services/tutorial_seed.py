@@ -17,6 +17,9 @@ aeroplanes when the registration is `LN-DM<owner id>-n` or `LN-TT<owner id>-n` (
 registration). Everything is per owner: two owners each have a set, and the reset of one never touches the other's. The
 route, the editable route and the scorecard copy of the task belong to the task of the marked contest.
 
+The fictional pilots have playful names (PILOT_NAMES) and generated profile pictures (display/services/tutorial_avatar.py); nothing
+recognises them by name.
+
 Where it runs: in the web container, in one process. The flights are scored in this process (score_flight), so it ends
 with everything scored and needs no Celery worker (it needs Redis, as every scoring does). Traccar is not used: the
 pilots are made without devices (the way test flight pilots are) by replacing the Traccar client for the length of the
@@ -57,7 +60,7 @@ from display.models import (
 from display.services.capacity_enforcement import assert_can_add_navigation_task, assert_can_register_team
 from display.services.contestant_persistence import create_contestant_with_related_state
 from display.services.route_geojson import precision_route_geojson
-from display.services.synthetic_flight import Deviation, LateralOffset, MissGate, TimeOffset
+from display.services.synthetic_flight import Deviation, LateralOffset, MissGate, SkipGate, TimeOffset
 from display.services.synthetic_flight_choices import score_flight, synthetic_flight_for
 from display.templatetags.frontend_urls import fe_url
 from display.utilities.tracking_definitions import TRACKING_PILOT, TrackingService
@@ -96,6 +99,13 @@ FINISHED_BY_MINUTES_AFTER_TAKE_OFF = 75
 MARGIN_BEFORE_NOW = datetime.timedelta(minutes=15)
 TRACKER_START_MINUTES_BEFORE_TAKE_OFF = 10
 AIR_SPEEDS_KT = (70, 75, 80, 85, 90, 95, 100, 105, 110)
+# The take-offs follow each other 3, 4 or 5 minutes apart unless --spacing-seconds says otherwise. Contestants are placed
+# directly (schedule_locked, the scheduler of the website is not involved), each with a tracker window and a score of their
+# own, so nothing stops them taking off seconds apart; what limits it is the picture: at 90 kt a pilot covers 46 m a second,
+# and the markers of aircraft less than about 5 seconds apart lie on top of each other on the live map.
+DEFAULT_SPACING_SECONDS = (180, 300)
+MINIMUM_SPACING_SECONDS = 5
+MAXIMUM_SPACING_SECONDS = 1800
 
 # The route: SP, six turn points, FP (seven legs); (bearing in degrees, length in metres) of each leg, with turns of 40 to
 # 100 degrees and legs of 4.5 to 9.5 km. Two hidden gates, on the second leg (40 %) and the fourth (55 %).
@@ -104,25 +114,43 @@ HIDDEN_GATES = {1: (0.4,), 3: (0.55,)}
 TIMED_GATES = ("TP1", "TP2", "TP3", "TP4", "TP5", "TP6", "FP")
 HIDDEN_GATE_NAMES = ("HG1", "HG2")
 
+# Fictional pilots, in the order they fly: obviously made up, with flair, and short (the live map's label and the side panel
+# show "{first} {last}" and cut it at about 18 characters). The first is the tutorial account's own (tutorial_account's
+# default name), so that the pilot "Ace Demo" of a flown task and the account that is logged in are the same name.
+# Nothing recognises a person by the name: the e-mail address does (PILOT_EMAIL, TEAM_EMAIL).
 PILOT_NAMES = (
-    ("Alex", "Demo"),
-    ("Sam", "Sample"),
-    ("Robin", "Example"),
-    ("Kim", "Placeholder"),
-    ("Jo", "Fictional"),
-    ("Lee", "Specimen"),
-    ("Max", "Mockson"),
-    ("Charlie", "Dummy"),
-    ("Pat", "Trialson"),
-    ("Sky", "Imaginary"),
-    ("Dana", "Pretend"),
-    ("Eli", "Make-Believe"),
-    ("Noa", "Sandbox"),
-    ("Ari", "Stand-In"),
-    ("Ida", "Showcase"),
-    ("Per", "Exhibit"),
+    ("Ace", "Demo"),
+    ("Chuck", "the Pilot"),
+    ("Wanda", "Windsock"),
+    ("Captain", "Crosswind"),
+    ("Baron", "von Flaps"),
+    ("Stella", "Stall"),
+    ("Nils", "Navigator"),
+    ("Polly", "Pitot"),
+    ("Gus", "Gyroscope"),
+    ("Misty", "Mistral"),
+    ("Major", "Tailwind"),
+    ("Penny", "Propeller"),
+    ("Ziggy", "Zephyr"),
+    ("Otto", "Autopilot"),
+    ("Lady", "Liftoff"),
+    ("Barnaby", "Biplane"),
+    ("Flo", "Flightplan"),
+    ("Dizzy", "Dihedral"),
+    ("Hugo", "Headwind"),
+    ("Sunny", "Skylark"),
+    ("Professor", "Pitch"),
+    ("Tilly", "Thermal"),
+    ("Rusty", "Rudder"),
+    ("Nelly", "Nimbus"),
+    ("Rocky", "Runway"),
+    ("Vera", "Vortex"),
+    ("Tessa", "Taxiway"),
+    ("Hector", "Hangar"),
+    ("Lucky", "Landing"),
+    ("Quincy", "Quickturn"),
 )
-TEAM_NAMES = (("Tina", "Tutorial"), ("Tom", "Tutorial"), ("Tove", "Training"), ("Tor", "Training"))
+TEAM_NAMES = (("Trixie", "Trainee"), ("Tobias", "Touchdown"), ("Tilda", "Tailwheel"), ("Teddy", "Taxiway"))
 
 ROLE_CLEAN = "clean"
 ROLE_TYPICAL = "typical"
@@ -161,6 +189,7 @@ class SeedResult:
     notes: list[str] = field(default_factory=list)
     seconds: float = 0.0
     scoring_seconds: float = 0.0
+    busy: Optional[dict] = None
 
     @property
     def live_map_path(self) -> Optional[str]:
@@ -178,6 +207,8 @@ class SeedResult:
             "task": {"id": self.demo_task.pk, "name": self.demo_task.name} if self.demo_task else None,
             "live_map_path": self.live_map_path,
             "replay_path": self.replay_path,
+            "busy_window": self.busy,
+            "replay_path_busy": self.replay_path_busy,
             "flight_day": self.flight_day.isoformat() if self.flight_day else None,
             "contestants": [
                 {
@@ -196,6 +227,70 @@ class SeedResult:
     def replay_path(self) -> Optional[str]:
         path = self.live_map_path
         return f"{path}?mode=playback&autoplay=true" if path else None
+
+    @property
+    def replay_path_busy(self) -> Optional[str]:
+        """The replay address that starts where most of the field is airborne (busy_window), None when there is no such time."""
+        return replay_path_at(self.replay_path, self.busy)
+
+
+def parse_spacing(text: Optional[str]) -> Optional[tuple[int, int]]:
+    """The take-off spacing of `--spacing-seconds MIN[-MAX]` in seconds ("45" or "30-60"), None for the default (3, 4 or 5
+    minutes). Raises SeedError, in words, for anything else."""
+    if text is None or str(text).strip() == "":
+        return None
+    match = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+)\s*)?", str(text))
+    if match is None:
+        raise SeedError(f"--spacing-seconds must be a number of seconds or a range such as 30-60, not {text!r}.")
+    low = int(match.group(1))
+    high = int(match.group(2)) if match.group(2) is not None else low
+    if low > high:
+        raise SeedError(f"--spacing-seconds {text}: the first number is larger than the second.")
+    if low < MINIMUM_SPACING_SECONDS or high > MAXIMUM_SPACING_SECONDS:
+        raise SeedError(
+            f"--spacing-seconds must be between {MINIMUM_SPACING_SECONDS} and {MAXIMUM_SPACING_SECONDS} seconds "
+            "(closer than that the aircraft lie on top of each other on the map)."
+        )
+    return low, high
+
+
+def busy_window(flights: Sequence[SeededFlight]) -> Optional[dict]:
+    """The time in which most of the field is in the air together, from the positions the flights have in the database: from
+    the moment the next-to-last pilot has taken off (all but one when there are two or more, else the only one) to the moment
+    the first pilot is done. None when there is no such time (the take-offs are so far apart that the first pilot has landed
+    before most have started). A script can start the replay there (`replay_path_at`)."""
+    from django.db.models import Max, Min
+
+    from display.models import ContestantReceivedPosition
+
+    ids = [flight.contestant_id for flight in flights]
+    spans = list(
+        ContestantReceivedPosition.objects.filter(contestant_id__in=ids)
+        .values("contestant_id")
+        .annotate(first=Min("time"), last=Max("time"))
+    )
+    if len(spans) < len(ids) or not spans:
+        return None
+    starts = sorted(span["first"] for span in spans)
+    ends = sorted(span["last"] for span in spans)
+    wanted = max(1, len(spans) - 1)
+    start, end = starts[wanted - 1], ends[0]
+    if start >= end:
+        return None
+    return {
+        "start": start.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "end": end.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "seconds": int((end - start).total_seconds()),
+        "airborne": wanted,
+        "pilots": len(spans),
+    }
+
+
+def replay_path_at(replay_path: Optional[str], busy: Optional[dict]) -> Optional[str]:
+    """The replay address starting at the busy window (the live map reads `time=` as the instant to start from), else None."""
+    if not replay_path or not busy:
+        return None
+    return f"{replay_path}&time={busy['start']}"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -358,8 +453,16 @@ def _new_contest(owner: MyUser, kind: str, base: str, day: datetime.date, first_
     return contest
 
 
-def new_pilot_team(email: str, first_name: str, last_name: str, registration: str) -> Team:
+def new_pilot_team(email: str, first_name: str, last_name: str, registration: str, picture: bool = False) -> Team:
+    """A person, crew, aeroplane and team. [picture]: the person gets the generated avatar of the name (tutorial_avatar)."""
     person = Person.objects.create(first_name=first_name, last_name=last_name, email=email, country=COUNTRY)
+    if picture:
+        try:
+            from display.services.tutorial_avatar import give_pilot_picture
+
+            give_pilot_picture(person, PILOT_NAMES)
+        except Exception:  # a picture is decoration: storage that cannot be written to must not stop the seeding
+            logger.warning("Could not give %s a generated picture", person, exc_info=True)
     crew = Crew.objects.create(member1=person)
     aeroplane = Aeroplane.objects.create(registration=registration)
     return Team.objects.create(crew=crew, aeroplane=aeroplane)
@@ -427,9 +530,16 @@ class Plan:
     first_name: str
     last_name: str
     air_speed: float
-    minutes_after_first: int
+    seconds_after_first: int
     role: str
     deviations: list[Deviation]
+    # What else is chosen for the flight, in words (a circle's radius, a short airborne time, ...): the errors of the task
+    # families whose errors are not deviations of gates (tutorial_flights)
+    extra: list[str] = field(default_factory=list)
+
+    @property
+    def minutes_after_first(self) -> float:
+        return self.seconds_after_first / 60
 
 
 def describe_deviation(deviation: Deviation) -> str:
@@ -439,6 +549,8 @@ def describe_deviation(deviation: Deviation) -> str:
         return f"{deviation.gate} missed"
     if isinstance(deviation, LateralOffset):
         return f"{deviation.gate} {deviation.metres:+g} m to the side"
+    if isinstance(deviation, SkipGate):
+        return f"{deviation.gate} skipped"
     return repr(deviation)
 
 
@@ -471,7 +583,7 @@ def role_deviations(
     return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [LateralOffset(gate, 700.0)]
 
 
-def make_plans(flights: int, seed: int) -> list[Plan]:
+def make_plans(flights: int, seed: int, spacing: Optional[tuple[int, int]] = None) -> list[Plan]:
     """Who flies how, from the seed alone. The recipe (the same seed gives the same field):
 
     * Roles: one flight in five is clean (at least one), a clean flight crosses every gate on time, except that all but the
@@ -481,7 +593,10 @@ def make_plans(flights: int, seed: int) -> list[Plan]:
       The others are typical: timing errors of 3 to 9 seconds, early or late, at three or four of the seven timed gates.
     * The roles are shuffled over the pilots, the pilots' names go in the order of PILOT_NAMES, and the air speeds are the
       speeds of AIR_SPEEDS_KT in a shuffled order (repeated when there are more pilots than speeds).
-    * Take-offs are three, four or five minutes after the previous one, so the field is spread along the route.
+    * Take-offs are three, four or five minutes after the previous one, so the field is spread along the route; with
+      [spacing] (low, high seconds: see parse_spacing) a number of seconds in that range after the previous one, drawn from a
+      generator of its own, so that the errors of the pilots are the same whatever the spacing. A close spacing makes the
+      replay busy from early on (see busy_window).
     """
     rng = random.Random(seed)
     clean = max(1, flights // 5)
@@ -495,7 +610,8 @@ def make_plans(flights: int, seed: int) -> list[Plan]:
         block = list(AIR_SPEEDS_KT)
         rng.shuffle(block)
         speeds += block
-    plans, minute, clean_seen = [], 0, 0
+    spacing_rng = random.Random(seed + 7919)
+    plans, offset, clean_seen = [], 0, 0
     for index, role in enumerate(roles):
         deviations = role_deviations(rng, role, clean_seen)
         clean_seen += role == ROLE_CLEAN
@@ -503,8 +619,9 @@ def make_plans(flights: int, seed: int) -> list[Plan]:
             first, last = PILOT_NAMES[index]
         else:
             first, last = f"Pilot {index + 1}", "Demo"
-        plans.append(Plan(first, last, float(speeds[index]), minute, role, deviations))
-        minute += rng.choice((3, 4, 5))
+        plans.append(Plan(first, last, float(speeds[index]), offset, role, deviations))
+        minutes = rng.choice((3, 4, 5))  # always drawn: the errors of the pilots after this one do not depend on the spacing
+        offset += 60 * minutes if spacing is None else spacing_rng.randint(*spacing)
     return plans
 
 
@@ -513,17 +630,23 @@ def flight_day(requested: datetime.date, plans: list[Plan], now: Optional[dateti
     day before (a flight ahead of the clock cannot be scored)."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     zone = ZoneInfo(TIME_ZONE)
-    last = max(plan.minutes_after_first for plan in plans)
+    last = max(plan.seconds_after_first for plan in plans)
     end = datetime.datetime(requested.year, requested.month, requested.day, TAKE_OFF_HOUR, tzinfo=zone) + datetime.timedelta(
-        minutes=last + FINISHED_BY_MINUTES_AFTER_TAKE_OFF
+        seconds=last, minutes=FINISHED_BY_MINUTES_AFTER_TAKE_OFF
     )
     return requested if end + MARGIN_BEFORE_NOW <= now else requested - datetime.timedelta(days=1)
 
 
 def _make_demo_contest(
-    owner: MyUser, requested_day: datetime.date, flights: int, seed: int, result: SeedResult, name: str
+    owner: MyUser,
+    requested_day: datetime.date,
+    flights: int,
+    seed: int,
+    result: SeedResult,
+    name: str,
+    spacing: Optional[tuple[int, int]] = None,
 ):
-    plans = make_plans(flights, seed)
+    plans = make_plans(flights, seed, spacing)
     day = flight_day(requested_day, plans)
     if day != requested_day:
         result.notes.append(
@@ -534,7 +657,7 @@ def _make_demo_contest(
     zone = ZoneInfo(TIME_ZONE)
     first_take_off = datetime.datetime(day.year, day.month, day.day, TAKE_OFF_HOUR, tzinfo=zone)
     last_finish = first_take_off + datetime.timedelta(
-        minutes=max(plan.minutes_after_first for plan in plans) + FINISHED_BY_MINUTES_AFTER_TAKE_OFF
+        seconds=max(plan.seconds_after_first for plan in plans), minutes=FINISHED_BY_MINUTES_AFTER_TAKE_OFF
     )
     with transaction.atomic():
         contest = _new_contest(owner, KIND_DEMO, name, day, 6, 20)
@@ -560,13 +683,13 @@ def create_pilot_contestants(
     first_number: int = 1,
 ) -> list[tuple[Contestant, Plan, Team]]:
     """A fictional pilot (person, crew, aeroplane, team) and a contestant of [task] for each of [plans], the way the website's
-    contestant form makes them: take-offs [plan.minutes_after_first] after [first_take_off], numbered from [first_number].
+    contestant form makes them: take-offs [plan.seconds_after_first] after [first_take_off], numbered from [first_number].
     [email] and [registration] give the pilot's e-mail address and the aeroplane's registration from the contestant's number.
     The caller decides what to do in one transaction."""
     contestants = []
     for number, plan in enumerate(plans, start=first_number):
-        team = new_pilot_team(email(number), plan.first_name, plan.last_name, registration(number))
-        takeoff = (first_take_off + datetime.timedelta(minutes=plan.minutes_after_first)).astimezone(datetime.timezone.utc)
+        team = new_pilot_team(email(number), plan.first_name, plan.last_name, registration(number), picture=True)
+        takeoff = (first_take_off + datetime.timedelta(seconds=plan.seconds_after_first)).astimezone(datetime.timezone.utc)
         tracker_start = takeoff - datetime.timedelta(minutes=TRACKER_START_MINUTES_BEFORE_TAKE_OFF)
         contestant = create_contestant_with_related_state(
             task,
@@ -617,11 +740,17 @@ def fly_and_score(
                 air_speed=plan.air_speed,
                 takeoff_time=contestant.takeoff_time,
                 role=plan.role,
-                deviations=[describe_deviation(deviation) for deviation in plan.deviations],
+                deviations=[describe_deviation(deviation) for deviation in plan.deviations] + list(plan.extra),
                 score=outcome["score"] if outcome["score"] is not None else track.score,
                 positions=len(flight.positions),
             )
         )
+    # Where the score is relative to the others (the best has the most, 1000, and the rest follow), the pilots scored before the
+    # last one have a new score by now: what the database holds at the end is what the results show
+    for flight in flights:
+        track = ContestantTrack.objects.filter(contestant_id=flight.contestant_id).first()
+        if track is not None and track.score is not None:
+            flight.score = track.score
     return flights, time.monotonic() - started
 
 
@@ -668,6 +797,7 @@ def seed(
     day: Optional[datetime.date] = None,
     tutorial_name: str = TUTORIAL_CONTEST_NAME,
     demo_name: str = DEMO_CONTEST_NAME,
+    spacing: Optional[tuple[int, int]] = None,
 ) -> SeedResult:
     """Makes (or, without a change, finds) the two contests for the user [owner_email]. See the module text."""
     started = time.monotonic()
@@ -709,12 +839,13 @@ def seed(
             _remove_persons(owner, "demo-pilot")
             demo = None
         if demo is None:
-            _make_demo_contest(owner, day, flights, seed, result, demo_name)
+            _make_demo_contest(owner, day, flights, seed, result, demo_name, spacing)
             result.actions.append(f"made {result.demo_contest.name!r} with {len(result.flights)} scored flights")
         else:
             _describe_existing(demo, result)
             result.actions.append(
                 f"{demo.name!r} was already there with {len(result.flights)} flights (use --reset to make it again)"
             )
+        result.busy = busy_window(result.flights) if result.flights else None
     result.seconds = time.monotonic() - started
     return result

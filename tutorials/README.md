@@ -26,11 +26,12 @@ looks the same every time. The page size (`TUTORIAL_WIDTH`/`TUTORIAL_HEIGHT`, 16
 
 ## The tutorial account
 
-`make` and `check` need a logged-in user. The tool uses its own account, `tutorials@demo.invalid` ("Alex Demo"), made
+`make` and `check` need a logged-in user. The tool uses its own account, `tutorials@demo.invalid` ("Ace Demo"), made
 and kept in order by the site's development-only command `python manage.py tutorial_account` (it refuses to run unless
 `MODE=dev`). The account is an ordinary user, not staff or superuser, so the videos show an almost empty account: it is in
-the `ContestCreator` group (create routes and contests, as after "upgrade to organizer"), has a validated profile, and has
-personal grants for the legacy and CIMA task types. The command also prints a fresh login session; the tool turns it into
+the `ContestCreator` group (create routes and contests, as after "upgrade to organizer"), has a validated profile with a generated
+profile picture (a pilot with goggles in the brand colours, drawn in code and saved through the site's media storage, so the top bar
+shows it instead of the first letter of the e-mail address), and has personal grants for the legacy and CIMA task types. The command also prints a fresh login session; the tool turns it into
 `.auth/state.json` (cookies only) when that file is missing or the site no longer accepts it, and prints one line saying
 so. Who it logged in as is kept beside it (`.auth/account.json`), so that scripts can say `account.email` (see "The site's own commands"). A login that still works is never replaced. If Traccar is misconfigured on your machine the profile (Person) cannot be
 created: the account and its login still work, and the command says so.
@@ -146,6 +147,7 @@ refers to steps by these names.
 | Helper | What |
 |---|---|
 | `backend(command, args, { timeoutMs })` | runs `python manage.py <command> <args>` on the site, waits, and returns what it printed: the parsed JSON for a command run with `--json`, else the text. The prefix is `TUTORIAL_BACKEND_COMMAND` in `.env` (default `docker exec tracker_daphne python manage.py`). Arguments are passed as they are, spaces included. It really runs in `check` too, since later steps depend on what it made. A failing command stops the script with what it said. A command that takes a while (some ten seconds per pilot for `tutorial_flights`) belongs between `startHidden()` and `endHidden()`. |
+| `flightOrder(taskId, contestantId, { saveTo, regenerate, timeoutMs })` | asks the site to generate the flight order of one contestant of a task the script has made (unless it is complete already; `regenerate: true` makes it again), waits for the worker (10 to 20 s: put it between `startHidden()` and `endHidden()`) and returns the path `showPdf` takes. It stops the script with the site's message when the generation fails, and after three minutes (`timeoutMs`) when it never finishes, usually because no Celery worker is running. `saveTo: "out/findings/fo.pdf"` also saves the PDF there (relative to `tutorials/`), to run `npm run pdf-grid` on it. It really runs in `check` too |
 | `account.email`, `account.displayName` | the account the tool is logged in as, so no script types an e-mail address: `["--owner", account.email]`. The automatic login saves it beside the session (`.auth/account.json`); after a login by hand set `TUTORIAL_ACCOUNT_EMAIL` in `.env` |
 
 For a task the tutorial has just made, `tutorial_flights` adds fictional pilots with generated, scored flights, so the live map
@@ -156,13 +158,32 @@ await startHidden();
 const flown = await backend("tutorial_flights", ["--owner", account.email, "--task", "My task", "--contest", "Starmoen Training Day", "--flights", "2", "--json"]);
 await endHidden();
 await page.goto(flown.replay_path + "&speed=8");        // the live map in replay, from the first take-off
-// flown.contestants[0].flight_order_path: where its flight order is downloaded once generated (see task2.a5.ts)
+// flown.contestants[0].flight_order_path: where its flight order is downloaded once generated: `await flightOrder(flown.task.id, flown.contestants[0].id)` generates it and returns that path
 ```
 
 It works for any task type the synthetic flight generator supports, replaces the pilots it made for that task when run again
 (and removes those of deleted tasks), and touches nothing it did not make: see `python manage.py tutorial_flights --help`
 and `display/services/tutorial_flights.py`. Its flights are in the past, from 15 minutes after the task's start: make the task
 start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does).
+
+- **Names and pictures.** The pilots are playful, obviously made-up characters ("Ace Demo" first, who is the account's own name,
+  then "Chuck the Pilot", "Wanda Windsock", "Captain Crosswind", ...: `PILOT_NAMES` in `display/services/tutorial_seed.py`, at most
+  18 characters so that the map label and the side panel do not cut them) and each has a generated profile picture (a pilot with
+  goggles, a colour of their own), which the live map's follow bar shows for the followed contestant. The commands recognise their
+  own objects by e-mail address (`@demo.invalid`) and aeroplane registration, never by name.
+- **A busy field.** `--spacing-seconds MIN[-MAX]` (both commands) sets the seconds between take-offs (default 3, 4 or 5 minutes; at
+  least 5, below which the aircraft lie on top of each other on the map). Close take-offs (`"30-60"`) put most of the field in the
+  air from early in the replay. The `--json` result has `busy_window` (`start`, `end` as UTC times, `seconds`, `airborne`: from the
+  take-off of the next-to-last pilot to the landing of the first) and `replay_path_busy`, the replay address with `&time=<start>`:
+  the live map reads `?time=<ISO time>` as where the replay clock starts (and `&speed=<whole number>`), so
+  `await page.goto(flown.replay_path_busy + "&speed=8")` begins with the field in the air. `busy_window` is `null` when the
+  take-offs are so far apart that the first pilot has landed before most have started.
+- **Imperfect flights.** `--recipe` gives errors by task family, the same ones the website's test flights offer
+  (`display/services/test_flights.py`): late or early at the gates with a time, a missed gate or a declared point not flown
+  (gate-timed, contract 2.A3, the hunts 2.A6 and 2.B2), a radius that varies or a circle beside the centre (2.A7), a short airborne
+  time or a landing outside the area (2.B3), gates left out (poker run). The `deviations` of each contestant in the JSON say what
+  was done. The landing task has no errors to choose. Where scores are relative (everything but the precision tasks) the
+  best pilot has 1000 and the others follow.
 
 **PDFs** (the headless browser has no PDF viewer; `showPdf` draws the pages with pdf.js)
 
@@ -342,12 +363,18 @@ export default defineAd({
       },
     },
     { kind: "text", lines: ["Scored as", "they land."], sub: "Live results for air sports", seconds: 2.2 },
-    { kind: "end", line: "Watch your next contest live.", sub: "app.airsports.no" },  // wordmark, line, small line
+    { kind: "end", line: "Watch your next contest live." },  // wordmark, line, and airsports.no (brand.site) under it
   ],
   // music: false | "brand/music/<file>.mp3" (the brand's track at full level, faded in and out by default)
   // transitionMs: 280 (a scene's transition: "cut" instead of the default "fade" makes a hard cut into it)
 });
 ```
+
+**Every video points to airsports.** The closing (`end`) scene shows the web address `brand.site` from
+`src/remotion/brand.ts` (`airsports.no`, the public site with the documentation and tutorials, rather than
+`app.airsports.no`, the application) under its line, and the end screen of a tutorial builds its links from the same
+constant. Give the scene a `sub` only to point somewhere else (`sub: "airsports.no/tutorials"`). `npm run ad -- <name>
+--check` warns when an ad has no `end` scene, or when it is not the last.
 
 A clip uses the recording's dead-time cutting, so a stretch given by chapter or steps is as long as it is in the
 tutorial video (without the narration); the click holds, cursor, ripples and highlights are kept, the header, chapter
@@ -388,7 +415,7 @@ npm run ad -- <name> [--shape vertical|square|wide|all] [--draft] [--check]
 ```
 
 Renders `out/ads/<name>-<shape>.mp4` (all three by default; `--draft` is half resolution). `--check` renders nothing and
-reports: the recordings exist, every chapter, step or time resolves, the length of each scene and of the ad (a warning above
+reports: the recordings exist, a closing scene is there, every chapter, step or time resolves, the length of each scene and of the ad (a warning above
 30 s), text that needs more than two lines at its size, music missing, a clip without a focus where the page's proportions
 differ from the shape's. Preview in `npm run studio`: the compositions are named `Ad-<name>-<shape>`.
 

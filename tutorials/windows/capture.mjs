@@ -14,6 +14,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { account, backend } from "./backend.mjs";
+import { flightOrder } from "./flightorder.mjs";
 
 // window.playwright (the locator generator) is only there in this debug mode, which Playwright reads when it loads
 process.env.PWDEBUG = "console";
@@ -1024,6 +1025,8 @@ export function replayHelpers(page) {
     pdfRegion: async () => page.locator("body"),
     // Really run, also here: what a step makes is what the steps after it use
     backend,
+    // Also really run: generating the flight order is what a later showPdf of a task made by the script needs
+    flightOrder: (taskId, contestantId, options) => flightOrder(page, taskId, contestantId, options),
     // Read when used (an object with getters: it is copied by reference into globals and spreads)
     account: {
       get email() {

@@ -24,7 +24,11 @@ tutorial-team-<owner id>-N@demo.invalid with their teams and aeroplanes LN-DM<id
 Each owner has a set of their own. Contest names are unique: when a name is taken by a contest this command did not make
 for the owner, theirs is called "<name> (<e-mail>)"; when that is taken as well, nothing is changed. The names can be
 chosen with --tutorial-contest-name and --demo-contest-name. --json prints only a JSON object (ids, names, live map and
-replay paths, contestants with scores).
+replay paths, `busy_window` (the time in which most of the field is airborne together) and `replay_path_busy` (the replay
+address that starts there), contestants with scores).
+
+--spacing-seconds MIN[-MAX] sets the seconds between take-offs (default 3, 4 or 5 minutes; at least 5): close take-offs put most of
+the field in the air together early in the replay. The pilots are given generated profile pictures.
 
 The flights are made from --seed (see display/services/tutorial_seed.py for the recipe) and are placed in the past: on
 --date (default today, Europe/Oslo) from 10:00, or the day before when they would not be over yet.
@@ -49,6 +53,11 @@ class Command(BaseCommand):
         parser.add_argument("--reset", action="store_true", help="Remove what an earlier run made first, and make it again.")
         parser.add_argument("--flights", type=int, default=tutorial_seed.DEFAULT_FLIGHTS, help="Pilots in the demonstration task.")
         parser.add_argument("--seed", type=int, default=tutorial_seed.DEFAULT_SEED, help="Decides who flies how.")
+        parser.add_argument(
+            "--spacing-seconds",
+            metavar="MIN[-MAX]",
+            help="Seconds between one take-off and the next, a number or a range such as 30-60 (at least 5). Default: 3, 4 or 5 minutes.",
+        )
         parser.add_argument("--tutorial-contest-name", default=tutorial_seed.TUTORIAL_CONTEST_NAME)
         parser.add_argument("--demo-contest-name", default=tutorial_seed.DEMO_CONTEST_NAME)
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
@@ -70,6 +79,7 @@ class Command(BaseCommand):
             result = tutorial_seed.seed(
                 options["owner"], reset=options["reset"], flights=options["flights"], seed=options["seed"], day=day,
                 tutorial_name=options["tutorial_contest_name"], demo_name=options["demo_contest_name"],
+                spacing=tutorial_seed.parse_spacing(options["spacing_seconds"]),
             )
         except tutorial_seed.SeedError as error:
             raise CommandError(str(error)) from error
@@ -95,6 +105,11 @@ class Command(BaseCommand):
             write(f"Demonstration task: {task.name!r}, id {task.pk}, flights on {result.flight_day}")
             write(f"Live map: {result.live_map_path}")
             write(f"Replay: {result.replay_path}   (add &speed=8 for a faster replay, &contestant=<id> for one flight)")
+            if result.busy:
+                write(
+                    f"Busy from {result.busy['start']} to {result.busy['end']} ({result.busy['seconds']} s with "
+                    f"{result.busy['airborne']} of {result.busy['pilots']} pilots airborne): {result.replay_path_busy}"
+                )
             ranked = sorted(
                 result.flights,
                 key=lambda flight: (flight.score is None, flight.score if task.scorecard.score_sorting_direction == "asc" else -(flight.score or 0)),

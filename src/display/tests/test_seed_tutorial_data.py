@@ -9,9 +9,11 @@ quick. Traccar is mocked as in test_test_flights.
 import datetime
 import io
 import json
+import tempfile
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
+from django.core.files.storage import FileSystemStorage
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TransactionTestCase, override_settings
@@ -154,7 +156,7 @@ class Seeded(TransactionTestCase):
         self.assertEqual(takeoffs, sorted(takeoffs))
         gaps = {(b - a).total_seconds() / 60 for a, b in zip(takeoffs, takeoffs[1:])}
         self.assertTrue(gaps <= {3.0, 4.0, 5.0}, gaps)
-        self.assertEqual(Person.objects.filter(first_name="Alex", last_name="Demo").count(), 1)
+        self.assertEqual(Person.objects.filter(first_name="Ace", last_name="Demo").count(), 1)
 
     def check_scores(self):
         tracks = {c.pk: ContestantTrack.objects.get(contestant=c) for c in self.task.contestant_set.all()}
@@ -178,7 +180,7 @@ class Seeded(TransactionTestCase):
         self.assertIn(tutorial_seed.DEMO_CONTEST_NAME, self.output)
         self.assertIn(f"/competition-map/{self.demo.pk}/{self.task.pk}", self.output)
         self.assertIn("mode=playback&autoplay=true", self.output)
-        self.assertIn("Alex Demo", self.output)
+        self.assertIn("Ace Demo", self.output)
 
     def check_replay_endpoints(self):
         client = APIClient()
@@ -376,7 +378,7 @@ class Surroundings(TransactionTestCase):
         self.assertEqual(data["live_map_path"], f"/competition-map/{demo.pk}/{task.pk}")
         self.assertEqual(data["replay_path"], f"/competition-map/{demo.pk}/{task.pk}?mode=playback&autoplay=true")
         (contestant,) = data["contestants"]
-        self.assertEqual(contestant["name"], "Alex Demo")
+        self.assertEqual(contestant["name"], "Ace Demo")
         self.assertEqual(contestant["score"], ContestantTrack.objects.get().score)
         self.assertEqual(task.editable_route.name, "Starmoen Open route")
         # a reset finds its own contests whatever their names
@@ -446,3 +448,72 @@ class Surroundings(TransactionTestCase):
         self.assertEqual(roles.count(tutorial_seed.ROLE_WIDE_TURN), 1)
         speeds = {plan.air_speed for plan in tutorial_seed.make_plans(10, 1)}
         self.assertTrue(all(70 <= speed <= 110 for speed in speeds))
+
+    def test_the_fictional_names_have_flair_and_fit_a_label(self):
+        pilots, teams = tutorial_seed.PILOT_NAMES, tutorial_seed.TEAM_NAMES
+        self.assertGreaterEqual(len(pilots), 20)
+        self.assertGreaterEqual(len(pilots), tutorial_seed.MAXIMUM_FLIGHTS, "nobody falls back to 'Pilot 31 Demo'")
+        self.assertEqual(pilots[0], ("Ace", "Demo"), "the tutorial account's own name comes first")
+        labels = [f"{first} {last}" for first, last in pilots + teams]
+        self.assertEqual(len(set(labels)), len(labels))
+        self.assertTrue(all(len(label) <= 18 for label in labels), [label for label in labels if len(label) > 18])
+        self.assertFalse([label for label in labels if "Sample" in label or "Placeholder" in label or "Dummy" in label])
+
+    def test_the_spacing_of_the_take_offs_can_be_chosen_without_changing_who_flies_how(self):
+        default = tutorial_seed.make_plans(10, 1)
+        close = tutorial_seed.make_plans(10, 1, spacing=(20, 40))
+        self.assertEqual(
+            [(plan.role, plan.air_speed, plan.deviations) for plan in default],
+            [(plan.role, plan.air_speed, plan.deviations) for plan in close],
+        )
+
+        def gaps(plans):
+            return [b.seconds_after_first - a.seconds_after_first for a, b in zip(plans, plans[1:])]
+
+        self.assertTrue(set(gaps(default)) <= {180, 240, 300}, gaps(default))
+        self.assertTrue(all(20 <= gap <= 40 for gap in gaps(close)), gaps(close))
+        self.assertEqual(tutorial_seed.make_plans(10, 1, spacing=(20, 40))[3].seconds_after_first, close[3].seconds_after_first)
+        self.assertEqual(close[0].seconds_after_first, 0)
+
+    def test_the_spacing_option_is_checked(self):
+        self.assertIsNone(tutorial_seed.parse_spacing(None))
+        self.assertEqual(tutorial_seed.parse_spacing("45"), (45, 45))
+        self.assertEqual(tutorial_seed.parse_spacing(" 30 - 60 "), (30, 60))
+        for bad in ("abc", "60-30", "4", "30-5000", "-5", "1.5"):
+            with self.assertRaises(tutorial_seed.SeedError, msg=bad):
+                tutorial_seed.parse_spacing(bad)
+        with self.assertRaisesMessage(CommandError, "--spacing-seconds"):
+            run(flights=1, spacing_seconds="fast")
+
+    def test_close_take_offs_put_the_field_in_the_air_together_and_the_pilots_have_pictures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            storage = FileSystemStorage(location=folder, base_url="/media/")
+            with patch("display.services.tutorial_avatar.default_storage", storage):
+                data = json.loads(run(flights=3, spacing_seconds="20-40", json=True))
+                files = storage.listdir("tutorial-avatars")[1]
+            persons = Person.objects.filter(email__startswith="demo-pilot-").order_by("email")
+            self.assertEqual(len(files), 3, files)
+            self.assertTrue(all(person.picture.name.startswith("tutorial-avatars/") for person in persons))
+            self.assertEqual(len({person.picture.name for person in persons}), 3)
+        contestants = list(Contestant.objects.order_by("contestant_number"))
+        gaps = [(b.takeoff_time - a.takeoff_time).total_seconds() for a, b in zip(contestants, contestants[1:])]
+        self.assertTrue(all(20 <= gap <= 40 for gap in gaps), gaps)
+        # Most of the field (two of three) is airborne from the take-off of the second to the landing of the first
+        window = data["busy_window"]
+        spans = sorted(
+            (
+                ContestantReceivedPosition.objects.filter(contestant=contestant).order_by("time").first().time,
+                ContestantReceivedPosition.objects.filter(contestant=contestant).order_by("time").last().time,
+            )
+            for contestant in contestants
+        )
+        self.assertEqual(window["airborne"], 2)
+        self.assertEqual(window["pilots"], 3)
+        self.assertEqual(
+            datetime.datetime.fromisoformat(window["start"].replace("Z", "+00:00")), spans[1][0]
+        )
+        self.assertEqual(
+            datetime.datetime.fromisoformat(window["end"].replace("Z", "+00:00")), min(end for _, end in spans)
+        )
+        self.assertGreater(window["seconds"], 600)
+        self.assertEqual(data["replay_path_busy"], f"{data['replay_path']}&time={window['start']}")

@@ -1,10 +1,12 @@
 import datetime
 import json
+import tempfile
 from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
+from django.core.files.storage import FileSystemStorage
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
@@ -53,7 +55,29 @@ class TestTutorialAccount(TestCase):
         self.assertEqual(Person.objects.filter(email=EMAIL).count(), 1)
         self.assertNotEqual(first["sessionCookie"]["value"], second["sessionCookie"]["value"])
         self.assertEqual(first["email"], EMAIL)
-        self.assertEqual(first["displayName"], "Alex Demo")
+        self.assertEqual(first["displayName"], "Ace Demo")
+
+    def test_the_account_gets_a_generated_picture_that_the_top_bar_shows(self):
+        # The picture is saved through the model's storage, here a temporary folder instead of the media folder
+        with tempfile.TemporaryDirectory() as folder:
+            storage = FileSystemStorage(location=folder, base_url="/media/")
+            with patch("display.services.tutorial_avatar.default_storage", storage):
+                out, _ = run_command()
+                run_command()  # again: the same file, not a second one beside it
+                person = Person.objects.get(email=EMAIL)
+                self.assertEqual(person.picture.name, "tutorial-avatars/tutorial-account.png")
+                self.assertEqual(storage.listdir("tutorial-avatars")[1], ["tutorial-account.png"])
+                with storage.open(person.picture.name) as picture:
+                    self.assertEqual(picture.read(8), b"\x89PNG\r\n\x1a\n")
+                self.assertIn("picture /media/tutorial-avatars/tutorial-account.png", out)
+                # What the navbar reads (display.context_processors.user_profile) and the page it is drawn in
+                data = run_json()
+                self.client.cookies[data["sessionCookie"]["name"]] = data["sessionCookie"]["value"]
+                page = self.client.get("/")
+                self.assertEqual(
+                    page.context["user_profile_picture_url"], "/media/tutorial-avatars/tutorial-account.png"
+                )
+                self.assertContains(page, 'src="/media/tutorial-avatars/tutorial-account.png"')
 
     def test_account_is_ordinary_with_a_complete_profile(self):
         run_command()
@@ -65,7 +89,7 @@ class TestTutorialAccount(TestCase):
         person = Person.objects.get(email=EMAIL)
         self.assertTrue(person.validated)
         self.assertFalse(person.is_test_flight_person)
-        self.assertEqual((person.first_name, person.last_name), ("Alex", "Demo"))
+        self.assertEqual((person.first_name, person.last_name), ("Ace", "Demo"))
 
     def test_repairs_an_account_that_was_changed(self):
         run_command()
@@ -126,7 +150,7 @@ class TestTutorialAccount(TestCase):
         self.assertIn("NO tracking devices", err)
         person = Person.objects.get(email=EMAIL)
         self.assertTrue(person.validated)
-        self.assertEqual((person.first_name, person.last_name), ("Alex", "Demo"))
+        self.assertEqual((person.first_name, person.last_name), ("Ace", "Demo"))
         self.assertFalse(person.is_test_flight_person)
         self.assertEqual(get_user_model().objects.get(email=EMAIL).person, person)
         self.client.cookies[data["sessionCookie"]["name"]] = data["sessionCookie"]["value"]

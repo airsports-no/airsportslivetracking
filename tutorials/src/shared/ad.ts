@@ -1,4 +1,5 @@
 import { computeEdit, stepAnchor, type Edit } from "./edit";
+import { brand } from "../remotion/brand";
 import type { Timeline } from "./timeline";
 
 // Advertisements: short music-led videos (15 to 30 s) for social media, made from the recordings (npm run record) of
@@ -69,7 +70,8 @@ export type EndScene = {
   kind: "end";
   // The closing line
   line: string;
-  // A small line such as the web address
+  // The small line under it. Every ad points to airsports: without this it is the web address of brand.site
+  // (airsports.no); give a text to say something else (a campaign page, "airsports.no/tutorials")
   sub?: string;
   seconds?: number;
   transition?: "fade" | "cut";
@@ -86,6 +88,9 @@ export type Ad = {
 };
 
 export const defineAd = (ad: Ad) => ad;
+
+// The small line of a closing card: the ad's own, else the brand's web address
+export const endSub = (scene: EndScene) => scene.sub ?? brand.site;
 
 // The recordings a clip uses in a shape
 export const clipRecording = (scene: ClipScene, shape: AdShape) => scene.recordingFor?.[shape] ?? scene.recording;
@@ -222,6 +227,11 @@ export function resolveAd(ad: Ad, timelines: Record<string, Timeline | undefined
     return edit;
   };
   if (ad.scenes.length === 0) errors.push("The ad has no scenes");
+  if (!ad.scenes.some((scene) => scene.kind === "end")) {
+    warnings.push(`The ad has no closing ("end") scene, so nothing in it points to ${brand.site}: add { kind: "end", line: "..." }`);
+  } else if (ad.scenes[ad.scenes.length - 1].kind !== "end") {
+    warnings.push(`The closing ("end") scene is not the last: the ad should end on the card that points to ${brand.site}`);
+  }
   const scenes = ad.scenes.map((scene, index): ResolvedScene => {
     const where = `Scene ${index + 1} (${scene.kind})`;
     const transition = index === 0 ? "cut" : (scene.transition ?? "fade");
@@ -289,7 +299,7 @@ export function shapeWarnings(ad: Ad, shape: AdShape, timelines: Record<string, 
       if (scene.sub) check(index, "sub-line", scene.sub, layout.sub);
     } else if (scene.kind === "end") {
       check(index, "line", scene.line, layout.line);
-      if (scene.sub) check(index, "sub-line", scene.sub, layout.sub);
+      check(index, "sub-line", endSub(scene), layout.sub);
     } else {
       const text = typeof scene.text === "string" ? scene.text : scene.text?.text;
       if (text) check(index, "text", text, layout.line);

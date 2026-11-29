@@ -48,6 +48,7 @@ export default defineAd({
       },
     },
     { kind: "text", lines: ["Scored as", "they land."], seconds: 2.2, sub: "Live results for air sports" },
-    { kind: "end", line: "Watch your next contest live.", sub: "app.airsports.no", seconds: 3.2 },
+    // The closing card shows airsports.no (brand.site) under the line unless it is given a `sub` of its own
+    { kind: "end", line: "Watch your next contest live.", seconds: 3.2 },
   ],
 });

@@ -4,6 +4,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from display.services import tutorial_flights
+from display.services.tutorial_seed import SeedError, parse_spacing
 
 HELP = """Add fictional pilots with generated, scored flights to a navigation task that already exists.
 
@@ -21,8 +22,13 @@ persons of deleted tasks that it made earlier are removed too. See display/servi
 
 Recipes (--recipe): clean (no errors, or a second or two), typical (timing errors of 3 to 9 seconds at three or four gates),
 mixed (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the rest typical).
---json prints only a JSON object (ids and names of the contest and the task, the live map path, the replay path, the contestants with
-ids, scores and flight order download paths).
+--spacing-seconds MIN[-MAX] sets the seconds between take-offs (default 3, 4 or 5 minutes; at least 5: closer and the aircraft lie on
+top of each other on the map). The errors depend on the task type: late or early at gates, a missed gate or a declared point not
+flown (gate-timed, contract and hunts), a circle's radius or centre, a short flight or a landing outside the area (duration), gates
+left out (poker run); see display/services/tutorial_flights.py.
+--json prints only a JSON object (ids and names of the contest and the task, the live map path, the replay path, `busy_window`: the
+time in which most of the field is airborne together, with `replay_path_busy`, the replay address that starts there, the
+contestants with ids, scores and flight order download paths).
 
 Example: python manage.py tutorial_flights --owner tutorials@demo.invalid --task "Task 2.A5 Unknown legs" --flights 2 --json
 """
@@ -50,6 +56,12 @@ class Command(BaseCommand):
         parser.add_argument("--flights", type=int, default=tutorial_flights.DEFAULT_FLIGHTS, help="Number of pilots.")
         parser.add_argument("--seed", type=int, default=tutorial_flights.DEFAULT_SEED, help="Decides who flies how.")
         parser.add_argument("--recipe", choices=tutorial_flights.RECIPES, default=tutorial_flights.RECIPE_MIXED)
+        parser.add_argument(
+            "--spacing-seconds",
+            metavar="MIN[-MAX]",
+            help="Seconds between one take-off and the next, a number or a range such as 30-60 (at least 5): a close spacing "
+            "puts most of the field in the air together early in the replay. Default: 3, 4 or 5 minutes.",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -60,6 +72,7 @@ class Command(BaseCommand):
                 "changes the access enforcement mode of its process. Nothing was changed."
             )
         try:
+            spacing = parse_spacing(options["spacing_seconds"])
             result = tutorial_flights.add_flights(
                 options["owner"],
                 options["task"],
@@ -68,8 +81,9 @@ class Command(BaseCommand):
                 seed=options["seed"],
                 recipe=options["recipe"],
                 remove_only=options["remove"],
+                spacing=spacing,
             )
-        except tutorial_flights.FlightsError as error:
+        except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error
         if options["json"]:
             self.stdout.write(json.dumps(result.as_dict(), indent=2))
@@ -90,6 +104,13 @@ class Command(BaseCommand):
             return
         write(f"Live map: {result.live_map_path}")
         write(f"Replay: {result.replay_path}   (add &speed=8 for a faster replay, &contestant=<id> for one flight)")
+        if result.busy:
+            write(
+                f"Busy from {result.busy['start']} to {result.busy['end']} ({result.busy['seconds']} s with "
+                f"{result.busy['airborne']} of {result.busy['pilots']} pilots airborne): {result.replay_path_busy}"
+            )
+        else:
+            write("Busy window: none (the first pilot has landed before most of the others have taken off)")
         write(f"Flights on {result.flight_day}, recipe {result.recipe}:")
         for flight in result.flights:
             score = "not scored" if flight.score is None else f"{flight.score:g}"

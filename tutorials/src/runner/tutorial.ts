@@ -87,6 +87,16 @@ export type TutorialContext = {
   // check as well as in record: later steps depend on what it made. A command that takes a while belongs between
   // startHidden() and endHidden(). A failing command stops the script with what it said.
   backend(command: string, args?: string[], options?: { timeoutMs?: number }): Promise<any>;
+  // The flight order of a contestant of a task the script has just made: asks the site to generate it unless it is
+  // complete already, waits for it (ten to twenty seconds: do it between startHidden() and endHidden()), and returns the
+  // path showPdf takes. Fails with the site's message when the generation fails, and after three minutes (timeoutMs)
+  // when it does not finish (no Celery worker). saveTo also saves the PDF to that path (relative to tutorials/), for
+  // npm run pdf-grid; regenerate makes it again when it exists. Really runs in check as well as in record.
+  flightOrder(
+    taskId: number,
+    contestantId: number,
+    options?: { saveTo?: string; regenerate?: boolean; timeoutMs?: number },
+  ): Promise<string>;
   // The account the tool is logged in as (the tutorial account), so that no script types its e-mail address: pass
   // account.email as --owner. A login made by hand needs TUTORIAL_ACCOUNT_EMAIL.
   account: { readonly email: string; readonly displayName: string };
@@ -144,5 +154,6 @@ declare global {
   const day: TutorialContext["day"];
   const map: TutorialContext["map"];
   const backend: TutorialContext["backend"];
+  const flightOrder: TutorialContext["flightOrder"];
   const account: TutorialContext["account"];
 }

@@ -18,8 +18,16 @@ What is flown depends on the task type, as for the `synthetic_flight` command: a
 task type needs made for the pilot where it needs one (2.A1, 2.A2, 2.A3, 2.A6, 2.B2). The recipes are the errors of
 tutorial_seed's: `clean` (no errors for the first pilot, then a second or two), `typical` (timing errors of 3 to 9 seconds at three
 or four gates), `mixed` (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the
-rest typical). Errors need gates with a time: for a task type whose flight has none (a hunt, a circle, a landing, ...)
-every flight is the flight a perfect pilot would fly.
+rest typical).
+
+The errors are those of the task type's family, the ones `test_flights.available_errors` offers an organiser for it (and
+translated by the same code, `_translate_errors`), so that every family gets flights that go wrong in a way its scoring
+notices: gate-timed (as above, on the gates the route has), contract and hunts (late or early at the gates with a time, a missed
+gate, a declared point not flown), circle (a radius that varies, a circle flown beside the centre), duration (a short airborne
+time, a landing outside the area), poker run (gates left out, whose cards are not collected). `clean` is the perfect flight in
+all of them, `typical` a mild error or two, a "missed gate" a clear one, a "wide turn" the pilot's worst of the family. The
+landing task has no errors to choose, so its flights are all perfect. When the errors chosen cannot be flown on a route
+(the generator says so), the pilot gets the mild ones, then none, and the flight says so in its list of errors.
 """
 
 import datetime
@@ -30,14 +38,31 @@ from dataclasses import dataclass, field
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
 from display.models import Contest, MyUser, NavigationTask, Person, Team
 from display.services import tutorial_seed as seed_module
-from display.services.synthetic_flight import Deviation
-from display.services.synthetic_flight_choices import SyntheticFlightError, synthetic_flight_for
-from display.services.test_flights import _remove_results_of_team
+from display.services.synthetic_flight import Deviation, TimeOffset
+from display.services.synthetic_flight_choices import (
+    DEFAULT_CIRCLE_RADIUS_M,
+    SyntheticFlightError,
+    _default_airborne_minutes,
+    synthetic_flight_for,
+)
+from display.services.test_flights import (
+    CIRCLE_FAMILY,
+    CONTRACT,
+    DURATION_FAMILY,
+    GATE_TIMED,
+    HUNT,
+    POKER_FAMILY,
+    _remove_results_of_team,
+    _translate_errors,
+    error_family,
+    gate_names,
+)
 from display.services.tutorial_seed import (
     DEFAULT_SEED,
     EMAIL_DOMAIN,
@@ -45,14 +70,18 @@ from display.services.tutorial_seed import (
     MARGIN_BEFORE_NOW,
     MAXIMUM_FLIGHTS,
     ROLE_CLEAN,
+    ROLE_MISSED_GATE,
     ROLE_TYPICAL,
+    ROLE_WIDE_TURN,
     Plan,
     SeededFlight,
     SeedError,
+    busy_window,
     create_pilot_contestants,
     fly_and_score,
     make_plans,
     remove_person,
+    replay_path_at,
     role_deviations,
     seeding_environment,
 )
@@ -88,6 +117,7 @@ class FlightsResult:
     flight_day: Optional[datetime.date] = None
     seconds: float = 0.0
     scoring_seconds: float = 0.0
+    busy: Optional[dict] = None
 
     @property
     def live_map_path(self) -> str:
@@ -96,6 +126,11 @@ class FlightsResult:
     @property
     def replay_path(self) -> str:
         return f"{self.live_map_path}?mode=playback&autoplay=true"
+
+    @property
+    def replay_path_busy(self) -> Optional[str]:
+        """The replay address that starts where most of the field is airborne (busy_window), None when there is no such time."""
+        return replay_path_at(self.replay_path, self.busy)
 
     def as_dict(self) -> dict:
         """What a script needs: ids and names of the contest and the task, the live map and replay paths, and the contestants
@@ -107,6 +142,8 @@ class FlightsResult:
             "task": {"id": self.task.pk, "name": self.task.name},
             "live_map_path": self.live_map_path,
             "replay_path": self.replay_path,
+            "busy_window": self.busy,
+            "replay_path_busy": self.replay_path_busy,
             "flight_day": self.flight_day.isoformat() if self.flight_day else None,
             "contestants": [
                 {
@@ -182,7 +219,7 @@ def first_take_off(task: NavigationTask, plans: list[Plan], now: Optional[dateti
     )
     start = start.replace(second=0, microsecond=0)
     last = datetime.timedelta(
-        minutes=max(plan.minutes_after_first for plan in plans) + FINISHED_BY_MINUTES_AFTER_TAKE_OFF
+        seconds=max(plan.seconds_after_first for plan in plans), minutes=FINISHED_BY_MINUTES_AFTER_TAKE_OFF
     )
     days = 0
     while start - datetime.timedelta(days=days) + last + MARGIN_BEFORE_NOW > now:
@@ -191,17 +228,165 @@ def first_take_off(task: NavigationTask, plans: list[Plan], now: Optional[dateti
 
 
 def _gate_names(contestant) -> list[str]:
-    """The names of the gates the contestant's flight crosses at a time, in route order ([] when the task type has none)."""
-    clean = synthetic_flight_for(contestant, seed=0)
-    return list(clean.choices.get("gate_times", {}))
+    """The gates of the route that have a time, in route order: the named waypoints the organiser placed (what
+    test_flights.gate_names says an error can be put on), not the untimed points a curved leg is expanded into ("Curve 7.1")
+    and not the gates the route has no time for. [] when the task type has none."""
+    return gate_names(contestant.navigation_task, GATE_TIMED)["timed"]
+
+
+def _off(rng: random.Random, low: int, high: int) -> int:
+    """A number of seconds between [low] and [high], early or late."""
+    return rng.choice((-1, 1)) * rng.randint(low, high)
+
+
+def _offsets(rng: random.Random, gates: list[str], count: int, low: int, high: int, avoid=()) -> list[dict]:
+    """[count] errors of "late or early at a gate" (test_flights' `time_offset`) on different gates of [gates]."""
+    candidates = [gate for gate in gates if gate not in avoid]
+    chosen = rng.sample(candidates, min(count, len(candidates)))
+    return [{"key": "time_offset", "gate": gate, "seconds": _off(rng, low, high)} for gate in chosen]
+
+
+def family_errors(task, family: str, role: str, rng: random.Random, clean_seen: int, contestant=None) -> list[dict]:
+    """The errors of one flight of [role] for a task of a family other than the gate-timed one, as the dicts of
+    test_flights.available_errors (a `key` and the values of its parameters), so that what is chosen is what an organiser could
+    choose in the dialog, and `_translate_errors` checks and translates it. See the module text for what each family gets.
+    [clean_seen]: how many clean flights came before this one (the first of them is perfect)."""
+    names = gate_names(task, family)
+    perfect = role == ROLE_CLEAN and clean_seen == 0
+    if family in (CONTRACT, HUNT):
+        # SP is where the flight starts, not a gate to be early at: contract errors go on MP and FP
+        timed = names["timed"][1:] if family == CONTRACT else names["timed"]
+        points = names["points"]
+        if perfect:
+            return []
+        if role == ROLE_CLEAN:
+            return _offsets(rng, timed, 1, 1, 2)
+        if role == ROLE_TYPICAL:
+            return _offsets(rng, timed, rng.choice((1, 2)), 8, 30)
+        if role == ROLE_MISSED_GATE:
+            gate = rng.choice(timed)
+            return [{"key": "missed_gate", "gate": gate}] + _offsets(rng, timed, 1, 8, 20, avoid=(gate,))
+        # The worst: a declared point that is not flown (a catalogue point is only declared by some pilots), else wide of a gate
+        if points:
+            return [{"key": "skipped_point", "point": rng.choice(points)}] + _offsets(rng, timed, 1, 8, 20)
+        gate = rng.choice(timed)
+        return [{"key": "wide_of_gate", "gate": gate, "metres": 700}] + _offsets(rng, timed, 1, 8, 20, avoid=(gate,))
+    if family == CIRCLE_FAMILY:
+        radius = DEFAULT_CIRCLE_RADIUS_M
+        if perfect:
+            return []
+        if role == ROLE_CLEAN:
+            return [{"key": "radius_varies", "rmin_m": radius - 12, "rmax_m": radius + 12}]
+        if role == ROLE_TYPICAL:
+            return [
+                {
+                    "key": "radius_varies",
+                    "rmin_m": radius - rng.randint(30, 90),
+                    "rmax_m": radius + rng.randint(30, 90),
+                }
+            ]
+        if role == ROLE_MISSED_GATE:
+            return [{"key": "radius_varies", "rmin_m": radius * 0.6, "rmax_m": radius * 1.4}]
+        return [{"key": "circle_beside_centre", "metres": 1200}]
+    if family == DURATION_FAMILY:
+        minutes = _default_airborne_minutes(contestant) if contestant is not None else 10.0
+        if perfect:
+            return []
+        if role == ROLE_CLEAN:
+            return [{"key": "short_flight", "minutes": round(minutes * 0.97, 1)}]
+        if role == ROLE_TYPICAL:
+            return [{"key": "short_flight", "minutes": max(1.0, round(minutes * rng.uniform(0.6, 0.9), 1))}]
+        if role == ROLE_MISSED_GATE:
+            return [{"key": "landing_outside_area"}]
+        return [
+            {"key": "short_flight", "minutes": max(1.0, round(minutes * rng.uniform(0.35, 0.5), 1))},
+            {"key": "landing_outside_area"},
+        ]
+    if family == POKER_FAMILY:
+        gates = names["gates"]
+        if perfect or role == ROLE_CLEAN or len(gates) < 2:
+            return []
+        count = 2 if role in (ROLE_MISSED_GATE, ROLE_WIDE_TURN) and len(gates) >= 4 else 1
+        return [{"key": "skipped_gate", "gate": gate} for gate in rng.sample(gates, count)]
+    return []  # the landing task: nothing to choose
+
+
+DEVIATION_KEYS = ("time_offset", "missed_gate", "wide_of_gate", "skipped_point")
+
+
+def describe_error(error: dict) -> str:
+    """One error of family_errors in words, for the list of a flight's errors."""
+    key = error["key"]
+    if key == "time_offset":
+        return f"{error['gate']} {error['seconds']:+g} s"
+    if key == "missed_gate":
+        return f"{error['gate']} missed"
+    if key == "wide_of_gate":
+        return f"{error['gate']} {error['metres']:+g} m to the side"
+    if key == "skipped_point":
+        return f"{error['point']} skipped"
+    if key == "skipped_gate":
+        return f"{error['gate']} not flown"
+    if key == "radius_varies":
+        return f"radius {error['rmin_m']:g}-{error['rmax_m']:g} m"
+    if key == "circle_beside_centre":
+        return f"circle {error['metres']:g} m beside the centre"
+    if key == "short_flight":
+        return f"airborne {error['minutes']:g} min"
+    if key == "landing_outside_area":
+        return "lands outside the area"
+    return key
+
+
+def _fly_family(contestant, plan: Plan, seed: int, family: str, clean_seen: int):
+    """The flight of a pilot of a family other than the gate-timed one: the errors of family_errors, and when the generator
+    refuses them for this route, the mild ones (timing), and then none. The plan says what was flown."""
+    task = contestant.navigation_task
+    number = contestant.contestant_number
+    rng = random.Random(seed * 1000 + number)
+    errors = family_errors(task, family, plan.role, rng, clean_seen, contestant)
+    attempts = [errors]
+    mild = [error for error in errors if error["key"] == "time_offset"]
+    if mild != errors:
+        attempts.append(mild)
+    if errors:
+        attempts.append([])
+    last_error: Optional[Exception] = None
+    for attempt in attempts:
+        try:
+            options: dict = {"seed": seed + number}
+            chosen = None
+            if attempt:
+                chosen = _translate_errors(task, attempt)
+                options.update(chosen.options)
+                options.update(deviations=chosen.deviations, include_points=chosen.include_points)
+            flight = synthetic_flight_for(contestant, **options)
+        except (SyntheticFlightError, ValidationError) as error:
+            last_error = error
+            continue
+        plan.deviations = list(chosen.deviations) if chosen else []
+        # What the deviations list does not say (the others are described from the Deviation objects)
+        plan.extra = [describe_error(error) for error in attempt if error["key"] not in DEVIATION_KEYS]
+        if attempt != errors:
+            plan.extra.append(f"(the errors planned could not be flown on this route: {last_error})")
+        return flight
+    raise SyntheticFlightError(str(last_error))
 
 
 def make_flight(recipe_roles: dict[int, str]):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
-    gates the route has (not the demonstration route's). [recipe_roles]: the role each contestant number flies."""
+    gates the route has (not the demonstration route's), by the family of the task type (see the module text).
+    [recipe_roles]: the role each contestant number flies."""
+
+    first_clean = min((number for number, role in recipe_roles.items() if role == ROLE_CLEAN), default=None)
 
     def fly(contestant, plan: Plan, seed: int):
         number = contestant.contestant_number
+        # The first clean flight is the perfect one; the later clean ones are a second or two off
+        clean_seen = 0 if plan.role == ROLE_CLEAN and number == first_clean else 1
+        family = error_family(contestant.navigation_task)
+        if family != GATE_TIMED:
+            return _fly_family(contestant, plan, seed, family, clean_seen)
         names = _gate_names(contestant)
         deviations: list[Deviation] = []
         # SP is not the pilot's to be early at, and the last gate ends the flight: errors go on the gates between
@@ -211,13 +396,26 @@ def make_flight(recipe_roles: dict[int, str]):
             deviations = role_deviations(
                 rng,
                 plan.role,
-                clean_seen=0 if plan.role == ROLE_CLEAN and number == min(recipe_roles) else 1,
+                clean_seen=clean_seen,
                 timed=names[1:],
                 miss_candidates=inner,
                 wide_candidates=inner,
             )
-        plan.deviations = deviations
-        return synthetic_flight_for(contestant, seed=seed + number, deviations=deviations)
+        # What the route cannot take (a time offset that does not fit between the neighbouring gates, a leg that is too short)
+        # costs this pilot the errors, not the whole command: first the same gates a few seconds off, then none
+        mild = [TimeOffset(d.gate, max(-3, min(3, d.seconds))) for d in deviations if isinstance(d, TimeOffset)]
+        error = None
+        for attempt in (deviations, mild, []):
+            try:
+                flight = synthetic_flight_for(contestant, seed=seed + number, deviations=attempt)
+            except SyntheticFlightError as failure:
+                error = failure
+                continue
+            plan.deviations = list(attempt)
+            if attempt != deviations:
+                plan.extra = [f"(the errors planned did not fit this route: {error})"]
+            return flight
+        raise error
 
     return fly
 
@@ -231,6 +429,7 @@ def add_flights(
     seed: int = DEFAULT_SEED,
     recipe: str = RECIPE_MIXED,
     remove_only: bool = False,
+    spacing: Optional[tuple[int, int]] = None,
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). See the module text."""
@@ -256,7 +455,7 @@ def add_flights(
         if remove_only:
             result.seconds = time.monotonic() - started
             return result
-        plans = make_plans(flights, seed)
+        plans = make_plans(flights, seed, spacing)
         if recipe != RECIPE_MIXED:
             for plan in plans:
                 plan.role = ROLE_CLEAN if recipe == RECIPE_CLEAN else ROLE_TYPICAL
@@ -289,5 +488,6 @@ def add_flights(
         except Exception:
             remove_flights(owner, task)
             raise
+    result.busy = busy_window(result.flights)
     result.seconds = time.monotonic() - started
     return result

@@ -1,4 +1,3 @@
-import type { Page } from "playwright";
 import { defineTutorial } from "../src/runner/tutorial";
 
 const ROUTE = "Task 2.A3 Contract";
@@ -14,27 +13,6 @@ const C2 = [60.765, 11.215] as const;
 const C3 = [60.872, 11.36] as const;
 const C4 = [60.765, 11.355] as const;
 const C5 = [60.805, 11.285] as const;
-
-// Makes the flight order of one contestant the way the website does (the "generate" button posts to the same address) and
-// waits for the worker to finish it. Takes some ten to twenty seconds: hide it.
-async function generateFlightOrder(page: Page, taskId: number, contestantId: number) {
-  const csrf = (await page.context().cookies()).find((cookie) => cookie.name === "csrftoken")?.value ?? "";
-  const base = `/display/api/navigationtask/${taskId}`;
-  const posted = await page.request.post(`${base}/generateflightorders/?contestant_pks=${contestantId}`, {
-    headers: { "X-CSRFToken": csrf, Referer: page.url() },
-  });
-  if (!posted.ok()) throw new Error(`Could not ask for the flight order: ${posted.status()}`);
-  const deadline = Date.now() + 180_000;
-  while (Date.now() < deadline) {
-    const status = await (await page.request.get(`${base}/getflightordersstatus/`)).json();
-    if (status.generate_failed_flight_orders_map?.[contestantId]) {
-      throw new Error(`The flight order failed: ${status.generate_failed_flight_orders_map[contestantId]}`);
-    }
-    if (status.completed_flight_orders_map?.[contestantId] === true) return;
-    await page.waitForTimeout(2000);
-  }
-  throw new Error("The flight order was not ready after three minutes (is the Celery worker running?)");
-}
 
 export default defineTutorial({
   title: "Task 2.A3 Contract navigation with time controls",
@@ -119,10 +97,11 @@ export default defineTutorial({
     await page.waitForURL(/\/mission-dashboard\/\d+\/task\/\d+/);
 
     // Still hidden: two fictional pilots, flown and scored, and the real flight order of the first
+    // "clean": the pilot flies it perfectly, as the narration says of the flight (the default recipe gives errors in this task now)
     const flown = await backend("tutorial_flights", [
-      "--owner", account.email, "--task", ROUTE, "--contest", CONTEST, "--flights", "2", "--json",
+      "--owner", account.email, "--task", ROUTE, "--contest", CONTEST, "--flights", "2", "--recipe", "clean", "--json",
     ]);
-    await generateFlightOrder(page, flown.task.id, flown.contestants[0].id);
+    await flightOrder(flown.task.id, flown.contestants[0].id);
     await page.goto(`/mission-dashboard/${flown.contest.id}/task/${flown.task.id}`);
     await page.getByText("Contestants (2)").waitFor();
     await endHidden();
@@ -202,7 +181,7 @@ export default defineTutorial({
     await say("Select the pilot, and the declared route is drawn, with the time the pilot should be at each point.", {
       wait: false,
     });
-    await page.getByRole("list", { name: "Ranking" }).getByRole("button", { name: /Alex Demo/ }).click();
+    await page.getByRole("list", { name: "Ranking" }).getByRole("button", { name: flown.contestants[0].name }).click();
     await pause(6000);
     await say(
       "The log on the left lists the gates and the time error at each, in seconds. This pilot hit all three time gates exactly, and scores the full thousand.",
