@@ -86,6 +86,35 @@ the address the site's own button uses and polls until the contestant's order is
 - Labels on the map call hidden gates "Secret n"; the documentation says "hidden gate". Use the documentation's word in
   narration and expect the other on screen.
 
+## 2.A3 Contract navigation (checked 2026-11-29, making the 2.A3 tutorial)
+
+- Route: choose `getByRole('button', { name: /2\.A3 Contract navigation/ })`. The guide has two required steps: exactly
+  three route waypoints (the editor names them SP, MP, FP by order; the step ends by itself after the third click) and
+  the free catalogue turn points, placed with the "Catalogue" toolbar tool (it stays on; "Done, next step" in the banner
+  ends it). Catalogue points are named TP 1.. in click order. No hidden gates, no extension waypoints.
+- A route of SP (60.795, 11.14), MP (60.835, 11.285), FP (60.795, 11.43) and five catalogue points between 60.765 and
+  60.872 N, 11.19 and 11.36 E fits one screen at `map.view(60.8225, 11.2811, 12)` and saves cleanly. Task type option:
+  `{ name: "2.A3 Contract navigation with time controls", exact: true }`.
+- `tutorial_flights` makes the pilots' declarations for 2.A3 at random (which catalogue points, before or after MP, and
+  T): never name a point in the narration. Both pilots score 1000 (no errors are generated for this type).
+- The pilot's declaration page for a contestant is `/declaration/<contestant id>`; the tutorial account is the pilot
+  "Alex Demo" of the first contestant, so the page opens as it would for the pilot. Wait for
+  `getByRole('heading', { name: 'Your period T' })`. Cards are `<section>`s: `page.locator('section').filter({ has:
+  page.getByRole('heading', { name: 'Your turn points, in order' }) })`. "Add a point" opens the choice of points
+  (click it again to close it without declaring); nothing is saved until "Save declaration". The page is a phone page
+  in a desktop window: a narrow column in the middle.
+- Flight order PDF (4 pages): 1 briefing and rules, 2 start and finish photos, 3 table of declared points with gate
+  times (`pdfRegion(3, { x 0.04, y 0.03, width 0.66, height 0.17 })`), 4 map of the declared route (route within
+  y 0.30 to 0.66: `zoomPdf(4, { y: 0.295, height: 0.37, x: 0.035, width: 0.93 })`). The flight order of the first
+  contestant must be generated first (`generateFlightOrder` from task2.a5.ts) and the task page is a 2-contestant list
+  only after a reload.
+- Live map: with nobody selected only SP, MP and FP are drawn (short bars, no lines). Selecting the pilot (the ranking
+  rows are `getByRole('list', { name: 'Ranking' }).getByRole('button', { name: /Alex Demo/ })`; `getByText('Alex
+  Demo')` also matches hidden header text) draws the declared route with the planned times and opens the score log.
+  The flight 06:20 to 06:34 takes about 45 s at `&speed=20`.
+- Known faults seen: the flight order's rules text on page 1 shows raw LaTeX ("50\%", "90$^{\circ}$").
+  After "Create navigation task" the page is blank for a moment: hide it (`startHidden()` right after the click).
+
 ## How long things take (2026-11-29, this development machine)
 
 | Step | Time |
@@ -93,6 +122,6 @@ the address the site's own button uses and polls until the contestant's order is
 | `npm run check` of a full task-type tutorial | about 50 s |
 | `tutorial_flights`, two pilots | 12 to 17 s |
 | A real flight order | 15 to 20 s |
-| Recording a 4-minute tutorial | 3 to 4 min |
+| Recording a 4-minute tutorial | 3 to 4 min (6.5 min for 2.A3 with a 45 s flight and a flight order) |
 | Draft render of it | about 2.5 min |
 | Draft render of an 18 s ad, per shape | about 16 s |

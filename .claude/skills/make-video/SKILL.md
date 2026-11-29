@@ -49,10 +49,19 @@ hand: every recording then starts from the same state.
    long waits (backend commands, flight order generation, heavy page loads) inside hidden parts.
 4. **Develop with the fast replay**: `cd tutorials && npm run check -- <name>`. It runs the script without video and
    stops at the first failing step with a screenshot. Look at the screenshot before changing anything: most failures
-   are a window or banner covering the target, or two elements with the same name.
-5. **Make a draft**: `npm run make -- <name>` (record, voice, half-resolution render). After a change to a late
-   chapter, `npm run make -- <name> --from "<chapter>"` re-records only the tail.
-6. **Look at the result.** Extract a frame per chapter with ffmpeg and read the images. A script that replays is not a
+   are a window or banner covering the target, or two elements with the same name. `check` is also the quickest way
+   to SEE a page you do not know yet: put temporary `await page.screenshot({ path: "out/check/<what>.png" })` lines
+   in the script, run it, read the images, and remove the lines. That is faster than reading components for a page
+   you only need to look at (a declaration page, a task page, a flight order), and it shows the page as the tutorial
+   account really gets it.
+5. **Make a draft**: `npm run make -- <name>` (record, voice, half-resolution render). A full cycle of a task-type
+   tutorial with a flown task takes 10 to 15 minutes of machine time, so do not spend cycles one fault at a time:
+   review the whole draft (step 6), fix everything you found in one batch, then re-record. After a change to a late
+   chapter, `npm run make -- <name> --from "<chapter>"` re-records only the tail. The wording of a `say()` is frozen
+   in the recording: after changing it, re-record, or override the line's `text` in `scripts/<name>.timing.ts`;
+   `--no-record` alone keeps the old words.
+6. **Look at the result.** Extract several frames per chapter with ffmpeg, tile them into contact sheets (about 640
+   px per frame) and read the images. A script that replays is not a
    video that works: check that the right thing is on screen, readable, not covered by a caption or dialog, and that a
    "before/after" pair really differs. Fix and re-render until the frames are right.
 7. **Report** to the owner: the draft's path and length, the chapter list, what you could not check (you cannot hear
@@ -79,7 +88,23 @@ short `pause(600)` between a `say` and a following `startHidden()`, or the line 
 covers the bottom of the frame: follow a line about a map or a PDF with a pause so it is seen clean.
 
 **Hidden parts.** Page loads of heavy pages give a blank stretch; wrap the `goto` and the wait for the page in a hidden
-part. Everything a viewer does not need to watch (logging in, generating flights, waiting for a PDF) goes there too.
+part, and start one straight after clicking a button that loads a new page (creating a task shows a white page for a
+second). Everything a viewer does not need to watch (logging in, generating flights, waiting for a PDF) goes there
+too. Hidden parts do not nest: a second `startHidden()` inside one is accepted silently and cuts more than you meant.
+
+**Replay speed.** Pick the speed from the flight's length so that the part you narrate fits the lines: a 14-minute
+flight is 70 seconds at 12x and 42 at 20x. Say what is visible at that moment of the replay; a line about the finish
+spoken while the aircraft is still on the second leg reads as a mistake.
+
+**The tutorial account is also a pilot.** Fictional pilot number one of a flown task is "Alex Demo", the account the
+tool is logged in as, so the pilot's own pages (the declaration at `/declaration/<contestant id>`, "My flights") open
+as that pilot. Use this to show what a pilot sees. What the generator declares for a pilot is random per run: narrate
+it in general terms ("the points this pilot chose"), and check after the final recording that words and picture
+agree.
+
+**A flight order exists only after it is generated.** For a task the script has just created, generate it in a hidden
+part (see `generateFlightOrder` in `tutorials/scripts/task2.a5.ts`) before `showPdf`. To find the regions to zoom to,
+save one PDF from a `check` run and run `npm run pdf-grid` on it; layouts differ per task type.
 
 **Flights must be in the past.** A generated flight ahead of the clock cannot be scored. Give a task the script
 creates a start time early on the recording day (`day(0)` with an early hour); the flights command says in its notes
