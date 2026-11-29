@@ -102,3 +102,4 @@ console.log(`\nThe ${final ? "final" : "draft"} video: ${path.relative(process.c
 if (final) console.log(`With the stems and the DaVinci Resolve timeline beside it in ${path.relative(process.cwd(), OUT_DIR)}/ (${name}-picture.mp4, ${name}-voice.wav, ${name}-music.wav, ${name}-resolve.fcpxml).`);
 console.log(`Next: adjust the pacing and the lines in the timing editor: npm run timing -- ${name}`);
 console.log(`Then ${final ? "render again after changes" : "the full-quality video"}: npm run make -- ${name} --final --no-record`);
+console.log(`To have the draft listened to (watches and listens, sends it to an outside service, takes a few minutes): npm run review -- ${name}`);

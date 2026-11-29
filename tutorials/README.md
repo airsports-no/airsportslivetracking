@@ -94,6 +94,55 @@ The exit code is 1 if any script fails. A step that waits for something that nev
 It changes the site's data like a recording does: it creates the route or task the tutorial makes, after removing what
 the tutorial's `cleanUp` names. It says so when it starts. Run it against the local site only.
 
+## Listening to a draft
+
+```
+npm run review -- <name> [--final] [--from <seconds>] [--to <seconds>] [--model <id>] [--parallel <n>] [--keep]
+```
+
+An AI assistant that makes a draft can look at frames but cannot hear it. `review` has a reviewer that can: it sends the
+rendered video (`out/<name>.mp4`, or an advertisement `out/ads/<name>-<shape>.mp4`, or any path to an mp4) to Google's
+`agy` command line agent, which watches and listens to it. It checks:
+
+- what the voice really says against what the script says, line by line: heard as written, heard differently (with the
+  words that differ), or not heard. The comparison is made by the tool, not by the reviewer: it asks for a blind
+  transcript and compares it with the narration the render used (the recording's `say()` lines placed by the same edit as
+  the render, with the timing file's text changes and `pronunciations.json`'s spoken forms, checked against `<name>.srt`).
+  Case, punctuation, British/American spelling pairs (recognise/recognize) and numbers as digits or words do not count as
+  differences (`SPELLING_PAIRS` in `src/shared/review.ts`);
+- words, codes and names the reviewer finds pronounced wrongly ("2.A5", "SP", "NM"), and the accent of the voice
+  (against what the configured Kokoro voice should sound like);
+- whether the music makes the voice hard to follow;
+- where words and picture do not match (said before it happens, after it is gone, or never shown);
+- in an advertisement (no narration): that nothing is spoken.
+
+**It sends the video to an outside service.** The videos contain only fictional pilots and contests; the prompt holds
+nothing but the question, and the narration text is not sent at all (the reviewer transcribes blind). The reviewer
+runs with its sandbox option, without permission skipping, in a temporary folder that holds nothing but the piece of
+video. What it answers is treated as data and quoted in the report, never run. `npm run make` does not call it (it takes
+a few minutes and uses the service), but prints the command as its last line. `TUTORIAL_REVIEW=0` in `.env` switches the
+command off; `TUTORIAL_REVIEW_COMMAND` and `TUTORIAL_REVIEW_MODEL` choose another reviewer or model (see `.env.example`).
+If `agy` is not installed or not logged in it says so in one line (run `agy` once to log in).
+
+The video is cut into pieces of 50 seconds that overlap by 6 seconds (so a sentence at a cut is heard whole and counted
+once), re-encoded small (640 px, 10 frames a second; `--final`: 960 px), and the pieces are reviewed one after another
+(`--parallel 2` runs two at a time; it is not faster by much). Each answer is cached in `.cache/review/` by the hash of
+the piece, the question and the model, so a second run after a small change pays only for the pieces that changed.
+`--from`/`--to` review only that part. The exit code is 0 whenever the review ran; it is 2 when a piece could not be read
+(the report says which and keeps the others' results) and 1 when it could not start.
+
+The report is `out/<name>-review.md` (a summary with counts, then the findings in time order: the video time, what was
+expected, what was heard, and the script line to change, `scripts/<name>.ts:<line>` or the timing file; then every line's
+result and the whole transcript) and `out/<name>-review.json` (the same, structured). The summary is also printed.
+
+The default model is `gemini-4-carbon-low`: it transcribed as accurately as the medium one and answers a 50-second piece in about 20 seconds (the medium model took 2 to 7 minutes a piece and timed out). The service sometimes stalls on a piece and never answers; the tool gives up after 150 seconds and tries again (up to three times), so a review of a 5-minute video takes 2 to 17 minutes depending on the stalls. In a check of 11 reported words/picture mismatches against the frames, 10 were right and 1 was wrong (it called something "never shown" that was on the screen).
+
+Read it as a lead, not a verdict. Known weaknesses of the reviewer: it **cannot read small on-screen text** and invents
+labels (the prompt tells it not to; reports about small text are to be ignored); its times are rough, about 1 to 2 seconds, and times written inside its notes are seconds in the piece it was sent, not in the video (the finding's own time is the video's);
+"heard differently" is occasionally the reviewer mishearing, so listen to the moment before changing a line; a
+word-for-word transcript of a long piece can skip or merge a short sentence; and the words/picture mismatches and
+pronunciation reports are its opinion only, which is why they are marked as the reviewer's.
+
 ## Script reference
 
 A script is `export default defineTutorial({ ... run() { ... } })`. Inside `run()` everything below is available as a
@@ -472,6 +521,7 @@ Run in `tutorials/` as `npm run <command> -- <arguments>`.
 | `render -- <name> [--draft] [--clean-picture] [--no-captions]` | the video (and stems, subtitles, chapters, Resolve timeline) from the last recording |
 | `timing -- <name> [--port n]` | the timing editor, http://localhost:3100 |
 | `steps -- <name>` | list the steps with their names and video times |
+| `review -- <name> [--final] [--from <s>] [--to <s>] [--model <id>] [--parallel <n>] [--keep]` | an outside AI reviewer watches and listens to the draft and compares the voice with the script: `out/<name>-review.md` (see "Listening to a draft") |
 | `ad -- <name> [--shape vertical\|square\|wide\|all] [--draft] [--check]` | an advertisement from `ads/<name>.ts`, into `out/ads/` |
 | `studio` | Remotion Studio, http://localhost:3000 (tutorials and advertisements) |
 | `replace-chapter -- <name> "<title>"` | put a re-recorded chapter's clicks into the script |

@@ -67,8 +67,14 @@ hand: every recording then starts from the same state.
    px per frame) and read the images. A script that replays is not a
    video that works: check that the right thing is on screen, readable, not covered by a caption or dialog, and that a
    "before/after" pair really differs. Fix and re-render until the frames are right.
-7. **Report** to the owner: the draft's path and length, the chapter list, what you could not check (you cannot hear
-   the voice), and every place where the website misbehaved for you. Do not render `--final` until they have seen the
+7. **Have the draft listened to**: `npm run review -- <name>` (a few minutes; it sends the draft to an outside AI
+   reviewer that can hear it, which you cannot) and read `out/<name>-review.md`. It compares what the voice says with
+   the script lines and lists mispronounced codes, the voice's accent, music over the voice, and places where words
+   and picture do not match, each with a video time and the script line. Treat the mismatch reports as leads, not
+   verdicts: about one in ten is wrong, and its reading of small on-screen text is not to be trusted. Fix what is
+   real before reporting.
+8. **Report** to the owner: the draft's path and length, the chapter list, the listening review's summary and what you could
+   not check, and every place where the website misbehaved for you. Do not render `--final` until they have seen the
    draft.
 
 ## Things that decide whether the video is good
@@ -99,11 +105,18 @@ too. Hidden parts do not nest: a second `startHidden()` inside one is accepted s
 flight is 70 seconds at 12x and 42 at 20x. Say what is visible at that moment of the replay; a line about the finish
 spoken while the aircraft is still on the second leg reads as a mistake.
 
-**The tutorial account is also a pilot.** Fictional pilot number one of a flown task is "Ace Demo", the account the
-tool is logged in as, so the pilot's own pages (the declaration at `/declaration/<contestant id>`, "My flights") open
-as that pilot. Use this to show what a pilot sees. What the generator declares for a pilot is random per run: narrate
-it in general terms ("the points this pilot chose"), and check after the final recording that words and picture
-agree.
+**Showing what a pilot sees.** The fictional pilots that `tutorial_flights` adds to a task are separate people; the
+first of them only shares the account's name. Their pages (the declaration at `/declaration/<contestant id>`) open for
+the tutorial account because it is the task's organiser. To give the ACCOUNT ITSELF flights, so that "My flights" and
+the mobile app have content, use `tutorial_app_flights` (flown flights, and optionally one ahead or on now). What the
+generator declares for a pilot is random per run: narrate it in general terms ("the points this pilot chose"), and
+check after the final recording that words and picture agree.
+
+**The mobile app can be filmed.** `tutorials/app/record-app.mjs` boots an Android emulator, installs a debug build of
+the app from `~/dev/airsports_mobile` (branch `debug-local-server`), points it at the local site as the tutorial
+account, plays a GPS track into it and records named clips; `tutorials/app/README.md` has the commands. The app's own
+screens show the seeded data and real live scoring. Screens that open web pages still go to production: do not film
+them.
 
 **A flight order exists only after it is generated.** For a task the script has just created, generate it in a hidden
 part with `await flightOrder(taskId, contestantId)` (it returns the path `showPdf` takes) before `showPdf`. To find the
