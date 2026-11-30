@@ -43,7 +43,7 @@ export default defineAd({
       frame: "phone",
       from: 0,
       seconds: 4.464,
-      text: "Find a flight open today.",
+      text: "Contest or training\nat your local club.",
       taps: [
         { t: 0.89, x: 0.694, y: 0.486 },
         { t: 2.32, x: 0.3315, y: 0.2069 },
@@ -67,7 +67,7 @@ export default defineAd({
       frame: "phone",
       from: 0,
       seconds: 6.696,
-      text: "Register in the app.\nPick your time.",
+      text: "Sign up in the app.\nPick your time.",
       taps: [
         { t: 0.82, x: 0.2778, y: 0.5344 },
         { t: 3.86, x: 0.7454, y: 0.9271 },
