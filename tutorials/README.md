@@ -642,7 +642,7 @@ is the one WSL uses. The timing editor's "redo clicks" uses Windows PowerShell f
 | the map starts in the wrong place, or a map click lands wrong | `TUTORIAL_GEOLOCATION` in `.env` (used for both recordings); record the clicks with the current recorder so they are `map.click(...)` lines. `page.mouse...` steps elsewhere are page positions: they replay right only at the same page size |
 | Studio shows an old version | record again and reload; restart Studio if a new tutorial does not appear |
 | the voice says a word wrong | `pronunciations.json`, or rephrase (or `text` in the timing file) |
-| `render` says `public/` holds 9900 or more files, or Remotion says "Could not find composition" for a recorded tutorial | Remotion lists at most 10000 files of `public/` and every recorded frame is one: remove the `public/recordings/<name>/` of footage you can record again, or record the tutorial when the machine is idle (a loaded machine records more frames: 3400 against 2700 for 2.A5) |
+| `render` says the recording is 9900 or more files | Remotion lists at most 10000 files and every recorded frame is one. A render only counts its own tutorial's recording (it gets a public folder of its own under `.cache/render-public/`, with links), so this means one recording is too long: record it again when the machine is idle (a loaded machine records more frames), or split the tutorial |
 
 ## Commands
 

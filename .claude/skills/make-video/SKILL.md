@@ -205,7 +205,7 @@ frontend (a half-written change breaks pages mid-recording), and never run a bui
 something used to be built, or to test opening old data), look before the first run.
 
 **Record on a quiet machine.** Under load a recording captures many more frames and steps time out; `render` stops
-with a clear message when `public/` nears the renderer's 10,000-file limit. Do not record while other heavy jobs run,
+with a clear message when one recording nears the renderer's 10,000-file limit (other recordings do not count). Do not record while other heavy jobs run,
 and never two recordings at once.
 
 **Waiting for a long command.** Run `make` in the foreground and wait for it. If you must poll, look for its last

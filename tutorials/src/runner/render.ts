@@ -7,6 +7,7 @@ import { formatLint, lintEdit } from "../shared/lint";
 import { compositionId, INTRO_MS, OUTRO_MS, TRANSITION_MS } from "../shared/layout";
 import { brand } from "../remotion/brand";
 import { writeUploadFiles } from "./youtube-files";
+import { renderPublicDir } from "./public-dir";
 import { OUT_DIR, ROOT, tutorialName } from "./config";
 import { loadTiming, loadTimeline, narrate } from "./narrate";
 import { buildVoiceStemWav, writeResolveFcpxml } from "./resolve";
@@ -54,19 +55,20 @@ else {
   for (const line of formatLint(name, lint)) console.warn(line);
 }
 
-// Remotion lists at most 10000 files of public/ (getStaticFiles): past that, a recording's timeline.json can go missing and the render
-// fails with "Could not find composition". Every frame of every recording is a file.
+// Remotion lists at most 10000 files of its public folder (getStaticFiles), and every frame of every recording is a file: with all
+// recordings in public/ a render stops finding its own timeline.json after a handful of tutorials. So the render gets a public folder of
+// its own that holds only what this video uses, as links: the brand files, the media and this tutorial's recording.
+const publicDir = renderPublicDir(name);
 const countFiles = (directory: string): number =>
   readdirSync(directory, { withFileTypes: true }).reduce(
-    (sum, entry) => sum + (entry.isDirectory() ? countFiles(path.join(directory, entry.name)) : 1),
+    (sum, entry) => sum + (entry.isDirectory() || entry.isSymbolicLink() ? countFiles(path.join(directory, entry.name)) : 1),
     0,
   );
-const publicFiles = countFiles(path.join(ROOT, "public"));
+const publicFiles = countFiles(publicDir);
 if (publicFiles >= 9900) {
   console.error(
-    `public/ holds ${publicFiles} files and Remotion lists at most 10000 (every recorded frame is one): the render would not find ` +
-      "every recording. Delete recordings that are not needed (npm run cleanup does not: remove public/recordings/<name>/ of a " +
-      "tutorial or ad footage you can record again), or record the tutorial again when the machine is idle (a loaded machine records more frames).",
+    `The recording of ${name} with the brand and media files is ${publicFiles} files and Remotion lists at most 10000 (every recorded ` +
+      "frame is one). Record the tutorial again when the machine is idle (a loaded machine records more frames), or split it in two.",
   );
   process.exit(1);
 }
@@ -88,6 +90,7 @@ const run = (command: string, commandArgs: string[]) => {
 const renderArgs = [
   "remotion",
   "render",
+  `--public-dir=${publicDir}`,
   compositionId(name),
   video,
   "--image-format=jpeg",
@@ -107,6 +110,7 @@ if (!draft) {
     run("npx", [
       "remotion",
       "render",
+      `--public-dir=${publicDir}`,
       compositionId(name),
       picture,
       "--image-format=jpeg",
@@ -133,6 +137,7 @@ if (!draft) {
     run("npx", [
       "remotion",
       "render",
+      `--public-dir=${publicDir}`,
       compositionId(name),
       musicStem,
       "--codec=wav",

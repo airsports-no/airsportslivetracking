@@ -252,3 +252,17 @@ mechanism; what to know when writing:
   (`SMTPServerDisconnected` in the Celery log); nothing is sent, the order still shows "ready".
 - **Flight order of a booked flight**: take the PDF from `EmailMapLink.orders` (`manage.py shell`, `docker cp`); page 1 is the
   welcome page with the contest and task names, page 4 the map.
+
+## A first test task: contest form, Precision route, Quick Add (checked 2026-11-30, making own-test-task)
+
+- **Contest form** is Django, at `/display/contest/create/` (the dashboard `/` and "My contests" show a world map of every public contest, real
+  ones among them: keep that page off screen and `goto` the form hidden). Fields: `getByRole("textbox", { name: "Name" })`, `#id_start_time`,
+  `#id_finish_time` (datetime-local, fill `${day(0)}T06:00`). The location is a read-only text field set by clicking a Leaflet map that opens at
+  0,0 and showed no tiles here (openstreetmap over http), so a click stores 0.27,0 and the map does not move: do not show the map step.
+- **Route list**: the "Create new route" control is not a button role: `page.getByText("Create new route")`. Top bar: `getByRole("link", { name: "Route editor", exact: true })`.
+- **Precision route**: choose `getByRole("button", { name: /^Precision/ })`; the guide has one step, "Route waypoint" (SP, turn points, FP; points are labelled "Start", "WP 2".., "Finish"). Four legs of 3.8 NM with 80 degree
+  turns around `map.view(60.8, 11.315, 12)` save as "Route Valid" with no warning: SP (60.765, 11.12), (60.813, 11.203), (60.7815, 11.315), (60.83, 11.398), FP (60.7985, 11.51).
+- **Task dialog** type option `{ name: "Precision", exact: true }`; the scorecard defaults to "FAI Precision 2020".
+- **Task page** of an empty task: "Quick Add" (button) opens "Quick add contestant" with Team (a registered team of the contest), "Time at starting point" (`getByLabel`) and "Adaptive start"; Create stays disabled until a time is set.
+- **Precision flight order** (4 pages): page 1 briefing (box with departure and start point times at `x .04, y .17, width .58, height .23`) and rules text ("3 point(s) per second after 2 s grace, maximum 100"), page 4 the map (route within y .40 to .60: `zoomPdf(4, { y: 0.34, height: 0.32, x: 0.1, width: 0.8 })`).
+- **File limit**: a 6-minute recording is about 1500 frames. A tutorial render sees only its own recording (fixed 2026-11-30), so other tutorials' recordings no longer count against the renderer's 10,000-file limit and nothing needs deleting.
