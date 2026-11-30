@@ -105,3 +105,9 @@ the seeding command, not by recording real data.
   development database must be narrowed by typing the club's name in its search box (a real user action), and the other contests are
   never on screen; type it and press back to put the keyboard away; do not cut the clip where the unfiltered list shows other contests.
 - **Square phone scenes** are small (the phone is about 700 px high beside a four-line text); keep their text short.
+- **Sound effects** (2026-11-30): a generated clip comes with its own generated sound, which the trimmed files in `public/media/` no
+  longer have; the originals are in `out/teaser2/`. An effect is put into a scene by muxing it into the scene's file and setting `audio`
+  on the scene (0.6 sits over the music; 0.9 was too loud). Let it die away under the next scene (the tail muxed into that scene's file
+  with a fade), or it stops dead at the cut. The sound of a take is often wrong for its picture (four engine starts: one sounded like an
+  aircraft, three like a tractor; the "flying overhead" sound was a jet-like roar): have every candidate listened to (`agy`, as the
+  review does) and described before using one, and have the rendered excerpt listened to again for level and for an abrupt end.

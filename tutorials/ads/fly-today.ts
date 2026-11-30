@@ -119,6 +119,9 @@ export default defineAd({
       file: "fly-engine-vertical.mp4",
       from: 0.2,
       seconds: 2.23,
+      // The engine start is heard over the music: starter, catch and idle, from the sound of a generated take (the same in both files,
+      // faded out in the file across the cut; its idle goes on for a second under the next scene, in that scene's file)
+      audio: 0.6,
       override: { wide: { file: "fly-engine-wide.mp4" } },
       focus: { square: { x: 0, y: 0.38, width: 1, height: 0.5625 } },
     },
@@ -130,6 +133,8 @@ export default defineAd({
       file: "fly-sky-vertical.mp4",
       from: 0,
       seconds: 4.464,
+      // The engine's idle from the scene before, dying away in the first second
+      audio: 0.6,
       override: { wide: { file: "fly-sky-wide.mp4" } },
       focus: {
         vertical: [
