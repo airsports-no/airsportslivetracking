@@ -790,6 +790,7 @@ class ContestCreateView(PermissionRequiredMixin, CreateView):
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
+        kwargs["user"] = self.request.user
         kwargs["token_grant_queryset"] = UserTokenGrant.objects.filter(
             user=self.request.user,
             token_type__is_active=True,

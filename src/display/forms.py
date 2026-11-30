@@ -7,6 +7,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, ButtonHolder, Submit, Fieldset, Field, HTML, Div
 from django import forms
 from django.db import models
+from guardian.shortcuts import get_objects_for_user
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
@@ -402,6 +403,23 @@ class NavigationTaskForm(forms.ModelForm):
 #         return instance
 
 
+# Where the location map of a new contest starts when the organiser has no earlier contest: Europe, with land in view
+CONTEST_LOCATION_FALLBACK_VIEW = {"lat": 54, "lng": 12, "zoom": 4}
+
+
+def last_contest_location(user) -> str:
+    """
+    The location ("lat,lon") of the most recently created contest the user can change, or "" if there is none.
+    Same rule as the "my contests" filter: explicit change permission, superuser status ignored.
+    """
+    if user is None or not user.is_authenticated:
+        return ""
+    contests = get_objects_for_user(
+        user, "display.change_contest", klass=Contest, accept_global_perms=False, with_superuser=False
+    )
+    return contests.exclude(location="").order_by("-pk").values_list("location", flat=True).first() or ""
+
+
 class ContestForm(forms.ModelForm):
     initial_token_grant = forms.ModelChoiceField(queryset=UserTokenGrant.objects.none(), required=False)
 
@@ -425,7 +443,9 @@ class ContestForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         token_grant_queryset = kwargs.pop("token_grant_queryset", UserTokenGrant.objects.none())
         managed_club_queryset = kwargs.pop("managed_club_queryset", Club.objects.none())
+        user = kwargs.pop("user", None)
         super().__init__(*args, **kwargs)
+        self._set_up_location_start(user)
         self.fields["initial_token_grant"].queryset = token_grant_queryset.filter(
             quantity_total__gt=models.F("quantity_consumed")
         )
@@ -468,6 +488,24 @@ class ContestForm(forms.ModelForm):
             ),
             ButtonHolder(Submit("submit", "Submit")),
         )
+
+    def _set_up_location_start(self, user):
+        """
+        A new contest has no location, and the widget would start its map at 0,0 (open sea). Start it at the
+        organiser's last contest instead (also prefilled: the same club usually flies from the same field), or, when
+        there is none, at a view of Europe with the field left empty so that the organiser must still click.
+        """
+        location_field = self.fields["location"]
+        location_field.help_text = "Click the map where the contest takes place."
+        if self.instance.pk:
+            return
+        # A posted form (shown again with errors) keeps what was posted; the script only uses the view if that is empty
+        last_location = "" if self.is_bound else last_contest_location(user)
+        if last_location:
+            self.initial["location"] = last_location
+            location_field.help_text += " Starts at your last contest's location. Click the map to change it."
+        else:
+            location_field.widget.attrs["data-start-view"] = json.dumps(CONTEST_LOCATION_FALLBACK_VIEW)
 
     def clean(self):
         cleaned_data = super().clean()
