@@ -88,7 +88,10 @@ export default defineAd({
     {
       kind: "video",
       file: "fly-clubhouse-vertical.mp4",
-      from: 0.5,
+      // From where the hand starts to lift the sheet: earlier, a hand resting on the sheet reads as putting paper IN. Slowed a
+      // little, because the file ends 1.8 s later
+      from: 1.5,
+      speed: 0.7,
       seconds: 2.23,
       text: "Your flight order\nis waiting.",
       override: { wide: { file: "fly-clubhouse-wide.mp4" } },
