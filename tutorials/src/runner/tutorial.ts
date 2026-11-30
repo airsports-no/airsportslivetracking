@@ -96,6 +96,23 @@ export type TutorialContext = {
   pdfPage(number: number): Locator;
   // An area of a PDF page, to highlight: x, y, width and height as fractions of the page (0 to 1, from the top left)
   pdfRegion(number: number, region: { x: number; y: number; width: number; height: number }): Promise<Locator>;
+  // Plays a video clip from public/media/ in the video for a fixed stretch, over the page, which stands still behind it: a phone recording
+  // (frame: "phone") is drawn as a phone in the middle of the frame on the brand's background, with a ring at each touch of the file's
+  // own <name>.taps.json (or `taps`, seconds of the file). `from`: where in the file it starts (seconds); `seconds`: how long it plays
+  // (to the end of the file by default; a stretch the file cannot fill is an error). The stretch is kept whole in the edit (the still-gap
+  // cutting leaves it) and the call returns when it is over. `says` are lines said at moments of the clip, `at` seconds into it
+  // (asides: not waited for, so keep each short enough to end before the next one and before the clip does). A narration line
+  // before it (say, narrate) is finished first. Not inside a narrate() block when it has `says`. In check it only validates the file.
+  showClip(
+    file: string,
+    options?: {
+      from?: number;
+      seconds?: number;
+      frame?: "phone";
+      taps?: { t: number; x: number; y: number }[];
+      says?: { at: number; text: string; spoken?: string }[];
+    },
+  ): Promise<void>;
   // Dialogs (confirm, alert, "leave this page?") are accepted; "dismiss" declines the next one instead
   nextDialog(answer: "accept" | "dismiss"): void;
   // The date offset days from the day it runs, as YYYY-MM-DD: for date fields, so what the tutorial creates is never
@@ -181,6 +198,7 @@ declare global {
   const startHidden: TutorialContext["startHidden"];
   const endHidden: TutorialContext["endHidden"];
   const showPdf: TutorialContext["showPdf"];
+  const showClip: TutorialContext["showClip"];
   const zoomPdf: TutorialContext["zoomPdf"];
   const pdfPage: TutorialContext["pdfPage"];
   const pdfRegion: TutorialContext["pdfRegion"];

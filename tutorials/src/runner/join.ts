@@ -78,6 +78,7 @@ export function joinRecordings(earlier: Earlier, recorded: Timeline): Timeline {
     says: [...before(full.says), ...after(recorded.says)],
     camera: [...before(full.camera), ...after(recorded.camera)],
     holds: [...before(full.holds), ...after(recorded.holds)],
+    clips: [...before(full.clips), ...after(recorded.clips)],
     chapters: [...before(full.chapters), ...after(recorded.chapters)],
     hidden: [
       ...(full.hidden ?? []).filter((part) => part.start < cut).map((part) => ({ ...part, end: Math.min(part.end, cut) })),

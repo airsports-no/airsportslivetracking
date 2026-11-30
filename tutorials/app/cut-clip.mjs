@@ -5,8 +5,9 @@
 //
 //   node app/cut-clip.mjs app/cuts/fly-today-register.json
 //
-// The spec: { source, taps, out, offset, segments: [{ from, to, label?, mask?: { y, color } }] } (paths from tutorials/, seconds of the
-// source). `offset` is added to the logged tap times: they are on the script's clock, the touch lands about 0.2 s after (adb's own
+// The spec: { source, taps, out, offset, segments: [{ from, to, label?, mask?: { y, color }, source?, taps?, offset? }] } (paths from tutorials/, seconds of the
+// source). A segment may have a source, taps log and offset of its own (a cut of several recordings in one file); a log written by hand for a
+// recording made before taps were logged is on the file's own clock, so its offset is 0. `offset` is added to the logged tap times: they are on the script's clock, the touch lands about 0.2 s after (adb's own
 // delay and the recorder's start). Prints the taps as `{ t, x, y }` to paste into the ad, and where each lands.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -20,16 +21,25 @@ if (!specFile) {
   process.exit(1);
 }
 const spec = JSON.parse(readFileSync(path.resolve(root, specFile), "utf8"));
-const log = JSON.parse(readFileSync(path.resolve(root, spec.taps), "utf8"));
-const offset = spec.offset ?? 0.2;
+const logs = new Map();
+const logOf = (file) => {
+  if (!logs.has(file)) logs.set(file, JSON.parse(readFileSync(path.resolve(root, file), "utf8")));
+  return logs.get(file);
+};
+const defaultOffset = spec.offset ?? 0.2;
+// The source files, one input each
+const sources = [...new Set(spec.segments.map((segment) => segment.source ?? spec.source))];
 
 const chains = [];
 let start = 0;
 const out = { taps: [], segments: [] };
 spec.segments.forEach((segment, index) => {
   const mask = segment.mask ? `,drawbox=x=0:y=ih*${segment.mask.y}:w=iw:h=ih*${1 - segment.mask.y}:color=${segment.mask.color}:t=fill` : "";
-  chains.push(`[0:v]trim=start=${segment.from}:end=${segment.to},setpts=PTS-STARTPTS${mask},fps=30[v${index}]`);
+  const input = sources.indexOf(segment.source ?? spec.source);
+  chains.push(`[${input}:v]trim=start=${segment.from}:end=${segment.to},setpts=PTS-STARTPTS${mask},fps=30[v${index}]`);
   const length = segment.to - segment.from;
+  const log = logOf(segment.taps ?? spec.taps);
+  const offset = segment.offset ?? defaultOffset;
   for (const tap of log.taps) {
     const at = tap.t + offset;
     if (at >= segment.from && at <= segment.to) out.taps.push({ t: Number((start + at - segment.from).toFixed(2)), x: tap.x, y: tap.y, label: tap.label, before: Number((at - segment.from).toFixed(2)), after: Number((segment.to - at).toFixed(2)) });
@@ -38,7 +48,7 @@ spec.segments.forEach((segment, index) => {
   start += length;
 });
 const filter = `${chains.join(";")};${spec.segments.map((_, i) => `[v${i}]`).join("")}concat=n=${spec.segments.length}:v=1:a=0[v]`;
-const result = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-i", path.resolve(root, spec.source), "-filter_complex", filter, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path.resolve(root, spec.out)], { encoding: "utf8" });
+const result = spawnSync("ffmpeg", ["-y", "-loglevel", "error", ...sources.flatMap((source) => ["-i", path.resolve(root, source)]), "-filter_complex", filter, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path.resolve(root, spec.out)], { encoding: "utf8" });
 if (result.status !== 0) {
   console.error(result.stderr);
   process.exit(1);

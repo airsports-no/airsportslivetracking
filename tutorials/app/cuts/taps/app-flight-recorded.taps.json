@@ -1,0 +1,9 @@
+{
+  "clip": "app-flight-recorded",
+  "note": "Written by hand, as app-preflight.taps.json. The red stop button is where record-app.mjs taps it (136, 1905 on 1080x2400); the dialog appears in the frame at 3.40 s. The confirmation's Stop is at the red word in the dialog; the dialog fades out from 6.07 s.",
+  "screen": { "width": 1080, "height": 2400 },
+  "taps": [
+    { "t": 3.3, "x": 0.126, "y": 0.794, "label": "Stop (the flight deck's red button)" },
+    { "t": 5.95, "x": 0.755, "y": 0.619, "label": "Stop (the confirmation)" }
+  ]
+}

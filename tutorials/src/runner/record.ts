@@ -9,6 +9,7 @@ import { AUTH_FILE, RECORDINGS_DIR, SCRIPTS_DIR, settings, tutorialName } from "
 import { cleanUp } from "./cleanup";
 import { account, backend } from "../../windows/backend.mjs";
 import { flightOrder } from "../../windows/flightorder.mjs";
+import { loadClip } from "./clip";
 import { showPdfInPage, zoomPdfInPage } from "./pdf-viewer";
 import { differenceBeforeChapter, joinRecordings, keptRecording, type Earlier } from "./join";
 import { narrate, writeTimingTemplate } from "./narrate";
@@ -99,6 +100,7 @@ const timeline: Timeline = {
   says: [],
   camera: [],
   holds: [],
+  clips: [],
   chapters: [],
   hidden: [],
   // Only the script's own settings: the defaults are applied when rendering, so changing them needs no new recording
@@ -674,7 +676,7 @@ const tutorialContext: TutorialContext = {
       // What was played before is not kept: the recording starts here, at 0
       keeping = true;
       for (const list of [timeline.frames, timeline.actions, timeline.highlights, timeline.overlays!, timeline.steps,
-        timeline.says, timeline.camera, timeline.holds, timeline.chapters!, timeline.hidden!]) {
+        timeline.says, timeline.camera, timeline.holds, timeline.clips!, timeline.chapters!, timeline.hidden!]) {
         list.length = 0;
       }
       hiddenSince = null;
@@ -695,8 +697,10 @@ const tutorialContext: TutorialContext = {
   },
   async startHidden() {
     if (hiddenSince !== null) return;
-    // After a line said just before it (at this very moment), which is not cut with it; the steps in it come after it
-    hiddenSince = Math.max(now(), lastLineStepT + 1);
+    // After a line said just before it (at this very moment), which is not cut with it; the steps in it come after it. Before anything
+    // has been recorded it starts at 0: the page the recording begins on (while the script sets it up) is never seen, and there is
+    // nothing to crossfade from
+    hiddenSince = timeline.steps.length === 0 && timeline.says.length === 0 ? 0 : Math.max(now(), lastLineStepT + 1);
     console.log("  hidden part starts");
   },
   async endHidden() {
@@ -719,6 +723,29 @@ const tutorialContext: TutorialContext = {
     await showPdfPages(bytes, options.width ?? 0.7, options.pages);
     // Until the recording has the drawn pages too: a line said right after would otherwise hold an empty frame
     await waitForStillPage();
+    finishStep(id);
+  },
+  async showClip(file, options = {}) {
+    if (blockSteps && options.says?.length) throw new Error(`showClip("${file}") has says, which cannot be said inside a narrate() block`);
+    if (hiddenSince !== null) console.warn(`  showClip inside a hidden part, cut from the video with it: ${file}`);
+    const { clip, cues, warnings } = loadClip(file, options);
+    for (const warning of warnings) console.warn(`  showClip: ${warning}`);
+    // Like a click: the page is still first, and the camera has moved
+    const begin = now();
+    await settle();
+    const id = recordStep(call("showClip", [file, ...(Object.keys(options).length ? [{ ...options, says: options.says?.length ? `${options.says.length} lines` : undefined }] : [])]), begin);
+    const t = timeline.steps.at(-1)?.id === id ? timeline.steps.at(-1)!.t : now();
+    if (startedAt) timeline.clips!.push({ ...clip, t, step: id });
+    if (keeping) console.log(`  ${id} clip: ${file}, ${(clip.durationMs / 1000).toFixed(1)} s from ${clip.from} s`);
+    // The stretch is a real wait, with the lines said at their moments: asides over a page that stands still
+    const started = Date.now();
+    if (keeping) {
+      for (const cue of cues) {
+        await sleep(Math.max(0, cue.at * 1000 - (Date.now() - started)));
+        await tutorialContext.say(cue.text, { wait: false, aside: true, spoken: cue.spoken });
+      }
+      await sleep(Math.max(0, clip.durationMs - (Date.now() - started)));
+    }
     finishStep(id);
   },
   async zoomPdf(number, band, options = {}) {

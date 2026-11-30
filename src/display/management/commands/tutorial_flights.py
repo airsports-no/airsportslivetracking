@@ -30,6 +30,12 @@ left out (poker run); see display/services/tutorial_flights.py.
 time in which most of the field is airborne together, with `replay_path_busy`, the replay address that starts there, the
 contestants with ids, scores and flight order download paths).
 
+--contestant ID flies an existing contestant of the task instead (the pilot a video has added through the website: Register my team, Quick Add):
+a generated, scored flight at the contestant's own times, with the recipe's errors of one pilot, replacing the contestant's own track and
+score. Nothing is made, and nothing else is touched. The contestant's times are not changed, so the flight must be over already (its tracking
+window ended): otherwise the command stops before changing anything and says so. Not combined with --flights, --spacing-seconds or --remove.
+The --json result has that contestant, with its flight order path, as before.
+
 Example: python manage.py tutorial_flights --owner tutorials@demo.invalid --task "Task 2.A5 Unknown legs" --flights 2 --json
 """
 
@@ -62,6 +68,12 @@ class Command(BaseCommand):
             help="Seconds between one take-off and the next, a number or a range such as 30-60 (at least 5): a close spacing "
             "puts most of the field in the air together early in the replay. Default: 3, 4 or 5 minutes.",
         )
+        parser.add_argument(
+            "--contestant",
+            type=int,
+            metavar="ID",
+            help="Fly this existing contestant of the task (at its own times, which must be in the past) instead of adding pilots.",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -82,6 +94,7 @@ class Command(BaseCommand):
                 recipe=options["recipe"],
                 remove_only=options["remove"],
                 spacing=spacing,
+                contestant_id=options["contestant"],
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error

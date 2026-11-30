@@ -1017,6 +1017,8 @@ export function replayHelpers(page) {
     endHidden: skip,
     showPdf: async () => console.log("  (a showPdf step is not replayed here)"),
     zoomPdf: skip,
+    // Not played here: npm run check validates the clip itself, and what comes before a re-recorded chapter needs no footage
+    showClip: skip,
     nextDialog: () => {},
     day: (offset = 0) => {
       const date = new Date(Date.now() + offset * 86400000);

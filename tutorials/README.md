@@ -190,7 +190,7 @@ refers to steps by these names.
 | `highlight(target, { label, durationMs, wait })` | dims the page around an element (a locator or a CSS selector) and outlines it; `durationMs` 2500, `wait: false` carries on meanwhile |
 | `pause(ms)` | keeps a still moment that would otherwise be cut, or lets a running replay play for that long. It is not for lining a line up with an action: tie the line (`narrate`) |
 | `camera("wide")` / `camera("auto")` | shows the whole page (drawing on the map) until `camera("auto")` |
-| `startHidden()` / `endHidden()` | the steps between are performed but cut from the video, which crossfades over the cut (setup the tutorial is not about). A `say` inside is cut with it, and warned about |
+| `startHidden()` / `endHidden()` | the steps between are performed but cut from the video, which crossfades over the cut (setup the tutorial is not about). A `say` inside is cut with it, and warned about. As the very first statement the part starts at 0: the page the recording begins on is never seen (no crossfade), for a start page that is not fit to be seen as it loads |
 
 **Tying a line to its action**
 
@@ -285,6 +285,12 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   time or a landing outside the area (2.B3), gates left out (poker run). The `deviations` of each contestant in the JSON say what
   was done. The landing task has no errors to choose. Where scores are relative (everything but the precision tasks) the
   best pilot has 1000 and the others follow.
+
+**Video clips** (`showClip`, a file of `public/media/`: a phone recording cut with `app/cut-clip.mjs`, which can cut several recordings into one file)
+
+| Helper | What |
+|---|---|
+| `showClip(file, { from, seconds, frame, taps, says })` | plays the clip in the video for a fixed stretch, over the page (which stands still behind it): `frame: "phone"` draws a portrait recording as a phone in the middle of the frame on the brand background (the bezel and the tap rings are those of the advertisements' video scene), otherwise the picture is shown whole. `from`: where in the file it starts (seconds, 0); `seconds`: how long (to the end of the file); more than the file has is an error. Rings are drawn at the touches of `<name>.taps.json` beside the file (`{ taps: [{ t, x, y }] }`, seconds of the FILE, x and y fractions), or `taps`; keep 0.8 s before and 0.4 s after each (a warning otherwise). `says: [{ at, text }]` are narration lines said at moments of the clip (`at` seconds into it): asides that are not waited for, so each must end before the next and before the clip does. A line said before the clip is finished first (as for `showPdf`). The stretch is kept whole by the edit (the still-gap cutting leaves it); lint reports `clip-length` (a line that was waited for made it longer than asked) and `clip-overrun` (a line still said when the clip ends). In `check` it only validates the file, the stretch and the taps. Put the page behind it in a state fit to be seen for a moment (a PDF page, a task page) |
 
 **PDFs** (the headless browser has no PDF viewer; `showPdf` draws the pages with pdf.js)
 

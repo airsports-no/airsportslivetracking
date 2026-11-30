@@ -5,17 +5,21 @@ import {
   getRemotionEnvironment,
   Img,
   interpolate,
+  OffthreadVideo,
   Sequence,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { tapMarks, tapPosition } from "../shared/ad";
 import { planCamera } from "../shared/camera";
+import { clipAt, clipBox, type PlacedClip } from "../shared/clip";
 import { captionCues } from "../shared/captions";
 import { STEP_LEAD_MS, type Edit, type PlacedOverlay } from "../shared/edit";
 import { HEADER_HEIGHT, VIDEO, WINDOW_MARGIN } from "../shared/layout";
 import { isHidden, type Action, type Box, type Frame, type Timeline } from "../shared/timeline";
 import { brand } from "./brand";
+import { PhoneBezel, phoneEnter, TapRing, tapRingSize } from "./Phone";
 import { theme } from "./theme";
 
 // The recorded page in a window, with the camera, cursor, highlights, captions and voice. Times are video times
@@ -144,6 +148,9 @@ export const Screen = ({
           <Cursor actions={pointerActions} outMs={outMs} viewport={viewport} zoom={zoom} />
         </div>
       </div>
+      {edit.clips.map((clip) => (
+        <ClipLayer key={clip.step} clip={clip} outMs={outMs} />
+      ))}
       {voice &&
         edit.narration.map(
           (line) =>
@@ -178,6 +185,52 @@ export const Screen = ({
       ))}
       {(showCaptions ?? timeline.captions) && <Captions edit={edit} outMs={outMs} />}
       {getRemotionEnvironment().isStudio && <StepBadge timeline={timeline} edit={edit} srcMs={srcMs} />}
+    </AbsoluteFill>
+  );
+};
+
+// Below the header and above where the captions stand (they cover the bottom of the frame)
+const CLIP_AREA = { top: HEADER_HEIGHT + 10, height: 790 };
+
+// A clip (showClip) over the page for its stretch: a phone in the middle of the frame on the brand's background, with a ring at each touch
+// the file's taps log; a landscape picture (no frame) is shown whole in the same place. The page stands still behind it.
+const ClipLayer = ({ clip, outMs }: { clip: PlacedClip; outMs: number }) => {
+  const { fps } = useVideoConfig();
+  const { visible, opacity, mediaSeconds } = clipAt(clip, outMs);
+  if (!visible) return null;
+  const phone = clip.frame === "phone";
+  const box = clipBox(clip, { width: VIDEO.width, height: CLIP_AREA.height });
+  const screen = { ...box, y: box.y + CLIP_AREA.top };
+  const marks = tapMarks(clip.taps, mediaSeconds);
+  const picture = (
+    <div style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h, overflow: "hidden", background: "#000" }}>
+      <Sequence from={Math.round((clip.startMs / 1000) * fps)} layout="none">
+        <OffthreadVideo
+          src={staticFile(`media/${clip.file}`)}
+          trimBefore={Math.round(clip.from * fps)}
+          muted
+          style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h }}
+        />
+      </Sequence>
+      {marks.map((mark, index) => {
+        const at = tapPosition(mark, clip, { cx: clip.width / 2, cy: clip.height / 2, width: clip.width, height: clip.height }, box.w);
+        return <TapRing key={index} x={at.x} y={at.y} phase={mark.phase} progress={mark.progress} size={tapRingSize(box)} />;
+      })}
+    </div>
+  );
+  return (
+    <AbsoluteFill style={{ background: theme.background, opacity, top: HEADER_HEIGHT, height: VIDEO.height - HEADER_HEIGHT }}>
+      <div style={{ position: "absolute", left: 0, top: -HEADER_HEIGHT, width: VIDEO.width, height: VIDEO.height }}>
+        {phone ? (
+          <PhoneBezel box={screen} enter={phoneEnter(outMs - clip.startMs)}>
+            {picture}
+          </PhoneBezel>
+        ) : (
+          <div style={{ position: "absolute", left: screen.x, top: screen.y, width: box.w, height: box.h, borderRadius: 14, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.55)" }}>
+            {picture}
+          </div>
+        )}
+      </div>
     </AbsoluteFill>
   );
 };

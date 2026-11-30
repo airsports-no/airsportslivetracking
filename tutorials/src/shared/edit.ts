@@ -1,4 +1,5 @@
 import { CAMERA } from "./camera";
+import type { PlacedClip } from "./clip";
 import { DEFAULT_EDIT, isHidden, type OverlayPosition, type Say, type Timeline } from "./timeline";
 import type { Pause } from "./captions";
 import { parseMarks, type Mark } from "./marks";
@@ -69,6 +70,8 @@ export type Edit = {
   narration: PlacedLine[];
   chapters: PlacedChapter[];
   overlays: PlacedOverlay[];
+  // Clips shown over the page (showClip), where they are in the video
+  clips: PlacedClip[];
   // Steps in the timing file that the recording does not have, and say() lines without a voice yet
   warnings: string[];
   // Recording time to video time (something at a held moment shows after the hold), and back
@@ -167,6 +170,8 @@ export function activeIntervals(timeline: Timeline): Interval[] {
     ...timeline.highlights.map((item): Interval => [item.t, item.t + item.durationMs]),
     ...(timeline.overlays ?? []).map((item): Interval => [item.t, item.t + item.durationMs]),
     ...timeline.holds.map((item): Interval => [item.t, item.t + item.durationMs]),
+    // A clip plays for its whole stretch: the still page behind it must not be cut
+    ...(timeline.clips ?? []).map((item): Interval => [item.t, item.t + item.durationMs]),
   ];
   return merge(intervals.map(([a, b]): Interval => [Math.max(0, a), Math.min(timeline.durationMs, b)]));
 }
@@ -357,7 +362,7 @@ export function computeEdit(timeline: Timeline, voice: Voice = { lines: {} }, ti
     if (!steps.has(line.at)) warnings.push(`The timing file adds a line at a step the recording does not have: ${line.at}`);
   }
   const afterLineOf = (step: { id: string; label: string }) =>
-    timing.steps?.[step.id]?.afterLine ?? step.label.startsWith("showPdf(");
+    timing.steps?.[step.id]?.afterLine ?? (step.label.startsWith("showPdf(") || step.label.startsWith("showClip("));
 
   // ---- Lines tied to their action (narrate()). The voice is never changed in speed: the sentence starts where the
   // action's place in it (a marked phrase, or shortly after its start) puts it, and the picture is made to show the action
@@ -412,8 +417,9 @@ export function computeEdit(timeline: Timeline, voice: Voice = { lines: {} }, ti
     if (rest > 5) hold(rest === ms ? (hiddenPart ? at : Math.max(stillHold, at)) : at, rest);
   };
   // A hidden part that ended just before a line: the page it comes back to fades in over the last picture before it
+  // (A hidden part from the very start of the recording has nothing to fade in over: the video begins on the page it comes back to)
   const afterHiddenFloor = (srcMs: number) => {
-    const part = (timeline.hidden ?? []).find((item) => srcMs >= item.end - 1 && srcMs - item.end <= 1000);
+    const part = (timeline.hidden ?? []).find((item) => item.start > 0 && srcMs >= item.end - 1 && srcMs - item.end <= 1000);
     return part ? toOut(part.end) + AFTER_HIDDEN_LINE_MS : -Infinity;
   };
   // Aligns the picture to a tied line and returns where it starts. offsets: ms into the sentence where each action goes
@@ -679,5 +685,10 @@ export function computeEdit(timeline: Timeline, voice: Voice = { lines: {} }, ti
     ];
   });
   const overlays = [...recordedOverlays, ...addedOverlays].sort((a, b) => a.start - b.start);
-  return { segments, durationMs, jumps, narration, chapters, overlays, warnings, toOut, toSrc };
+  // Clips: from where the stretch starts to where it ends. It is a fixed length of the recording kept whole (activeIntervals), so it is
+  // as long in the video unless something made it longer or shorter (the lint says so)
+  const clips: PlacedClip[] = (timeline.clips ?? [])
+    .filter((item) => !isHidden(timeline, item.t))
+    .map((item) => ({ ...item, startMs: toOut(item.t), endMs: toOut(item.t + item.durationMs - 1) + 1 }));
+  return { segments, durationMs, jumps, narration, chapters, overlays, clips, warnings, toOut, toSrc };
 }

@@ -14,6 +14,7 @@ from django.test import TransactionTestCase, override_settings
 from guardian.shortcuts import assign_perm
 
 from display.calculators.tests.flight_simulator import (
+    add_contestant,
     build_task,
     curve_with_hidden_gates_route_geojson,
     precision_route_geojson,
@@ -32,6 +33,7 @@ from display.models import (
     Team,
 )
 from display.tests.test_test_flights import build_circle, build_poker
+from display.services.tutorial_flights import FlightsError, fly_existing_contestant
 from display.utilities.task_types import TURNPOINT_HUNT, UNKNOWN_LEGS
 
 PILOT_EMAIL_START = "tutorial-pilot-"
@@ -161,6 +163,107 @@ class TutorialFlights(TransactionTestCase):
             self.assertTrue(Person.objects.filter(pk=seeds_pilot.pk).exists())
             self.assertFalse(Team.objects.filter(aeroplane__registration__startswith="LN-TP").exists())
             self.assertFalse(Crew.objects.filter(member1__email__startswith=PILOT_EMAIL_START).exists())
+
+    def existing_contestant_task(self, name):
+        """A task with the pilot build_task makes (take-off in 2020, so its flight is in the past) and a bystander on the same task."""
+        simulated = build_task(precision_route_geojson(legs=LEGS, hidden_gates={1: (0.5,)}), name=name)
+        self.manage(simulated)
+        bystander = add_contestant(simulated, takeoff_time=datetime.datetime(2020, 8, 1, 9, 5, tzinfo=datetime.timezone.utc))
+        return simulated, bystander
+
+    def test_an_existing_contestant_flies_at_its_own_times_and_nothing_else_is_made_or_touched(self):
+        simulated, bystander = self.existing_contestant_task("Existing contestant task")
+        task = simulated.navigation_task
+        pilot = simulated.contestant
+        times = (pilot.tracker_start_time, pilot.takeoff_time, pilot.finished_by_time, pilot.air_speed)
+        before = (Person.objects.count(), Team.objects.count(), Contestant.objects.count(), Aeroplane.objects.count())
+        flown = json.loads(
+            run(task=task.name, contest=task.contest.name, json=True, contestant=pilot.pk, recipe="typical")
+        )
+        with self.subTest("the JSON has that contestant, with its flight order path and a score"):
+            self.assertEqual([item["id"] for item in flown["contestants"]], [pilot.pk])
+            self.assertEqual(flown["task"], {"id": task.pk, "name": task.name})
+            self.assertEqual(flown["live_map_path"], f"/competition-map/{task.contest_id}/{task.pk}")
+            self.assertEqual(flown["replay_path"], flown["live_map_path"] + "?mode=playback&autoplay=true")
+            self.assertIn(
+                f"/navigationtask/{task.pk}/downloadflightorders/?contestant_pks={pilot.pk}",
+                flown["contestants"][0]["flight_order_path"],
+            )
+            self.assertEqual(flown["contestants"][0]["role"], "typical")
+            self.assertTrue(flown["contestants"][0]["deviations"])
+            self.assertIsNotNone(flown["contestants"][0]["score"])
+            self.assertEqual(flown["contestants"][0]["air_speed_kt"], pilot.air_speed)
+        with self.subTest("the contestant is flown and scored at its own, unchanged times, in the past"):
+            pilot.refresh_from_db()
+            self.assertEqual((pilot.tracker_start_time, pilot.takeoff_time, pilot.finished_by_time, pilot.air_speed), times)
+            self.assertTrue(ContestantTrack.objects.get(contestant=pilot).calculator_finished)
+            positions = ContestantReceivedPosition.objects.filter(contestant=pilot).order_by("time")
+            self.assertTrue(positions.exists())
+            self.assertGreaterEqual(positions.first().time, pilot.tracker_start_time)
+            self.assertLess(positions.last().time, datetime.datetime.now(datetime.timezone.utc))
+        with self.subTest("nothing is made and nobody else is touched"):
+            self.assertEqual(
+                (Person.objects.count(), Team.objects.count(), Contestant.objects.count(), Aeroplane.objects.count()), before
+            )
+            self.assertEqual(own_persons().count(), 0)
+            self.assertFalse(ContestantReceivedPosition.objects.filter(contestant=bystander.contestant).exists())
+        with self.subTest("again replaces the contestant's own flight"):
+            again = json.loads(
+                run(task=task.name, contest=task.contest.name, json=True, contestant=pilot.pk, recipe="typical")
+            )
+            self.assertEqual(again["contestants"][0]["score"], flown["contestants"][0]["score"])
+            self.assertEqual(again["contestants"][0]["deviations"], flown["contestants"][0]["deviations"])
+            self.assertEqual(ContestantTrack.objects.filter(contestant=pilot).count(), 1)
+
+    def test_the_clean_recipe_gives_an_existing_contestant_a_flight_without_errors(self):
+        simulated, _ = self.existing_contestant_task("Clean existing contestant task")
+        task = simulated.navigation_task
+        flown = json.loads(
+            run(task=task.name, contest=task.contest.name, json=True, contestant=simulated.contestant.pk, recipe="clean")
+        )
+        self.assertEqual(flown["contestants"][0]["deviations"], [])
+        self.assertTrue(ContestantTrack.objects.get(contestant=simulated.contestant).calculator_finished)
+
+    def test_an_existing_contestant_whose_flight_is_not_over_is_refused_before_anything_changes(self):
+        simulated, _ = self.existing_contestant_task("Ahead of the clock task")
+        pilot = simulated.contestant
+        # The clock is given (the contestant took off at 08:05 UTC in 2020): the flight must not be made while it is still on
+        for now, ends in (
+            (datetime.datetime(2020, 8, 1, 8, 20, tzinfo=datetime.timezone.utc), "during the flight"),
+            (datetime.datetime(2020, 8, 1, 6, 0, tzinfo=datetime.timezone.utc), "before the take-off"),
+        ):
+            with self.subTest(ends), self.assertRaisesMessage(FlightsError, "is not over yet"):
+                fly_existing_contestant(self.owner, simulated.navigation_task, pilot.pk, seed=1, recipe="typical", now=now)
+        self.assertFalse(ContestantReceivedPosition.objects.filter(contestant=pilot).exists())
+        self.assertFalse(ContestantTrack.objects.filter(contestant=pilot, calculator_finished=True).exists())
+        # Over, by the same clock: it flies
+        over = pilot.finished_by_time + datetime.timedelta(minutes=2)
+        result = fly_existing_contestant(self.owner, simulated.navigation_task, pilot.pk, seed=1, recipe="typical", now=over)
+        self.assertEqual([flight.contestant_id for flight in result.flights], [pilot.pk])
+
+    def test_an_existing_contestant_must_be_on_the_task_and_the_option_is_not_combined_with_the_others(self):
+        simulated, _ = self.existing_contestant_task("Contestant options task")
+        other = build_task(precision_route_geojson(legs=LEGS), name="Contestant of another task")
+        self.manage(other)
+        task = simulated.navigation_task
+        before = (Person.objects.count(), Contestant.objects.count(), ContestantReceivedPosition.objects.count())
+        with self.assertRaisesMessage(CommandError, "has no contestant"):
+            run(task=task.name, contest=task.contest.name, contestant=other.contestant.pk)
+        with self.assertRaisesMessage(CommandError, "has no contestant"):
+            run(task=task.name, contest=task.contest.name, contestant=987654321)
+        for options in ({"flights": 2}, {"spacing_seconds": "30-60"}, {"remove": True}):
+            with self.subTest(options), self.assertRaisesMessage(CommandError, "cannot be combined"):
+                run(task=task.name, contest=task.contest.name, contestant=simulated.contestant.pk, **options)
+        self.assertEqual(
+            (Person.objects.count(), Contestant.objects.count(), ContestantReceivedPosition.objects.count()), before
+        )
+
+    @override_settings(DEBUG=False)
+    def test_the_contestant_option_is_refused_outside_development_too(self):
+        simulated, _ = self.existing_contestant_task("Refused contestant task")
+        with self.assertRaisesMessage(CommandError, "only runs in development"):
+            run(task=simulated.navigation_task.name, contestant=simulated.contestant.pk)
+        self.assertFalse(ContestantReceivedPosition.objects.filter(contestant=simulated.contestant).exists())
 
     def test_a_precision_task_with_the_typical_recipe(self):
         simulated = build_task(precision_route_geojson(legs=LEGS, hidden_gates={1: (0.5,)}), name="Precision task")

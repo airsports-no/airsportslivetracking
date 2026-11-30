@@ -30,6 +30,7 @@ import {
 import type { Edit } from "../shared/edit";
 import { isHidden, type Timeline } from "../shared/timeline";
 import { brand } from "./brand";
+import { PhoneBezel, phoneEnter, TapRing, tapRingSize } from "./Phone";
 import { Cursor, HighlightBox, lastAtOrBefore } from "./Screen";
 import { theme } from "./theme";
 import { Rule, useEntrance, Wordmark } from "./TutorialVideo";
@@ -338,50 +339,6 @@ const phoneBox = (shape: AdShape, layout: AdLayout, aspect: number) => {
   return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: screen.x - layout.safe.left - 70, height: height - layout.safe.top - layout.safe.bottom, align: "center" as const } };
 };
 
-// Where a finger touched: a ring that closes in on the spot (the approach), then a filled touch and a ripple that spreads and fades.
-// White edge under a brand-red ring so that it shows on a red button and on a pale page alike.
-const TapRing = ({ x, y, phase, progress, size }: { x: number; y: number; phase: "approach" | "ripple"; progress: number; size: number }) => {
-  const stroke = Math.max(5, size * 0.12);
-  const approach = phase === "approach";
-  const radius = approach ? size * (2.4 - 1.4 * (1 - Math.pow(1 - progress, 3))) : size * (1 + 0.9 * progress);
-  const opacity = approach ? 0.35 + 0.65 * progress : 1 - progress;
-  const ring = (r: number, o: number, width: number): React.CSSProperties => ({
-    position: "absolute",
-    left: x - r,
-    top: y - r,
-    width: 2 * r,
-    height: 2 * r,
-    borderRadius: "50%",
-    boxSizing: "border-box",
-    border: `${width}px solid ${theme.accent}`,
-    boxShadow: `0 0 0 ${Math.max(2, width * 0.35)}px rgba(255,255,255,${0.9 * o}), inset 0 0 0 ${Math.max(2, width * 0.35)}px rgba(255,255,255,${0.9 * o})`,
-    opacity: o,
-    pointerEvents: "none",
-  });
-  return (
-    <>
-      <div style={ring(radius, opacity, stroke)} />
-      {!approach && (
-        <div
-          style={{
-            position: "absolute",
-            left: x - size * 0.55,
-            top: y - size * 0.55,
-            width: size * 1.1,
-            height: size * 1.1,
-            borderRadius: "50%",
-            background: theme.accent,
-            border: `${Math.max(3, size * 0.07)}px solid #fff`,
-            boxSizing: "border-box",
-            opacity: 0.85 * (1 - progress * progress),
-            transform: `scale(${1 - 0.25 * Math.min(1, progress * 3)})`,
-          }}
-        />
-      )}
-    </>
-  );
-};
-
 const VideoView = ({
   scene,
   item,
@@ -441,7 +398,7 @@ const VideoView = ({
       </div>
       {marks.map((mark, index) => {
         const at = tapPosition(mark, info, window, box.w);
-        return <TapRing key={index} x={at.x} y={at.y} phase={mark.phase} progress={mark.progress} size={Math.max(box.w, box.h * 0.45) * 0.085} />;
+        return <TapRing key={index} x={at.x} y={at.y} phase={mark.phase} progress={mark.progress} size={tapRingSize(box)} />;
       })}
     </div>
   );
@@ -453,30 +410,14 @@ const VideoView = ({
       </AbsoluteFill>
     );
   }
-  // The phone: a thin dark bezel, a rounded screen, a soft shadow, on the brand's background
-  const bezel = Math.round(box.h * 0.012) + 6;
-  const enter = interpolate(localMs, [150, 600], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: theme.ease });
+  // The phone, on the brand's background
+  const enter = phoneEnter(localMs);
   const textBox = placed.text;
   return (
     <AbsoluteFill style={{ background: theme.background }}>
-      <div
-        style={{
-          position: "absolute",
-          left: box.x - bezel,
-          top: box.y - bezel,
-          width: box.w + 2 * bezel,
-          height: box.h + 2 * bezel,
-          borderRadius: box.w * 0.12 + bezel,
-          background: "#0b0d12",
-          border: "2px solid rgba(255,255,255,0.14)",
-          boxShadow: "0 40px 110px rgba(0,0,0,0.65), 0 8px 24px rgba(0,0,0,0.5)",
-          opacity: enter,
-          transform: `translateY(${(1 - enter) * 30}px)`,
-          boxSizing: "border-box",
-        }}
-      >
-        <div style={{ position: "absolute", left: bezel - 2, top: bezel - 2, width: box.w, height: box.h, borderRadius: box.w * 0.12, overflow: "hidden" }}>{picture}</div>
-      </div>
+      <PhoneBezel box={box} enter={enter}>
+        {picture}
+      </PhoneBezel>
       {text && (
         <div style={{ position: "absolute", left: textBox.left, top: textBox.top, width: textBox.width, height: textBox.height, display: "flex", flexDirection: "column", justifyContent: textBox.align }}>
           <div style={{ ...bigText(layout.line), whiteSpace: "pre-line", opacity: enter, transform: `translateY(${(1 - enter) * -20}px)` }}>{text.text}</div>

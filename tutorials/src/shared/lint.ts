@@ -12,7 +12,9 @@ export type LintKind =
   | "frozen-replay"
   | "two-actions"
   | "before-page"
-  | "nudged-tie";
+  | "nudged-tie"
+  | "clip-length"
+  | "clip-overrun";
 
 export type LintFinding = {
   kind: LintKind;
@@ -25,6 +27,9 @@ export type LintFinding = {
 };
 
 // The time in the finished video: the title card comes first
+// A clip may differ this much from the length it was asked to have
+const CLIP_LENGTH_TOLERANCE_MS = 300;
+
 export const VIDEO_OFFSET_MS = INTRO_MS - TRANSITION_MS;
 
 const clock = (ms: number) => {
@@ -114,7 +119,7 @@ export function lintEdit(timeline: Timeline, edit: Edit): LintFinding[] {
       );
     }
     // A line that starts before the new page has faded in after a hidden part
-    const part = (timeline.hidden ?? []).find((item) => say.t >= item.end - 1 && say.t - item.end <= 800);
+    const part = (timeline.hidden ?? []).find((item) => item.start > 0 && say.t >= item.end - 1 && say.t - item.end <= 800);
     if (part) {
       const pageAt = edit.toOut(part.end) + AFTER_HIDDEN_LINE_MS;
       if (line.start < pageAt - 50) {
@@ -175,6 +180,33 @@ export function lintEdit(timeline: Timeline, edit: Edit): LintFinding[] {
       `the picture is held still for ${seconds(segment.outEnd - segment.outStart)} over a page that is moving (a running replay) while "${line.text.slice(0, 50)}" is said`,
       `the replay has no footage to fill that time: say the line as say(text, { wait: false, aside: true }) and follow it with pause(${Math.ceil((segment.outEnd - segment.outStart) / 500) * 500}) (about as long as the picture was held), so the replay plays while it is said`,
     );
+  }
+  // A clip (showClip) is a fixed stretch: it is as long in the video as it was asked to be, and the lines said over it end with it
+  for (const clip of edit.clips) {
+    const length = clip.endMs - clip.startMs;
+    if (Math.abs(length - clip.durationMs) > CLIP_LENGTH_TOLERANCE_MS) {
+      const line = lines.find((item) => item.start >= clip.startMs - 50 && item.start <= clip.endMs) ?? lines[0];
+      if (line) {
+        add(
+          line,
+          "clip-length",
+          clip.startMs,
+          `${clip.step} (${clip.file}) lasts ${seconds(length)} in the video but was asked to last ${seconds(clip.durationMs)}: a line said over it was waited for, so the footage stood still or the picture was held`,
+          "make `seconds` longer than the lines said over it need, or let them be asides at moments of the clip (says: [{ at, text }])",
+        );
+      }
+    }
+    for (const line of lines) {
+      if (line.start >= clip.startMs - 50 && line.start < clip.endMs && end(line) > clip.endMs + CLIP_LENGTH_TOLERANCE_MS) {
+        add(
+          line,
+          "clip-overrun",
+          line.start,
+          `"${line.text.slice(0, 50)}" is said from ${videoClock(line.start)} over ${clip.file} and is still being said ${seconds(end(line) - clip.endMs)} after the clip has ended`,
+          "start the line earlier in the clip (its `at`), shorten it, or make the clip longer",
+        );
+      }
+    }
   }
   const seen = new Set<string>();
   return findings

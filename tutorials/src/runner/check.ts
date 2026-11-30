@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type Locator } from "playwright";
 import { AUTH_FILE, OUT_DIR, SCRIPTS_DIR, settings, tutorialName } from "./config";
 import { cleanUp } from "./cleanup";
+import { loadClip } from "./clip";
 import { scriptNames, siteProblem } from "./site";
 import type { Tutorial, TutorialContext } from "./tutorial";
 
@@ -121,6 +122,10 @@ async function checkOne(name: string): Promise<Failure | undefined> {
     ...helpers,
     nextDialog: (answer) => {
       nextDialog = answer;
+    },
+    // Only validated: the file is there, the stretch fits it, the touches are in the picture
+    async showClip(file: string, options?: Parameters<TutorialContext["showClip"]>[1]) {
+      loadClip(file, options);
     },
     // The replay skips highlights; here the element must at least be there
     async highlight(target: Locator | string) {

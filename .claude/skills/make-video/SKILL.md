@@ -34,6 +34,10 @@ is the method and the things the README cannot tell you.
   --open-club-flight` makes "Starmoen Flying Club" with a task named for the day, the account's team ready in it and
   three fictional pilots ahead; the account books the flight itself, in the app. Every run renews it to the clock, so
   run it in daytime: the task's name and the times on screen follow the clock.
+- **A flight for the account's own entry.** When a video signs the tutorial account up for a task through the site
+  (Register my team on the contest, then Quick Add on the task with a start time earlier today), `tutorial_flights
+  --owner ... --task ... --contestant <id> --json`, run hidden, gives that entry a generated, scored flight at its own
+  times. It refuses a flight that is not over yet.
 - **Replay** of flown flights on the live map: the `replay_path` (`?mode=playback&autoplay=true`), with `&speed=12`.
 
 If a contest or an account is missing, run the two commands above (and `tutorial_account`) rather than making data by
@@ -179,7 +183,8 @@ account, plays a GPS track into it and records named clips; `tutorials/app/READM
 screens show the seeded data and real live scoring. The web views (booking page, declaration, live map) open on the
 local site as the tutorial account through the debug switch. The native "Register today" list shows every public task
 of the development database, real contests among them: narrow it by typing the seeded club's name, and use only the
-filtered stretch. `clip fly-today` films finding and booking a flight. A phone clip must show where the pilot taps: the recorder logs every tap
+filtered stretch. `clip fly-today` films finding and booking a flight. In a tutorial, a phone clip is played with `showClip(file, { frame: "phone",
+says: [{ at, text }] })`: cut it into `public/media/` with `app/cut-clip.mjs`, and put the lines at moments of the clip. A phone clip must show where the pilot taps: the recorder logs every tap
 (`out/app/<clip>.taps.json`), `app/cut-clip.mjs` cuts the clip and carries the taps along, and the `taps` option of a
 `video` scene draws a ring at each one; leave 0.8 s before a tap and 0.4 s after it. Record in daytime, so that names
 and times on screen look natural.

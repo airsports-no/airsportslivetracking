@@ -20,6 +20,13 @@ tutorial_seed's: `clean` (no errors for the first pilot, then a second or two), 
 or four gates), `mixed` (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the
 rest typical).
 
+An existing contestant can fly instead (`contestant_id`, the command's --contestant): the pilot the video added through the website,
+whose team, start time and flight order the viewer has seen. Nothing is made and no other pilot of this command is touched: the
+contestant's own track and score are replaced by a generated, scored flight at the contestant's own times, with the recipe's errors
+of one pilot. The times are never changed, so what the page shows (the start time typed in the form, the flight order) stays true; the
+flight must be over already (the contestant's tracking window ended, as for the pilots this command makes): when it is not, the
+command stops before it changes anything and says which start time to give instead.
+
 The errors are those of the task type's family, the ones `test_flights.available_errors` offers an organiser for it (and
 translated by the same code, `_translate_errors`), so that every family gets flights that go wrong in a way its scoring
 notices: gate-timed (as above, on the gates the route has), contract and hunts (late or early at the gates with a time, a missed
@@ -88,6 +95,9 @@ from display.services.tutorial_seed import (
 from display.templatetags.frontend_urls import fe_url
 
 DEFAULT_FLIGHTS = 3
+# An existing contestant's flight must have been over this long (the tracking window of the pilots this command makes ends 75 minutes
+# after take-off, and they are placed 15 minutes before now)
+EXISTING_MARGIN_BEFORE_NOW = datetime.timedelta(minutes=1)
 # The first take-off is this long after the start of the task (the trackers start ten minutes before it)
 FIRST_TAKE_OFF_MINUTES_AFTER_TASK_START = 15
 RECIPE_CLEAN = "clean"
@@ -420,6 +430,64 @@ def make_flight(recipe_roles: dict[int, str]):
     return fly
 
 
+def _check_flight_is_over(contestant, now: Optional[datetime.datetime] = None) -> None:
+    """A flight ahead of the clock cannot be scored: the contestant's tracking window must be over (with a minute to spare)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if contestant.finished_by_time + EXISTING_MARGIN_BEFORE_NOW > now:
+        zone = ZoneInfo(seed_module.TIME_ZONE)
+        raise FlightsError(
+            f"The flight of contestant {contestant.pk} ({contestant.team}) is not over yet: its tracking window ends at "
+            f"{contestant.finished_by_time.astimezone(zone):%Y-%m-%d %H:%M}, and it is {now.astimezone(zone):%H:%M} now. A flight "
+            "ahead of the clock cannot be scored: give the contestant an earlier start time. Nothing was changed."
+        )
+
+
+def fly_existing_contestant(
+    owner: MyUser,
+    task: NavigationTask,
+    contestant_id: int,
+    *,
+    seed: int,
+    recipe: str,
+    now: Optional[datetime.datetime] = None,
+) -> FlightsResult:
+    """A generated, scored flight for the contestant [contestant_id] of [task] at the contestant's own times (see the module text).
+    Replaces the contestant's track and score. Raises FlightsError, before anything is changed, when the contestant is not in the
+    task or the flight is not over yet."""
+    started = time.monotonic()
+    contestant = task.contestant_set.filter(pk=contestant_id).select_related("team__crew__member1", "team__aeroplane").first()
+    if contestant is None:
+        raise FlightsError(f"The task {task.name!r} has no contestant {contestant_id}.")
+    _check_flight_is_over(contestant, now)
+    result = FlightsResult(owner=owner.email, task=task, recipe=recipe)
+    plan = make_plans(1, seed)[0]
+    if recipe != RECIPE_MIXED:
+        plan.role = ROLE_CLEAN if recipe == RECIPE_CLEAN else ROLE_TYPICAL
+    plan.air_speed = float(contestant.air_speed)
+    plan.seconds_after_first = 0
+    plan.deviations = []
+    result.flight_day = contestant.takeoff_time.astimezone(ZoneInfo(seed_module.TIME_ZONE)).date()
+    fly = make_flight({contestant.contestant_number: plan.role})
+
+    def fly_checked(contestant_to_fly, plan_of_flight, flight_seed):
+        flight = fly(contestant_to_fly, plan_of_flight, flight_seed)
+        # The positions are generated from the contestant's own times; none may be ahead of the clock
+        if flight.positions and flight.positions[-1].time > (now or datetime.datetime.now(datetime.timezone.utc)):
+            raise FlightsError(f"The flight of contestant {contestant_id} would end after now: give it an earlier start time.")
+        return flight
+
+    with seeding_environment():
+        try:
+            result.flights, result.scoring_seconds = fly_and_score(
+                [(contestant, plan, contestant.team)], seed, fly_checked
+            )
+        except SyntheticFlightError as error:
+            raise FlightsError(f"No flight could be made for contestant {contestant_id}: {error}") from error
+    result.busy = busy_window(result.flights)
+    result.seconds = time.monotonic() - started
+    return result
+
+
 def add_flights(
     owner_email: str,
     task_name: str,
@@ -430,9 +498,11 @@ def add_flights(
     recipe: str = RECIPE_MIXED,
     remove_only: bool = False,
     spacing: Optional[tuple[int, int]] = None,
+    contestant_id: Optional[int] = None,
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
-    [remove_only], only removes them). See the module text."""
+    [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
+    nothing else (see the module text)."""
     started = time.monotonic()
     owner = MyUser.objects.filter(email__iexact=(owner_email or "").strip()).first()
     if owner is None:
@@ -444,6 +514,10 @@ def add_flights(
     if recipe not in RECIPES:
         raise FlightsError(f"The recipe must be one of {', '.join(RECIPES)}.")
     task = find_task(owner, task_name, contest_name)
+    if contestant_id is not None:
+        if remove_only or spacing is not None or flights != DEFAULT_FLIGHTS:
+            raise FlightsError("--contestant flies that one contestant: it cannot be combined with --flights, --spacing-seconds or --remove.")
+        return fly_existing_contestant(owner, task, contestant_id, seed=seed, recipe=recipe)
     result = FlightsResult(owner=owner.email, task=task, recipe=recipe)
     with seeding_environment():
         orphans = _remove_orphans(owner)

@@ -77,6 +77,25 @@ export type CameraDirective = { t: number; mode: "wide" | "auto" };
 // From pause(): time kept in the video although nothing happens
 export type Hold = { t: number; durationMs: number };
 
+// From showClip(): a video file from public/media/ shown in the video for a fixed stretch, over the page (which stands still behind it).
+// The touches of a phone recording are fractions of the picture, seconds of the FILE (as in an advertisement's video scene)
+export type ClipTap = { t: number; x: number; y: number };
+export type Clip = {
+  // When the stretch starts in the recording (the showClip step's own time) and the step's name
+  t: number;
+  step: string;
+  file: string;
+  // Where in the file it starts (seconds), and how long it plays in the video
+  from: number;
+  durationMs: number;
+  // "phone": a portrait recording of a phone screen drawn as a phone in the middle of the frame, on the brand's background
+  frame?: "phone";
+  // The picture's size in pixels, from the file
+  width: number;
+  height: number;
+  taps?: ClipTap[];
+};
+
 export type Frame = { t: number; file: string };
 
 // From chapter(): the start of a phase of the tutorial
@@ -114,6 +133,8 @@ export type Timeline = {
   says: Say[];
   camera: CameraDirective[];
   holds: Hold[];
+  // Missing in recordings made before showClip existed
+  clips?: Clip[];
   // Missing in recordings made before chapters existed
   chapters?: Chapter[];
   // Missing in recordings made before hidden parts existed
