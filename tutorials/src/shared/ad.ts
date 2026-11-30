@@ -71,6 +71,10 @@ export type ClipScene = {
 
 // A video file from elsewhere (generated footage, a phone recording): public/media/<file>, a stretch of it, framed per shape
 // like a clip. Muted unless `audio` is given: the ad's music is the sound.
+// A touch shown on a phone recording: when (seconds of the FILE, so it stays right whatever `from` and `speed` are) and where
+// (fractions of the picture, 0 to 1 from its top left)
+export type Tap = { t: number; x: number; y: number };
+
 export type VideoScene = {
   kind: "video";
   // The file in public/media/ (committed to git: an ad cannot be rendered without its source clips, so keep them small)
@@ -83,6 +87,8 @@ export type VideoScene = {
   // allows is an error (the clip would freeze)
   seconds?: number;
   text?: ClipText;
+  // Another placement of the text in some shapes ({ text, position: "top", side: "left" }): keeps it off the part of the picture that matters
+  textFor?: Partial<Record<AdShape, ClipText>>;
   // How the picture is framed in each shape (fractions of the video's picture, or px of it). Without: the whole picture
   // covers the frame, cropped in the middle
   focus?: Partial<Record<AdShape, FocusMove>>;
@@ -91,8 +97,12 @@ export type VideoScene = {
   frame?: "phone";
   // Keep the clip's own sound under the music: true (half level) or a volume between 0 and 1. Muted by default
   audio?: boolean | number;
+  // The touches of the pilot's finger in the recording (a record-app clip writes them to <clip>.taps.json), drawn as a ring that closes
+  // in on the spot and a ripple at the moment of the tap, in every shape. Keep each tapped stretch on screen for about 0.8 s before
+  // the tap and 0.4 s after (`--check` warns)
+  taps?: Tap[];
   // Another file, start, speed or framing in some shapes (a vertical and a wide version of the same shot)
-  override?: Partial<Record<AdShape, Partial<Pick<VideoScene, "file" | "from" | "speed" | "frame" | "focus">>>>;
+  override?: Partial<Record<AdShape, Partial<Pick<VideoScene, "file" | "from" | "speed" | "frame" | "focus" | "taps">>>>;
   transition?: "fade" | "cut";
 };
 
@@ -130,6 +140,52 @@ export const adRecordings = (ad: Ad) => [
 
 // The video scene as it is in a shape: its own fields with the shape's override on top
 export const videoFor = (scene: VideoScene, shape: AdShape) => ({ ...scene, ...(scene.override?.[shape] ?? {}) });
+
+// ---- taps ------------------------------------------------------------------------------------------------------
+
+// A ring closes in on the spot for TAP_LEAD_MS, then a ripple spreads and fades for TAP_TAIL_MS
+export const TAP_LEAD_MS = 550;
+export const TAP_TAIL_MS = 550;
+// What a viewer needs on screen to see what was tapped: before the tap, and after it
+export const TAP_MIN_BEFORE_S = 0.8;
+export const TAP_MIN_AFTER_S = 0.4;
+export type TapMark = { x: number; y: number; phase: "approach" | "ripple"; progress: number };
+
+// The marks to draw at a moment of the file (seconds): none outside every tap's lead and tail
+export function tapMarks(taps: Tap[] | undefined, sourceSeconds: number): TapMark[] {
+  const marks: TapMark[] = [];
+  for (const tap of taps ?? []) {
+    const ms = (sourceSeconds - tap.t) * 1000;
+    if (ms >= -TAP_LEAD_MS && ms < 0) marks.push({ x: tap.x, y: tap.y, phase: "approach", progress: (ms + TAP_LEAD_MS) / TAP_LEAD_MS });
+    else if (ms >= 0 && ms <= TAP_TAIL_MS) marks.push({ x: tap.x, y: tap.y, phase: "ripple", progress: ms / TAP_TAIL_MS });
+  }
+  return marks;
+}
+
+// Where a mark is in the frame the picture is shown in (px of that frame), given the window of the picture that is shown
+export function tapPosition(tap: { x: number; y: number }, picture: { width: number; height: number }, window: Window, boxWidth: number) {
+  const scale = boxWidth / window.width;
+  return { x: (tap.x * picture.width - (window.cx - window.width / 2)) * scale, y: (tap.y * picture.height - (window.cy - window.height / 2)) * scale };
+}
+
+// What is wrong with a scene's taps: out of the picture, or too little of the stretch before or after to read what is tapped.
+// Taps outside the stretch shown are not drawn and not judged.
+export function tapProblems(taps: Tap[] | undefined, from: number, speed: number, seconds: number): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  for (const tap of taps ?? []) {
+    if (!(tap.x >= 0 && tap.x <= 1 && tap.y >= 0 && tap.y <= 1)) {
+      errors.push(`tap at ${tap.t} s has x ${tap.x}, y ${tap.y}: they are fractions of the picture (0 to 1)`);
+      continue;
+    }
+    const at = (tap.t - from) / speed;
+    if (at < 0 || at > seconds) continue;
+    if (at < TAP_MIN_BEFORE_S) warnings.push(`the tap at ${tap.t} s comes ${at.toFixed(2)} s into the scene: less than ${TAP_MIN_BEFORE_S} s to see what is tapped`);
+    if (seconds - at < TAP_MIN_AFTER_S) warnings.push(`the tap at ${tap.t} s has ${(seconds - at).toFixed(2)} s of the scene after it: less than ${TAP_MIN_AFTER_S} s`);
+  }
+  return { errors, warnings };
+}
+
 export const adMediaFiles = (ad: Ad) => [
   ...new Set(
     ad.scenes.flatMap((scene) =>
@@ -304,6 +360,9 @@ export function resolveAd(
         const available = (info.seconds - from) / speed - fadeMs / 1000;
         if (from < 0 || from >= info.seconds) errors.push(`${where}: from ${from} s is outside ${mine.file} (${info.seconds.toFixed(2)} s)`);
         durationMs = (scene.seconds ?? Math.max(0, available)) * 1000;
+        const problems = tapProblems(mine.taps, from, speed, durationMs / 1000);
+        errors.push(...problems.errors.map((error) => `${where}: ${error}`));
+        warnings.push(...problems.warnings.map((warning) => `${where}: ${warning}`));
         if (scene.seconds !== undefined && scene.seconds > available + 0.05) {
           errors.push(
             `${where}: ${scene.seconds} s at ${speed}x from ${from} s needs ${(from + scene.seconds * speed).toFixed(2)} s of ${mine.file}, which is ${info.seconds.toFixed(2)} s long`,

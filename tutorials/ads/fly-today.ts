@@ -34,23 +34,55 @@ export default defineAd({
         ],
       },
     },
-    // 2. The app: a flight open today, found by the club's name
+    // 2. The app: Home, "Register today", the search box and the club's name typed: a flight open today. Every tap has a ring (taps: from
+    //    app/cut-clip.mjs, public/media/fly-app-find.taps.json). In wide and square the first focus rectangle crops the phone's screen
+    //    to its upper part and the screen is shown at that shape, so the app's text is large enough to read.
     {
       kind: "video",
-      file: "fly-app-open-today.mp4",
+      file: "fly-app-find.mp4",
       frame: "phone",
       from: 0,
-      seconds: 3.72,
+      seconds: 4.464,
       text: "Find a flight open today.",
+      taps: [
+        { t: 0.89, x: 0.694, y: 0.486 },
+        { t: 2.32, x: 0.3315, y: 0.2069 },
+      ],
+      focus: {
+        wide: [
+          { x: 0, y: 0.26, width: 1, height: 0.5 },
+          { x: 0, y: 0, width: 1, height: 0.5 },
+        ],
+        square: [
+          { x: 0, y: 0.26, width: 1, height: 0.5 },
+          { x: 0, y: 0, width: 1, height: 0.5 },
+        ],
+      },
     },
-    // 3. The app: register in the web page, back to Home with the flight and its flight order
+    // 3. The app: "Register a flight", the booking page, "Book start time", Home with the flight and its flight order ready to download
+    //    (taps: public/media/fly-app-register.taps.json). Lengths of the two scenes: 6 and 9 beats.
     {
       kind: "video",
       file: "fly-app-register.mp4",
       frame: "phone",
       from: 0,
-      seconds: 5.19,
+      seconds: 6.696,
       text: "Register in the app.\nPick your time.",
+      taps: [
+        { t: 0.82, x: 0.2778, y: 0.5344 },
+        { t: 3.86, x: 0.7454, y: 0.9271 },
+        { t: 6.15, x: 0.3407, y: 0.7648 },
+      ],
+      focus: {
+        wide: [
+          { x: 0, y: 0.38, width: 1, height: 0.62 },
+          { x: 0, y: 0.4, width: 1, height: 0.6 },
+        ],
+        square: [
+          { x: 0, y: 0.38, width: 1, height: 0.62 },
+          { x: 0, y: 0.4, width: 1, height: 0.6 },
+        ],
+      },
     },
     // 4. The clubhouse: a sheet comes off the printer
     {
@@ -70,6 +102,9 @@ export default defineAd({
       from: 0,
       seconds: 2.98,
       text: "Your route,\nready to fly.",
+      // The sheet lies whole first, then the map is pushed in on (app/paper-clip.mjs): the text keeps off the key part of the map
+      // (top in vertical, left half in wide, where the route is pushed to the right half)
+      textFor: { vertical: { text: "Your route,\nready to fly.", position: "top" }, wide: { text: "Your route,\nready to fly.", side: "left" } },
       override: {
         square: { file: "fly-flightorder-square.mp4" },
         wide: { file: "fly-flightorder-wide.mp4" },
@@ -84,15 +119,29 @@ export default defineAd({
       override: { wide: { file: "fly-engine-wide.mp4" } },
       focus: { square: { x: 0, y: 0.38, width: 1, height: 0.5625 } },
     },
-    // 7. Take-off (no text): slowed so that the lift-off and the climb fill the scene; cut before the aircraft starts to drift
+    // 7. The aircraft climbing away into the blue sky, small and far, seen from the ground (no text): the last picture before the closing card.
+    //    Generated from a still (see out/teaser2/generation-log.md, phase three); it replaced a close take-off whose aircraft deformed.
+    //    Real speed. Square is cut from the vertical file (the aircraft is larger in it), wide gets a slow push-in.
     {
       kind: "video",
-      file: "fly-takeoff-vertical.mp4",
-      from: 0.35,
-      speed: 0.6,
-      seconds: 2.98,
-      override: { wide: { file: "fly-takeoff-wide.mp4", from: 0.3, speed: 0.8 } },
-      focus: { square: { x: 0, y: 0.22, width: 1, height: 0.5625 } },
+      file: "fly-sky-vertical.mp4",
+      from: 0,
+      seconds: 4.464,
+      override: { wide: { file: "fly-sky-wide.mp4" } },
+      focus: {
+        vertical: [
+          { x: 0, y: 0, width: 1, height: 1 },
+          { x: 0.1, y: 0.05, width: 0.8, height: 0.8 },
+        ],
+        square: [
+          { x: 0, y: 0, width: 1, height: 0.5625 },
+          { x: 0.1, y: 0.04, width: 0.8, height: 0.45 },
+        ],
+        wide: [
+          { x: 0, y: 0, width: 1, height: 1 },
+          { x: 0.225, y: 0.2, width: 0.55, height: 0.55 },
+        ],
+      },
     },
     // 8. The question again, and where
     { kind: "end", line: "Where do you want\nto fly today?", seconds: 3.72 },

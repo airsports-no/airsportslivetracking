@@ -546,6 +546,17 @@ shows its middle (`--check` warns). A clip or video can also give `textFor: { wi
 its text differently in a shape (`side` keeps the text to one half of the frame, for a subject on the other half).
 `ads/pilot-teaser.ts` uses all of it.
 
+**Showing taps on a phone recording** (`taps: [{ t, x, y }, ...]` on a `video` scene, also in `override`): a ring closes in on the spot for 0.55 s and a
+filled touch with a ripple fades for 0.55 s from the moment of the tap, in a brand-red ring with a white edge, in every shape and following a `focus`
+(`t` is seconds of the FILE, so it stays right whatever `from` and `speed` are; `x`, `y` are fractions of the picture). Without it nobody can see what the
+pilot touched. `record-app.mjs` logs every tap it makes (`out/app/<clip>.taps.json`, on the script's clock); `node app/cut-clip.mjs app/cuts/<spec>.json`
+cuts a recording down to the stretches that tell the story (hard cuts, optionally with a part of the picture covered, for a list that must not be
+seen), moves the taps into the cut's time (`+0.2 s`: the touch lands a little after the log) and writes `public/media/<clip>.taps.json` to paste into
+the ad. Keep each tapped stretch about 0.8 s before the tap and 0.4 s after (`--check` warns). In wide and square the FIRST `focus` rectangle of a
+phone scene crops the screen and gives the phone's box that shape (a magnified part of the screen: the app's text is readable); in square a cropped
+screen goes below the text. `textFor` also works on `video` scenes. A real document lying on a table (a flight order page) with a push-in:
+`node app/paper-clip.mjs out/<file>-page-4.png fly-flightorder` (pages from `npm run pdf-pages -- <file.pdf> 3`).
+
 **Every video points to airsports.** The closing (`end`) scene shows the web address `brand.site` from
 `src/remotion/brand.ts` (`airsports.no`, the public site with the documentation and tutorials, rather than
 `app.airsports.no`, the application) under its line, and the end screen of a tutorial builds its links from the same

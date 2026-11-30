@@ -135,7 +135,14 @@ async function waitFor(label, seconds = 20) {
   }
   return null;
 }
-const tapAt = (x, y) => adb("shell", "input", "tap", String(Math.round(x)), String(Math.round(y)));
+// Taps made while a clip is recorded are logged (seconds since the clip's start, x and y as fractions of the screen) and written beside the
+// clip as <clip>.taps.json, for the ads' `taps` option: a ring drawn at each tap, since the viewer cannot see a finger
+const SCREEN = { width: 1080, height: 2400 };
+let tapLog = null;
+const tapAt = (x, y, label = "") => {
+  if (tapLog) tapLog.taps.push({ t: Number(((Date.now() - tapLog.started) / 1000).toFixed(2)), x: Number((x / SCREEN.width).toFixed(4)), y: Number((y / SCREEN.height).toFixed(4)), label });
+  return adb("shell", "input", "tap", String(Math.round(x)), String(Math.round(y)));
+};
 async function tapText(label, { optional = false, seconds = 15 } = {}) {
   const node = await waitFor(label, optional ? 3 : seconds);
   if (!node) {
@@ -143,7 +150,7 @@ async function tapText(label, { optional = false, seconds = 15 } = {}) {
     shotTo("failed");
     die(`could not find "${label}" on the screen (screenshot: ${path.join(OUT, "shots/failed.png")})`);
   }
-  tapAt(node.cx, node.cy);
+  tapAt(node.cx, node.cy, typeof label === "string" ? label : String(label));
   return true;
 }
 const swipe = (x1, y1, x2, y2, ms = 450) => adb("shell", "input", "swipe", String(x1), String(y1), String(x2), String(y2), String(ms));
@@ -346,7 +353,10 @@ async function record(name, seconds, during) {
   const finished = new Promise((resolve) => recorder.on("exit", resolve));
   await sleep(1200); // screenrecord needs a moment before it takes frames
   const started = Date.now();
+  tapLog = { started, taps: [] };
   await during();
+  const taps = tapLog.taps;
+  tapLog = null;
   const left = seconds * 1000 - (Date.now() - started) - 1000;
   if (left > 0) await sleep(left);
   await finished;
@@ -356,6 +366,8 @@ async function record(name, seconds, during) {
   const mp4 = path.join(OUT, `${name}.mp4`);
   run("ffmpeg", ["-y", "-loglevel", "error", "-i", raw, "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", "-an", mp4]);
   rmSync(raw, { force: true });
+  // t is on the recorder's clock from when the script started it (the file's own start is a little later: see the README, "Taps")
+  writeFileSync(path.join(OUT, `${name}.taps.json`), JSON.stringify({ clip: name, screen: SCREEN, taps }, null, 2) + "\n");
   for (const old of readdirSync(path.join(OUT, "stills")).filter((f) => f.startsWith(name + "-"))) rmSync(path.join(OUT, "stills", old));
   const stills = Math.max(3, Math.min(5, Math.round(seconds / 3)));
   run("ffmpeg", ["-y", "-loglevel", "error", "-i", mp4, "-vf", `fps=${stills}/${seconds}`, "-frames:v", String(stills), path.join(OUT, "stills", `${name}-%02d.png`)]);
@@ -408,6 +420,7 @@ async function primeLocation(lon = 11.25, lat = 60.67) {
 /** Open "Register today" and narrow the list to the club by its name, as a pilot would; the keyboard is put away again. */
 async function openList(search = "Flying Club") {
   await tapText("Register today");
+  await sleep(1500); // the list stands still for a moment before the search box is touched (the ad shows the tap)
   await tapText("Search contest, task or country");
   await sleep(800);
   adb("shell", "input", "text", search.replace(/ /g, "%s"));
@@ -479,7 +492,7 @@ const SCENARIOS = {
         // Starting again: nothing booked (the first clip books nothing)
         manage("tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", "--json");
         await freshApp();
-        await record("app-register", Number(param("seconds")) || 70, async () => {
+        await record("app-register", Number(param("seconds")) || 75, async () => {
           await sleep(1500);
           await openList();
           await sleep(1500);
@@ -490,12 +503,15 @@ const SCENARIOS = {
           await sleep(3500);
           // The page's own button, at the foot of the form (the web content's accessibility tree does not list it: tapped by position,
           // the device being fixed at 1080x2400)
-          tapAt(805, 2225);
+          tapAt(805, 2225, "Book start time");
           await waitFor(/Hello, /, 60);
           await sleep(3000);
           // The flight order: "being made", then "ready" (the Celery worker makes it)
           await waitFor(/Your flight order is ready/, 90);
-          await sleep(3000);
+          await sleep(1800); // the ready card stands still before the button is touched
+          await tapText("Download flight order", { optional: true });
+          await sleep(3500);
+          shotTo("flight-order-tapped");
         });
       }
       adbTry("shell", "am", "force-stop", PACKAGE);

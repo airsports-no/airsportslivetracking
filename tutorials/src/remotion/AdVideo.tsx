@@ -12,6 +12,8 @@ import {
   windowAt,
   MEDIA_DIR,
   phoneVolume,
+  tapMarks,
+  tapPosition,
   videoFor,
   type Ad,
   type MediaInfo,
@@ -316,6 +318,13 @@ const phoneBox = (shape: AdShape, layout: AdLayout, aspect: number) => {
     const screen = place(1380, 500);
     return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: width - layout.safe.left - layout.safe.right, height: screen.y - layout.safe.top - 30, align: "flex-start" as const } };
   }
+  if (shape === "square" && aspect > 0.6) {
+    // A screen cropped by a focus is wide for a phone: it goes BELOW the text (two lines) so that the text does not wrap in a narrow column
+    const textHeight = Math.round(layout.line * 1.06 * 2) + 16;
+    const h = height - layout.safe.top - layout.safe.bottom - textHeight - 24;
+    const screen = place(h, layout.safe.top + textHeight + 24);
+    return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: width - layout.safe.left - layout.safe.right, height: textHeight, align: "flex-start" as const } };
+  }
   if (shape === "square") {
     // Beside the text, as in wide: the phone fills the height (the stacked layout left it 716 px high)
     const h = 900;
@@ -327,6 +336,50 @@ const phoneBox = (shape: AdShape, layout: AdLayout, aspect: number) => {
   const w = Math.round(h * aspect);
   const screen = place(h, Math.round((height - h) / 2), width - layout.safe.right - 80 - w);
   return { screen, text: { left: layout.safe.left, top: layout.safe.top, width: screen.x - layout.safe.left - 70, height: height - layout.safe.top - layout.safe.bottom, align: "center" as const } };
+};
+
+// Where a finger touched: a ring that closes in on the spot (the approach), then a filled touch and a ripple that spreads and fades.
+// White edge under a brand-red ring so that it shows on a red button and on a pale page alike.
+const TapRing = ({ x, y, phase, progress, size }: { x: number; y: number; phase: "approach" | "ripple"; progress: number; size: number }) => {
+  const stroke = Math.max(5, size * 0.12);
+  const approach = phase === "approach";
+  const radius = approach ? size * (2.4 - 1.4 * (1 - Math.pow(1 - progress, 3))) : size * (1 + 0.9 * progress);
+  const opacity = approach ? 0.35 + 0.65 * progress : 1 - progress;
+  const ring = (r: number, o: number, width: number): React.CSSProperties => ({
+    position: "absolute",
+    left: x - r,
+    top: y - r,
+    width: 2 * r,
+    height: 2 * r,
+    borderRadius: "50%",
+    boxSizing: "border-box",
+    border: `${width}px solid ${theme.accent}`,
+    boxShadow: `0 0 0 ${Math.max(2, width * 0.35)}px rgba(255,255,255,${0.9 * o}), inset 0 0 0 ${Math.max(2, width * 0.35)}px rgba(255,255,255,${0.9 * o})`,
+    opacity: o,
+    pointerEvents: "none",
+  });
+  return (
+    <>
+      <div style={ring(radius, opacity, stroke)} />
+      {!approach && (
+        <div
+          style={{
+            position: "absolute",
+            left: x - size * 0.55,
+            top: y - size * 0.55,
+            width: size * 1.1,
+            height: size * 1.1,
+            borderRadius: "50%",
+            background: theme.accent,
+            border: `${Math.max(3, size * 0.07)}px solid #fff`,
+            boxSizing: "border-box",
+            opacity: 0.85 * (1 - progress * progress),
+            transform: `scale(${1 - 0.25 * Math.min(1, progress * 3)})`,
+          }}
+        />
+      )}
+    </>
+  );
 };
 
 const VideoView = ({
@@ -352,12 +405,20 @@ const VideoView = ({
   if (!info || !item.video) return null;
   const size = AD_SIZES[shape];
   const phone = mine.frame === "phone";
-  const text = typeof scene.text === "string" ? { text: scene.text, position: "bottom" as const, side: undefined } : scene.text && { position: "bottom" as const, side: undefined, ...scene.text };
-  const placed = phone ? phoneBox(shape, layout, info.width / info.height) : undefined;
+  const shapeText = scene.textFor?.[shape] ?? scene.text;
+  const text = typeof shapeText === "string" ? { text: shapeText, position: "bottom" as const, side: undefined } : shapeText && { position: "bottom" as const, side: undefined, ...shapeText };
+  // In wide and square the phone's screen may be CROPPED by the focus (a part of the screen, magnified, in a box of that part's
+  // proportions): the first rectangle of the focus gives the box its shape, so the app's text is readable at phone size
+  const focusMove = mine.focus?.[shape];
+  const firstFocus = Array.isArray(focusMove) ? focusMove[0] : focusMove;
+  const phoneAspect = info.width / info.height;
+  const boxAspect = phone && shape !== "vertical" && firstFocus && !firstFocus.px ? (firstFocus.width * info.width) / (firstFocus.height * info.height) : phoneAspect;
+  const placed = phone ? phoneBox(shape, layout, boxAspect) : undefined;
   const box = placed?.screen ?? { x: 0, y: 0, w: size.width, h: size.height };
   const window = windowAt(mine.focus?.[shape], info, box.w / box.h, localMs / lengthMs);
   const scale = box.w / window.width;
   const volume = phoneVolume(scene.audio);
+  const marks = tapMarks(mine.taps, item.video.from + (localMs / 1000) * item.video.speed);
   const picture = (
     <div style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h, overflow: "hidden", background: "#000" }}>
       <div
@@ -378,6 +439,10 @@ const VideoView = ({
           style={{ width: info.width, height: info.height }}
         />
       </div>
+      {marks.map((mark, index) => {
+        const at = tapPosition(mark, info, window, box.w);
+        return <TapRing key={index} x={at.x} y={at.y} phase={mark.phase} progress={mark.progress} size={Math.max(box.w, box.h * 0.45) * 0.085} />;
+      })}
     </div>
   );
   if (!phone || !placed) {

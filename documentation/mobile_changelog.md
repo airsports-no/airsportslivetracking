@@ -35,6 +35,7 @@ that says what a pilot, an organiser or an admin gets.
 ### 2026-11-30
 #### Backend
 - **Development-only filming support, update:** `tutorial_app_flights --open-club-flight` makes the small club contest "Starmoen Flying Club" with a task named for the day that is open for registration today (the app's "Register today" list), with the account's team (aeroplane and club) in it and a few fictional club pilots ahead; nothing is booked for the account, which books it itself in the app. No API change, no production effect.
+- **Development-only filming support, tools (no app or API change):** `tutorials/app/record-app.mjs` now logs every tap of a filmed clip (`<clip>.taps.json`) and `tutorials/app/cut-clip.mjs` cuts a clip down with the taps carried along, so an advertisement can draw a ring at each tap of the app; the fly-today ad was re-recorded in daytime for natural flight times.
 #### App
 - **Debug builds only: the web views can use the local site too (release builds compile a no-op):** `debug-server.json` may also hold `webBase` and session `cookies`; the Android web view then sets those cookies for that address and loads its pages from there (no Firebase login) and accepts the host. Without them the web views are unchanged. Nothing changes for a pilot.
 

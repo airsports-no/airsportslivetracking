@@ -179,7 +179,10 @@ account, plays a GPS track into it and records named clips; `tutorials/app/READM
 screens show the seeded data and real live scoring. The web views (booking page, declaration, live map) open on the
 local site as the tutorial account through the debug switch. The native "Register today" list shows every public task
 of the development database, real contests among them: narrow it by typing the seeded club's name, and use only the
-filtered stretch. `clip fly-today` films finding and booking a flight.
+filtered stretch. `clip fly-today` films finding and booking a flight. A phone clip must show where the pilot taps: the recorder logs every tap
+(`out/app/<clip>.taps.json`), `app/cut-clip.mjs` cuts the clip and carries the taps along, and the `taps` option of a
+`video` scene draws a ring at each one; leave 0.8 s before a tap and 0.4 s after it. Record in daytime, so that names
+and times on screen look natural.
 
 **A flight order exists only after it is generated.** For a task the script has just created, generate it in a hidden
 part with `await flightOrder(taskId, contestantId)` (it returns the path `showPdf` takes) before `showPdf`. To find the
@@ -226,8 +229,9 @@ shown as the real document: `npm run pdf-pages -- <file.pdf>` writes its pages a
 Generated video (the `gemini-omni-flash-api` skill, key in `tutorials/.env.local`) is for mood footage of flying only,
 never for anything presented as the product. It costs money per clip: reuse what is in `public/media/`, and ask the
 owner before generating more than a couple of shots.
-Film a take-off from behind the aircraft, starting from a still of it parked with a low camera behind: side views
-drift within two seconds. Look at every 0.25 s of a generated clip and cut before the shape changes (the tailplane
+An aircraft that is close and moving deforms within seconds; one that is already airborne and small in the frame
+stays rigid. So show a take-off as the aircraft climbing into the sky seen from the ground (a still first, then
+first-frame-to-video), at real speed, not as the lift-off itself. Look at every 0.25 s of a generated clip and cut before the shape changes (the tailplane
 rising above the wing line); slow the clean part down if it is short.
 
 After seeding, count the rows of the ranking in the footage: a duplicate name or a "Not started yet" row ruins a

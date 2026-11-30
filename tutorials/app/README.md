@@ -29,7 +29,7 @@ manifest overlay. The token is fetched at run time from `manage.py tutorial_acco
 `clip fly-today` seeds the club flight (`tutorial_app_flights --open-club-flight`, nothing booked), gives the phone a position near the club, films
 `app-open-today.mp4` (Home, "Register today", the list narrowed to the club by typing its name) and `app-register.mp4` (the whole booking: list,
 the site's booking page in the web view, "Book start time", Home with the flight, its flight order "being made", then "ready"; about a minute).
-Needs the Celery worker (the flight order). The booked flight is removed by the next run.
+Needs the Celery worker (the flight order). The booked flight is removed by the next run. Record in daytime: the task's name ("Monday morning navigation") and the times follow the clock. `app-register` also taps "Download flight order" once it is ready (the phone opens its browser: keep the clip to 0.5 s after the tap). Every tap is logged to `out/app/<clip>.taps.json`; `node app/cut-clip.mjs app/cuts/fly-today-find.json` and `fly-today-register.json` cut the ad's two phone files from it (the list of real contests is covered below the search box until the club's name is typed).
 
 ## What happens
 * Seeding: `manage.py tutorial_app_flights` gives the account flights in "Precision navigation" of its own contest "Starmoen Club Day" (made by the command, never the demonstration contest "Starmoen Open"; a run also removes what older versions put into "Starmoen Open"): two over and
