@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import type { NavigationTask, ProhibitedZone } from '../../types';
 import './WaypointLabel.css';
+import { textLabel } from './textLabel';
 
 interface Props {
   map: L.Map | null;
@@ -33,7 +34,7 @@ function drawProhibitedZone(map: L.Map, zone: ProhibitedZone): L.Polygon {
     options.permanent = false;
   }
 
-  p.bindTooltip(zone.name, options);
+  p.bindTooltip(textLabel(zone.name), options);
   if (options.permanent) {
     p.openTooltip();
   }

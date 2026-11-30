@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-11-29
+#### Backend
+- **The live map of a 2.A3 task shows the free catalogue points (no API change):** with no contestant selected the map now draws every free turn point of the task (from the existing `task_catalogue_targets`) as labelled amber rings without legs, and a selected contestant's declared route replaces them as before.
+
 ### 2026-11-28
 #### Backend
 - **Test flights of a task (additive):** the contestant data (`/api/v1/contests/<id>/navigationtasks/<id>/contestants/`), the contestant ticker and the live map's contestant message gain `is_test_flight` (read-only, `true` for a contestant an organiser generated to test the scoring of a task, which does not count against the contest's pilot limit; `false` otherwise; migration `0221`), and `navigationtasks/<id>/test_flights/` (`GET`, `POST`, `DELETE`, organisers only) lists, creates and removes them.

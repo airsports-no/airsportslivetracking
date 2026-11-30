@@ -16,6 +16,9 @@
 .waypoint-label.zone-label-info { border-color: lightblue; }
 .waypoint-label.zone-label-duration_landing_area { border-color: #22c55e; }
 
+/* 2.A3's free points before a contestant is selected: lighter than a gate's label, amber on the edge. */
+.waypoint-label.available-point-label { background-color: #fffbeb; color: #78350f; border-color: #d97706; }
+
 /* Existing arrow hiding styles */
 .waypoint-label .leaflet-tooltip-tip {
   display: none;

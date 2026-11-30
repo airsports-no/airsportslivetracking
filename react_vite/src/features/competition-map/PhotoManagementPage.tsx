@@ -9,6 +9,7 @@ import { NavigationTask, Photo } from './types';
 import { Loading } from '../route-editor/components/basicComponents';
 import { RotateCcw, Upload, ArrowLeft, MapPin, Plus, Trash2, X } from 'lucide-react';
 import { generatePath } from '../../urls';
+import { textLabel } from './components/track-renderers/textLabel';
 
 // What a photo target is (target_kind from the navigation task's photos endpoint)
 const TARGET_KIND_LABELS: Record<string, string> = {
@@ -104,7 +105,7 @@ export default function PhotoManagementPage() {
                 })
             }).addTo(map);
 
-            marker.bindTooltip(photo.is_decoy ? `${photo.name} (decoy)` : photo.name);
+            marker.bindTooltip(textLabel(photo.is_decoy ? `${photo.name} (decoy)` : photo.name));
             photoMarkersRef.current[photo.id] = marker;
         });
 

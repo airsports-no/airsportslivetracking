@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import type { NavigationTask, Waypoint, Contestant, RouteData, NavigationTaskCatalogueTarget, Scorecard } from '../../types';
-import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogueTargets, routeLinePoints } from './routeSelection';
+import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, routeLinePoints } from './routeSelection';
 import './WaypointLabel.css';
+import { textLabel } from './textLabel';
 
 function formatTime(dt: Date): string {
   const hh = String(dt.getHours()).padStart(2, '0');
@@ -68,7 +69,7 @@ function renderWaypointLabels(
             icon: emptyIcon, // Use a completely transparent icon
         }).addTo(map);
 
-        marker.bindTooltip(label, tooltipOptions);
+        marker.bindTooltip(textLabel(label), tooltipOptions);
 
         layers.push(marker);
     });
@@ -307,7 +308,7 @@ function renderPokerRoute(map: L.Map, route: RouteData): L.Layer[] {
 }
 
 
-function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarget[], showUnknownLegOverlays: boolean, options: { labelCatalogueTurnpoints?: boolean; gateLineWaypointNames?: Set<string> } = {}): L.Layer[] {
+function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarget[], showUnknownLegOverlays: boolean, options: { labelCatalogueTurnpoints?: boolean; gateLineWaypointNames?: Set<string>; availablePoints?: boolean } = {}): L.Layer[] {
   const layers: L.Layer[] = [];
   const hiddenGateNames = new Set(
     targets
@@ -328,6 +329,9 @@ function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarg
   // Matches the route editor's dummy_branch_waypoint styling (renderers.ts's
   // getRoutePointMarkerStyle/'#9ca3af') so a dummy-branch waypoint reads the same way in
   // both places once secrets are shown.
+  // 2.A3's general map: the free points a pilot may declare. A small amber ring, a different colour from the blue
+  // route and gates and from the grey/purple unknown-leg markers, with no line between them.
+  const AVAILABLE_POINT_STYLE: MarkerStyle = { radius: 6, color: '#d97706', fillColor: '#f59e0b', fillOpacity: 0.35 };
   const DUMMY_BRANCH_STYLE: MarkerStyle = { radius: 7, color: '#9ca3af', fillColor: '#9ca3af', fillOpacity: 0.25 };
 
   targets.forEach((target) => {
@@ -352,9 +356,11 @@ function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarg
     const isDummyBranchWaypoint = kind === 'catalogue_turnpoint' && Boolean(target.trigger_point_id);
 
     const [lng, lat] = target.coordinates;
-    const style = (isDummyBranchWaypoint && showUnknownLegOverlays)
-      ? DUMMY_BRANCH_STYLE
-      : (markerStyleByKind[kind] || markerStyleByKind.catalogue_turnpoint);
+    const style = options.availablePoints
+      ? AVAILABLE_POINT_STYLE
+      : (isDummyBranchWaypoint && showUnknownLegOverlays)
+        ? DUMMY_BRANCH_STYLE
+        : (markerStyleByKind[kind] || markerStyleByKind.catalogue_turnpoint);
     let layer: L.Layer;
 
     if (hasGateLine) {
@@ -412,12 +418,12 @@ function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarg
       layer = marker;
     }
 
-    if (kind !== 'catalogue_turnpoint' || options.labelCatalogueTurnpoints) {
-      (layer as any).bindTooltip(target.name, {
+    if (kind !== 'catalogue_turnpoint' || options.labelCatalogueTurnpoints || options.availablePoints) {
+      (layer as any).bindTooltip(textLabel(target.name), {
         permanent: true,
         direction: 'right',
         offset: [8, 0],
-        className: 'waypoint-label'
+        className: options.availablePoints ? 'waypoint-label available-point-label' : 'waypoint-label'
       });
     }
     layers.push(layer);
@@ -595,6 +601,7 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
       const isUnknownLegsTask = (taskCatalogueTargets || []).some((target) => Boolean(target.segment_name));
       layers = layers.concat(renderCatalogueTargets(map, renderedCatalogueTargets, showUnknownLegOverlays, {
         labelCatalogueTurnpoints: isUnknownLegsTask,
+        availablePoints: isAvailablePointsView(taskSubtype, selectedContestantId),
         // renderPrecisionRoute draws these as gate lines when the real route is shown
         gateLineWaypointNames: isUnknownLegsTask && showUnknownLegOverlays && taskType.includes("precision")
           ? new Set(renderedRoute.waypoints.filter((w: Waypoint) => (w.gate_check || w.time_check) && w.type !== 'dummy' && w.gate_line?.length >= 2).map((w: Waypoint) => w.name))

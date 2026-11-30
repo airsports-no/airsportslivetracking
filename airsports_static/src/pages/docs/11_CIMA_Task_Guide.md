@@ -248,7 +248,7 @@ The scoring tests check these numbers (`test_simulated_cima_curve_precision_flig
 
 **What the pilot does.** The pilot chooses their own route through a catalogue of turn points. SP, MP (the middle point) and FP are mandatory. The pilot declares the turn points to fly before MP and between MP and FP, and a period **T**. SP is crossed at time zero, MP exactly T after SP, and FP exactly 2T after SP. A point declared after MP that is flown before MP's time is invalid.
 
-**What the route needs.** Exactly three route waypoints, named and ordered SP, MP, FP. At least one free catalogue turnpoint. Photo markers are optional, but they are not scored in this task. The general map shows SP, MP and FP as circles without lines. A pilot's own route is drawn when the pilot is selected.
+**What the route needs.** Exactly three route waypoints, named and ordered SP, MP, FP. At least one free catalogue turnpoint. Photo markers are optional, but they are not scored in this task. The general map shows SP, MP and FP and, as labelled amber rings without lines, every free catalogue point a pilot may declare. When a pilot is selected, the free points are replaced by that pilot's own declared route with its planned times.
 
 **What is declared (required).** The sequence, with MP exactly once and FP last, using only catalogue points. And T, which must be longer than zero. On the pilot's page these are *Your turn points, in order* and *Your period T*. On your page they are two lanes, *Before MP* and *After MP*, and the declared T.
 

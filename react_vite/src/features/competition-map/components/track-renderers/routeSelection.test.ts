@@ -1,4 +1,4 @@
-import { getUnknownLegHiddenStretchNames, buildUnknownLegRouteDataFromTargets, getRenderedRoute, getRenderedCatalogueTargets, routeLinePoints } from './routeSelection';
+import { getUnknownLegHiddenStretchNames, buildUnknownLegRouteDataFromTargets, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, routeLinePoints } from './routeSelection';
 import type { Contestant, NavigationTaskCatalogueTarget, RouteData, Waypoint } from '../../types';
 
 // This file locks in the decision logic behind "the live map always shows
@@ -205,9 +205,42 @@ describe('getRenderedCatalogueTargets', () => {
   const baseRoute = makeRoute([makeWaypoint({ name: 'SP', type: 'sp' })]);
   const targets: NavigationTaskCatalogueTarget[] = [{ name: 'TP1', coordinates: [11, 60], kind: 'catalogue_turnpoint' }];
 
-  it('returns an empty array with no contestant selected on a contract-navigation task (2.A3 general view)', () => {
-    const result = getRenderedCatalogueTargets(targets, baseRoute, {}, null, false, false, 'contract_navigation_time_controls');
-    expect(result).toEqual([]);
+  const A3 = 'contract_navigation_time_controls';
+
+  it('returns the free catalogue points with no contestant selected on a contract-navigation task (2.A3 general view)', () => {
+    const result = getRenderedCatalogueTargets(targets, baseRoute, {}, null, false, false, A3);
+    expect(result).toEqual(targets);
+  });
+
+  it('draws the free points of 2.A3 also when secrets may be shown, and never the secret kinds', () => {
+    const mixed: NavigationTaskCatalogueTarget[] = [
+      ...targets,
+      { name: 'TP2', coordinates: [11.1, 60.1], kind: 'catalogue_turnpoint' },
+      { name: 'HG', coordinates: [11.2, 60.2], kind: 'hidden_gate' },
+      { name: 'TRG', coordinates: [11.3, 60.3], kind: 'unknown_leg_trigger' },
+      { name: 'DUM', coordinates: [11.4, 60.4], kind: 'catalogue_turnpoint', trigger_point_id: 'x' },
+      { name: 'C', coordinates: [11.5, 60.5], kind: 'circle_center_marker' },
+      { name: 'BAD', coordinates: [NaN, 60.5], kind: 'catalogue_turnpoint' },
+    ];
+    for (const secrets of [false, true]) {
+      const result = getRenderedCatalogueTargets(mixed, baseRoute, {}, null, secrets, secrets, A3);
+      expect(result.map((t) => t.name)).toEqual(['TP1', 'TP2']);
+    }
+  });
+
+  it('draws nothing for a 2.A3 task with an empty catalogue', () => {
+    expect(getRenderedCatalogueTargets([], baseRoute, {}, null, false, false, A3)).toEqual([]);
+  });
+
+  it('replaces the free points by the declared route when a 2.A3 contestant with a declaration is selected', () => {
+    const contestant = makeContestant(1, { effective_waypoints: [makeWaypoint({ name: 'SP', type: 'sp' }), makeWaypoint({ name: 'FP', type: 'fp' })] });
+    expect(getRenderedCatalogueTargets(targets, baseRoute, { 1: contestant }, 1, false, false, A3)).toEqual([]);
+  });
+
+  it('shows the free points for a selected 2.A3 contestant without a declaration, without crashing', () => {
+    const contestant = makeContestant(1, {});
+    expect(getRenderedCatalogueTargets(targets, baseRoute, { 1: contestant }, 1, false, false, A3)).toBe(targets);
+    expect(getRenderedCatalogueTargets(targets, baseRoute, {}, 999, false, false, A3)).toBe(targets);
   });
 
   it('passes targets through unchanged with no contestant selected on other subtypes', () => {
@@ -245,6 +278,16 @@ describe('getRenderedCatalogueTargets', () => {
     });
     const result = getRenderedCatalogueTargets(targets, baseRoute, { 1: contestant }, 1, false, false);
     expect(result).toBe(targets);
+  });
+});
+
+describe('isAvailablePointsView', () => {
+  it('is true only for 2.A3 with no contestant selected', () => {
+    expect(isAvailablePointsView('contract_navigation_time_controls', null)).toBe(true);
+    expect(isAvailablePointsView('contract_navigation_time_controls', 3)).toBe(false);
+    expect(isAvailablePointsView('turnpoint_hunt', null)).toBe(false);
+    expect(isAvailablePointsView(null, null)).toBe(false);
+    expect(isAvailablePointsView(undefined, null)).toBe(false);
   });
 });
 
