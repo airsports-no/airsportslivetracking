@@ -32,6 +32,39 @@
             <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
             {{ form.media }}
             {% crispy form %}
+            <script>
+                // The location widget starts its map at 0,0 (open sea) when it has no value. For a new contest
+                // without a last location the form carries a start view (data-start-view); apply it when the widget
+                // creates its map, and keep the marker hidden until the organiser clicks so the field stays empty.
+                (function () {
+                    function applyStartView() {
+                        var input = document.getElementById('id_location');
+                        var raw = input && input.getAttribute('data-start-view');
+                        if (!raw || input.value) return;
+                        var view = JSON.parse(raw);
+                        L.Map.addInitHook(function () {
+                            if (this.getContainer().id !== 'map_location') return;
+                            this.setView([view.lat, view.lng], view.zoom, {animate: false});
+                            this.on('layeradd', function (e) {
+                                if (!(e.layer instanceof L.Marker)) return;
+                                e.layer.setOpacity(0);
+                                e.layer.once('move', function () { this.setOpacity(1); });
+                            });
+                        });
+                    }
+                    if (window.L && L.Map) { applyStartView(); return; }
+                    // Leaflet is loaded later by the widget: run as soon as it defines window.L
+                    var leaflet;
+                    Object.defineProperty(window, 'L', {
+                        configurable: true,
+                        get: function () { return leaflet; },
+                        set: function (value) {
+                            Object.defineProperty(window, 'L', {value: value, writable: true, configurable: true});
+                            applyStartView();
+                        }
+                    });
+                })();
+            </script>
         </div>
     </div>
 </div>
