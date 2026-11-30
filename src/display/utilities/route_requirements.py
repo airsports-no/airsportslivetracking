@@ -32,8 +32,11 @@ NAMED_CATALOGUE_TURNPOINT = "named_catalogue_turnpoint"
 NAMED_UNKNOWN_LEG = "named_unknown_leg"
 # Catalogue turn points other than the backbone's own SP, MP and FP.
 FREE_CATALOGUE_TURNPOINT = "free_catalogue_turnpoint"
-# Unknown-leg points that have no extension waypoint after them.
-UNKNOWN_LEG_WITHOUT_EXTENSION = "unknown_leg_without_extension"
+# Further unknown-leg points on a connection, after another unknown-leg point (task 2.A5): they lie on no drawn segment.
+CHAINED_UNKNOWN_LEG = "chained_unknown_leg"
+# Places where a drawn segment is not yet connected to the next one by an unknown leg (the next segment's first waypoint
+# is marked startsNewSegment), left by a route that is only half built (task 2.A5).
+UNCONNECTED_SEGMENT_BREAK = "unconnected_segment_break"
 # Timed turn points of the route itself (not SP, FP or hidden gates): the known time gates of a known circuit.
 TIMED_TURN_POINT = "timed_turn_point"
 # Route waypoints that are not where the ordering requirement expects them (see WaypointOrdering).
@@ -56,7 +59,10 @@ TOOL_LANDING_AREA = "landing_area"
 TOOL_TAKEOFF_GATE = "takeoff_gate"
 TOOL_LANDING_GATE = "landing_gate"
 TOOL_UNKNOWN_LEG_POINT = "unknown_leg_point"
+# Not a step of any task type's guide since 2.A5 connects its segments (the editor places extensions itself); the editor
+# still uses it for a point whose type is changed by hand.
 TOOL_EXTENSION_WAYPOINT = "extension_waypoint"
+TOOL_CHAINED_UNKNOWN_LEG_POINT = "chained_unknown_leg_point"
 TOOL_CURVED_LEG = "curved_leg"
 TOOLS = (
     TOOL_ROUTE_WAYPOINT,
@@ -73,6 +79,7 @@ TOOLS = (
     TOOL_LANDING_GATE,
     TOOL_UNKNOWN_LEG_POINT,
     TOOL_EXTENSION_WAYPOINT,
+    TOOL_CHAINED_UNKNOWN_LEG_POINT,
     TOOL_CURVED_LEG,
 )
 

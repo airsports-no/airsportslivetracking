@@ -222,7 +222,7 @@ def _attach_curve_controls(targets: list[dict[str, Any]], editable_route) -> lis
         branches.setdefault(feature.get("properties", {}).get("triggerPointId"), []).append(feature)
     for trigger_id, branch in branches.items():
         previous = feature_by_id.get(trigger_id)
-        for feature in sorted(branch, key=lambda item: item.get("properties", {}).get("branchSequence", 0)):
+        for feature in sorted(branch, key=lambda item: item.get("properties", {}).get("branchSequence") or 0):
             properties = feature.get("properties", {})
             name = properties.get("name")
             if name and (leg := curve(properties, previous)):

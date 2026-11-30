@@ -58,7 +58,7 @@ What each task needs of its route:
 | 2.A2 Precision navigation | A route path with at least three route waypoints: **SP first, FP last**, visible turn points between. At least one **hidden gate**. |
 | 2.A3 Contract navigation | Exactly three route waypoints, in this order: **SP, MP, FP**. At least one free **catalogue turnpoint** besides them. |
 | 2.A4 Known circuit | A route path with its waypoints, and at least one **timed turn point**, **hidden gate** or **observation photo**. The timed turn points are the known time gates. |
-| 2.A5 Unknown legs | A route path with at least three route waypoints (SP first, FP last). At least one **unknown-leg point**, and at least one **extension waypoint** after each one. |
+| 2.A5 Unknown legs | A route path with at least three route waypoints (SP first, FP last), drawn as **segments** that are connected by **unknown legs**: every segment except the last has an **unknown-leg point**, where the pilot leaves it. |
 | 2.A6 Turnpoint hunt | **No route path.** Exactly three standalone **timed turnpoints**. At least one **catalogue turnpoint** as a target. |
 | 2.A7 Circle | Exactly one each of **circle start (SP), circle centre (CM), circle entry (X)** and **circle exit (WP)**. |
 | 2.A8 ANR | A route path with its waypoints. |
@@ -311,13 +311,22 @@ The speed term is **always shared against the best pilot** in the task.
 
 ### 2.A5 Navigation with unknown legs
 
-**What the pilot does.** The pilot does not see the whole route. Each unknown-leg point is shown as a photo with a course to turn onto, and the leg that follows is not known beforehand. The pilot flies the true route.
+**What the pilot does.** The pilot gets a map with **segments** drawn on it, and photos. A segment is a run of legs that the pilots see drawn, straight or curved. Each photo shows a feature on the ground with a course printed on it. The pilot follows a segment until they recognise a photo's feature, turns onto that photo's course and flies it, off any drawn segment, until they reach the start of the next segment or recognise the next photo, which gives a new course. The leg flown on a course is an **unknown leg**. It is always one straight leg, because one photo gives one course. The pilot only knows that the unknown-leg point is somewhere along the segment: anywhere from just after the last regular gate to the end of the drawn segment. The route the pilot flies goes from the segment through the unknown-leg point and along the unknown leg to the start of the next segment.
 
-**What the route needs.** Build the true route first, with SP first, FP last and at least one waypoint between. Click a route waypoint to make it an **unknown-leg point**. The guide then goes straight to placing its **extension waypoints**. Each unknown-leg point needs at least one extension waypoint after it. Hidden gates on the true route and observation photos are optional.
+**What the route needs.** Draw the segments first, then connect them. The guide has these steps:
+
+1. **Draw the segments the contestants see.** Place the waypoints of the first segment, starting with SP, with the Route waypoint tool. Straight and curved legs work as in any route (tick Add Curved Leg for a curved leg). When a segment is done, click **Start a new segment** in the step and click the map where the next one begins. There is no leg between two segments. The last segment ends at FP. Draw each segment except the last on **past** the place where the pilot leaves it: the rest of the segment after that place is what keeps the pilots from seeing where the point is.
+2. **Connect the segments.** For each segment except the last, click on the segment where the pilot leaves it. That place becomes the unknown-leg point. On a straight leg it is a point exactly on the leg. On a curved leg the curve is cut there and keeps its shape. Clicking a waypoint of the segment makes that waypoint the point, and clicking the last waypoint of the segment puts the point at the very end of it: that is allowed, the point then has nothing drawn beyond it. The unknown leg runs from the point to the start of the next segment and is shown in the editor as an amber dashed line, which the contestants do not see. A click on a segment that is already connected chooses the place again. The first waypoint of a segment cannot be the point, and the last segment is never left.
+3. **More than one unknown leg in a row (optional).** For a second photo and course before the next segment, click on an unknown leg (the dashed line) in the step **Add a further point**. The point is placed exactly on the leg you click, and nothing is drawn there for the contestants: the connection then has two straight legs, each with its own photo and course. You can add as many as you like.
+4. **Hidden gates (optional)** on the segments and on the unknown legs, with the Hidden gate tool. Observation photos are optional too.
+
+The rest of a connected segment after its unknown-leg point stays on the map as you drew it, and you never place anything for it. A route that is only half built can be saved: the segments are kept as they are, and the guide shows the connecting step as not done until every segment except the last has its unknown-leg point.
+
+**The segment does not bend at the point.** The map the pilots get does not stop at an unknown-leg point: the segment goes on through the point and past it, and the pilot has to recognise the feature in the photo to know where to turn. If the segment bends at the point, the pilots can see where it is. Because you choose the point on a segment that is already drawn, the segment cannot bend at it, for straight and curved legs alike. If you move a waypoint next to the point afterwards, the point moves with it and stays on the segment; if you drag the point itself it slides along the segment. A route made earlier, or a point that you moved by hand off its segment, can still bend: the editor then warns with a red ring and the size of the turn on the point, a warning in the guide's step and in the route's list of problems, and a note when you save. Choose a place where the segment runs straight on or curves smoothly. The warning never stops you from saving. A bend of up to 2.5 degrees counts as straight, because a point placed by hand is never exactly on a line. A leg that is a curve counts by the direction of the curve at the point. A point at the very end of its segment, or a further point on an unknown leg, has no segment leaving it, so there is nothing to bend.
 
 **What is declared.** Nothing. Every pilot flies the same task.
 
-**How it is scored.** As 2.A4, without declared times and without the speed term: hidden gates, time gates and observation photos as in the table of 2.A4, and 50% for each backtrack. Backtracking is only judged on the true route. The extension waypoints do not count as active legs.
+**How it is scored.** As 2.A4, without declared times and without the speed term: hidden gates, time gates and observation photos as in the table of 2.A4, and 50% for each backtrack. Backtracking is only judged on the route the pilot flies. The rest of a segment after its unknown-leg point does not count as an active leg, and each further unknown-leg point of a connection is a gate of the flown route, with its own photo.
 
 **What you can change.** As for 2.A4.
 
@@ -512,7 +521,7 @@ These are things the system does not detect or does not do. Each one has been ch
 - **2.A3: turn points visited once.** A point counts once. Flying over it again gives nothing and costs nothing extra.
 - **Time errors are rounded to the nearest second.**
 - **Photo identification in the hunts and in 2.A3.** Targets score when the aircraft crosses them. The catalogue's "photo wrongly identified: 50% of its value" is not implemented, and the photos of these tasks are not scored. Photos are scored only in 2.A4 and 2.A5, and only when the app registration is allowed.
-- **Only the true route is active in 2.A5.** Backtracking is not judged on the extension waypoints.
+- **Only the route the pilot flies is active in 2.A5.** Backtracking is not judged on the rest of a segment past its unknown-leg point.
 - **Two time limits count from take-off**, not from the start point: the maximum task duration and the fuel endurance. The end of a hunt is the last gate crossed.
 - **The residual fuel setting of 2.B3** is information only. It is not scored.
 - **No "disqualified" mark.** Only DNF is shown. To disqualify a flight, apply a 100% percentage penalty.

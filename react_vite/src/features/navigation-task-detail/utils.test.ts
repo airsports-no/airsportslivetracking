@@ -1,4 +1,4 @@
-import { formatDateKeyInZone, formatTimeInZone, formatWholeNumber, formatWindDirection, joinTmax, splitTmax } from './utils';
+import { calculatorStatusChanged, createLatestGuard, formatDateKeyInZone, formatTimeInZone, formatWholeNumber, formatWindDirection, joinTmax, splitTmax } from './utils';
 
 describe('formatTimeInZone', () => {
   it('formats an ISO time in the given time zone as HH:MM:SS', () => {
@@ -57,5 +57,35 @@ describe('Tmax of 2.A1', () => {
     expect(joinTmax('', '90')).toBe(90);
     expect(joinTmax('', '')).toBeNull();
     expect(joinTmax('0', '0')).toBeNull();
+  });
+});
+
+describe('calculatorStatusChanged', () => {
+  it('is false when nothing started or stopped', () => {
+    expect(calculatorStatusChanged({ 1: true, 2: false }, { 1: true, 2: false })).toBe(false);
+    expect(calculatorStatusChanged({}, {})).toBe(false);
+  });
+
+  it('is true when a calculator starts or stops', () => {
+    expect(calculatorStatusChanged({ 1: false }, { 1: true })).toBe(true);
+    expect(calculatorStatusChanged({ 1: true }, { 1: false })).toBe(true);
+  });
+
+  it('counts a contestant missing from a poll as not running', () => {
+    expect(calculatorStatusChanged({ 1: false }, {})).toBe(false);
+    expect(calculatorStatusChanged({}, { 3: false })).toBe(false);
+    expect(calculatorStatusChanged({ 1: true }, {})).toBe(true);
+    expect(calculatorStatusChanged({}, { 3: true })).toBe(true);
+  });
+});
+
+describe('createLatestGuard', () => {
+  it('only lets the request started last count', () => {
+    const guard = createLatestGuard();
+    const first = guard.start();
+    expect(first()).toBe(true);
+    const second = guard.start();
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
   });
 });

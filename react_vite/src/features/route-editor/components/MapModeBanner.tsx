@@ -1,6 +1,5 @@
 import React from 'react';
 import { Activity, Anchor, Camera, Hexagon, MousePointerClick, PlusCircle, Tag, Wand2, X } from 'lucide-react';
-import type { DummyBranchPhase } from '../unknownLegWizard';
 import { bannerSentence, type BannerIcon, type BannerTone, type ModeBanner } from '../modeBanner';
 
 const ICONS: Record<BannerIcon, React.ComponentType<{ size?: number; className?: string }>> = {
@@ -31,8 +30,6 @@ interface MapModeBannerProps {
   onStop: () => void;
   // A guide step is active: its button, "Done, next step" or "Stop".
   guideAction?: { label: string; onDone: () => void; description?: string } | null;
-  dummyBranchPhase?: DummyBranchPhase;
-  awaitingNonTriggerSelection?: boolean;
 }
 
 // The one banner over the map for every placing state, started from the toolbar or from the guide: what a click does
@@ -42,8 +39,6 @@ const MapModeBanner: React.FC<MapModeBannerProps> = ({
   title,
   onStop,
   guideAction = null,
-  dummyBranchPhase = 'idle',
-  awaitingNonTriggerSelection = false,
 }) => {
   const Icon = ICONS[banner.icon];
   const tone = TONES[banner.tone];
@@ -52,8 +47,12 @@ const MapModeBanner: React.FC<MapModeBannerProps> = ({
   const doneIsStop = guideAction?.label === 'Stop';
 
   return (
+    // Where the map is narrow (a narrow window, the sidebar beside it) the banner takes the width of the map, below the map
+    // selector. From 1000px of window it goes right of the selector (21rem from the left, which leaves it at least 20rem),
+    // and from 1700px, where the map is wide enough to centre it clear of the selector, it is centred.
+    <div className="pointer-events-none absolute top-32 left-4 right-4 z-[999] flex justify-center min-[1000px]:top-20 min-[1000px]:left-[21rem] min-[1700px]:left-4">
     <div
-      className="absolute top-20 left-1/2 z-[999] w-max max-w-[min(38rem,calc(100%-2rem))] -translate-x-1/2 pointer-events-auto"
+      className="pointer-events-auto w-max max-w-[min(38rem,100%)]"
       role="status"
       data-testid="map-mode-banner"
       data-mode-kind={banner.kind}
@@ -76,11 +75,7 @@ const MapModeBanner: React.FC<MapModeBannerProps> = ({
           </button>
         )}
       </div>
-      {dummyBranchPhase === 'awaiting_trigger' && awaitingNonTriggerSelection && (
-        <div className="mt-1 rounded-full border border-warning/30 bg-base-100/95 px-3 py-1 text-xs text-base-content/80 shadow">
-          That waypoint isn't an unknown-leg point: pick an amber one, or change a waypoint's type to Unknown Leg.
-        </div>
-      )}
+    </div>
     </div>
   );
 };

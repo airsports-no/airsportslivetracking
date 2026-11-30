@@ -19,6 +19,9 @@ export interface HistoryEntry<T> {
   snapshot: T;
   // Changes recorded with the same key are one step (a drag, typing in one field, an undoable step of the caller).
   key?: string;
+  // The step's own identity, kept when later changes join it: two steps can have the same key (the same field edited
+  // again after the window), never the same id.
+  id: number;
   // When the entry was last changed; -Infinity for an entry that was restored, so nothing joins onto it.
   time: number;
 }
@@ -29,9 +32,15 @@ export interface History<T> {
   future: HistoryEntry<T>[];
 }
 
+let lastStepId = 0;
+const newStepId = (): number => {
+  lastStepId += 1;
+  return lastStepId;
+};
+
 export const createHistory = <T>(initial: T): History<T> => ({
   past: [],
-  present: { snapshot: initial, time: -Infinity },
+  present: { snapshot: initial, time: -Infinity, id: newStepId() },
   future: [],
 });
 
@@ -63,10 +72,10 @@ export const recordSnapshot = <T>(history: History<T>, snapshot: T, options: Rec
     if (sameSnapshot(before.snapshot, snapshot)) {
       return { past: history.past.slice(0, -1), present: { ...before, time: -Infinity }, future: [] };
     }
-    return { past: history.past, present: { snapshot, key, time: now }, future: [] };
+    return { past: history.past, present: { snapshot, key, time: now, id: history.present.id }, future: [] };
   }
   const past = [...history.past, history.present].slice(-MAX_HISTORY_STEPS);
-  return { past, present: { snapshot, key, time: now }, future: [] };
+  return { past, present: { snapshot, key, time: now, id: newStepId() }, future: [] };
 };
 
 // The restored entry keeps its key (the handle of a step finds it by it) but nothing joins onto it any more.
@@ -86,9 +95,18 @@ export const redo = <T>(history: History<T>): History<T> => {
 
 // Undoes the step recorded with [key], and every step made after it (they stay redoable). null when that step is no
 // longer there: it was undone already, dropped by the limit, or replaced by a new change after an undo.
-export const undoStep = <T>(history: History<T>, key: string): History<T> | null => {
-  if (history.present.key === key) return history.past.length > 0 ? undo(history) : null;
-  const index = history.past.findIndex((entry) => entry.key === key);
+export const undoStep = <T>(history: History<T>, key: string): History<T> | null => (
+  undoWhere(history, (entry) => entry.key === key)
+);
+
+// The same for the step with the identity [id] (see HistoryEntry.id).
+export const undoStepById = <T>(history: History<T>, id: number): History<T> | null => (
+  undoWhere(history, (entry) => entry.id === id)
+);
+
+const undoWhere = <T>(history: History<T>, matches: (entry: HistoryEntry<T>) => boolean): History<T> | null => {
+  if (matches(history.present)) return history.past.length > 0 ? undo(history) : null;
+  const index = history.past.findIndex(matches);
   if (index <= 0) return null;
   const undone = [...history.past.slice(index), history.present];
   return {
@@ -100,6 +118,9 @@ export const undoStep = <T>(history: History<T>, key: string): History<T> | null
 
 // Whether the step recorded with [key] is the latest one (undoing it takes nothing else with it).
 export const isLatestStep = <T>(history: History<T>, key: string): boolean => history.present.key === key && canUndo(history);
+
+// The same for the step with the identity [id].
+export const isLatestStepById = <T>(history: History<T>, id: number): boolean => history.present.id === id && canUndo(history);
 
 // The content changed by something that is not a step of its own (a route loaded, an automatic renaming after an undo):
 // the latest snapshot becomes it without a step and without clearing the redo steps.

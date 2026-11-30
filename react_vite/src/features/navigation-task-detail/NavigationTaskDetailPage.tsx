@@ -11,6 +11,7 @@ import TaskManagementMenu from './components/TaskManagementMenu';
 import ScoringExplanationCard from '../../components/common/ScoringExplanationCard';
 import { generatePath } from '../../urls';
 import { formatDateInterval } from '../../utils';
+import { calculatorStatusChanged, createLatestGuard } from './utils';
 
 const visibilityOf = (task: NavigationTaskDetail): NavigationTaskVisibility => {
   return task.is_public ? 'public' : 'private';
@@ -30,17 +31,26 @@ const NavigationTaskDetailPage: React.FC = () => {
   const [runningStatus, setRunningStatus] = useState<Record<number, boolean>>({});
   const quickAddModalRef = useRef<QuickAddContestantModalHandle>(null);
 
-  const load = useCallback(async () => {
-    if (!contestId || !navigationTaskId) return;
+  // Only the response of the request started last is used: an older one that arrives late must not overwrite a newer one
+  const latestLoad = useRef(createLatestGuard());
+
+  // [silent] reloads the data behind the page that is already shown, without replacing it with the loading indicator.
+  // Resolves to whether the task was loaded (false when it failed, or a later request has replaced this one).
+  const load = useCallback(async (silent?: unknown): Promise<boolean> => {
+    if (!contestId || !navigationTaskId) return true;
+    const isLatest = latestLoad.current.start();
     try {
-      setLoading(true);
+      if (silent !== true) setLoading(true);
       const data = await fetchNavigationTask(Number(contestId), Number(navigationTaskId));
+      if (!isLatest()) return false;
       setTask(data as unknown as NavigationTaskDetail);
       setError(null);
+      return true;
     } catch (err: any) {
-      setError(err.message || 'Failed to load navigation task');
+      if (isLatest()) setError(err.message || 'Failed to load navigation task');
+      return false;
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
   }, [contestId, navigationTaskId]);
 
@@ -51,11 +61,25 @@ const NavigationTaskDetailPage: React.FC = () => {
   useEffect(() => {
     if (!navigationTaskId) return;
     let cancelled = false;
+    // The contestants' state and score are loaded with the page. A calculator that starts or stops (a flight begins or
+    // ends, an uploaded or generated track has been scored) changes them, so the list is then loaded again.
+    let previous: Record<number, boolean> | null = null;
+    // A change that has not been loaded yet (the reload failed): it is tried again at every poll until it succeeds
+    let reloadPending = false;
     const poll = async () => {
       try {
         const statuses = await fetchRunningCalculators(Number(navigationTaskId));
         if (!cancelled) {
-          setRunningStatus(Object.fromEntries(statuses));
+          const next: Record<number, boolean> = Object.fromEntries(statuses);
+          setRunningStatus(next);
+          if (previous && calculatorStatusChanged(previous, next)) reloadPending = true;
+          previous = next;
+          if (reloadPending) {
+            reloadPending = false;
+            load(true).then((loaded) => {
+              if (!loaded && !cancelled) reloadPending = true;
+            });
+          }
         }
       } catch {
         // Transient polling failures aren't worth surfacing as a page-level error.
@@ -67,7 +91,7 @@ const NavigationTaskDetailPage: React.FC = () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [navigationTaskId]);
+  }, [navigationTaskId, load]);
 
   const handleShare = async (visibility: NavigationTaskVisibility) => {
     if (!contestId || !navigationTaskId) return;

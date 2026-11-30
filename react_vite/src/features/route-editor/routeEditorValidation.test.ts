@@ -147,6 +147,20 @@ describe('buildRouteEditorSavePayload', () => {
       selectedTaskTemplateId: 'cima_a5',
     });
 
+  it('keeps the mark of a segment that is not connected yet, and the hidden-gate mark of an extension waypoint', () => {
+    const second = makePoint({ id: 'c', name: 'TP 2', type: 'tp', startsNewSegment: true });
+    const hidden = makePoint({ id: 'e', type: 'dummy', featureType: 'dummy_branch_waypoint', triggerPointId: '2', branchSequence: 0, wasHiddenGate: true });
+    const payload = buildRouteEditorSavePayload({
+      routeName: 'Half built', routePoints: [sp, tp, second, fp], standalonePoints: [hidden], gates: [], observationMarkers: [], polygons: [],
+      showCorridor: false, maxObsDist: 500, hideLabels: false, selectedTaskTemplateId: 'cima_a5', intendedTaskTypes: [],
+    });
+    const marked = payload.route.features.filter((f: any) => f.properties.startsNewSegment).map((f: any) => f.properties.id);
+    expect(marked).toEqual(['c']);
+    expect(payload.route.features.find((f: any) => f.properties.id === 'e').properties.wasHiddenGate).toBe(true);
+    // and the unmarked points carry no mark at all
+    expect(payload.route.features.find((f: any) => f.properties.id === tp.id).properties.startsNewSegment).toBeUndefined();
+  });
+
   it('sets the route name and settings verbatim', () => {
     const payload = basePayload();
     expect(payload.name).toBe('Test route');

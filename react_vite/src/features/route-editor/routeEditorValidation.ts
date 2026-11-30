@@ -199,6 +199,7 @@ export function buildRouteEditorSavePayload(args: {
             isPassing: point.isPassing,
             scoreValue: point.scoreValue ?? undefined,
             unknownLegHeading: point.unknownLegHeading ?? undefined,
+            startsNewSegment: point.startsNewSegment ? true : undefined,
             sequence: index,
           },
           geometry: {
@@ -240,6 +241,7 @@ export function buildRouteEditorSavePayload(args: {
             isPassing: point.isPassing,
             triggerPointId: point.triggerPointId || undefined,
             branchSequence: point.branchSequence ?? index,
+            wasHiddenGate: point.wasHiddenGate ? true : undefined,
             sequence: routePoints.length + otherStandalonePoints.length + index,
           },
           geometry: {

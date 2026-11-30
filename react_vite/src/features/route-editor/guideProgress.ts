@@ -67,3 +67,16 @@ export const doneButtonLabel = (step: WizardStepState): string => (step.fixedCou
 // A new route (no id in the URL) opens with the choice of task; an existing route opens as it is. The choice is made once
 // per editor session: the chosen task is saved in the route's settings, and the route then has an id.
 export const shouldOfferTaskChoice = (routeIdInUrl: string | null | undefined): boolean => !routeIdInUrl;
+
+// What the task the route is made for still needs, in plain words, from the steps that are not met ("Not finished: connect the
+// segments with unknown legs"). Requirements that no step shows count when the backend has answered for this route. Nothing
+// while no task is chosen or its steps are not known.
+export const unfinishedSteps = (checklist: Pick<WizardChecklist, 'steps' | 'generic' | 'confirmed'> | null): string[] => {
+  if (!checklist) return [];
+  const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+  const steps = checklist.steps.filter(isUnmetRequired).map((step) => `Not finished: ${lower(step.label)}`);
+  const generic = checklist.confirmed
+    ? checklist.generic.filter((requirement) => !requirement.satisfied).map((requirement) => `Not finished: ${lower(requirement.label)}`)
+    : [];
+  return [...steps, ...generic];
+};

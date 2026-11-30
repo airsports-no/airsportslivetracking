@@ -90,12 +90,24 @@ export function renumberRoutePoints(points: RoutePoint[], isThreePointBackboneTa
   });
 }
 
+export const CANNOT_REVERSE_CONNECTED_NOTICE = 'A route with unknown legs cannot be reversed: where the pilot leaves each segment, and the part of the segment beyond that, only make sense in the direction they were drawn. Disconnect the segments first, or draw the route the other way round.';
+
+// Whether the route holds unknown-leg points (a 2.A5 route whose segments are connected). Its connections have a
+// direction (the pilot leaves a segment at the point, and the drawn segment goes on past it), so it has no reversal.
+export const hasConnectedSegments = (points: RoutePoint[]): boolean => points.some((point) => point.type === 'ul');
+
 export function reverseRoutePoints(points: RoutePoint[], isThreePointBackboneTask: boolean): RoutePoint[] {
-  if (points.length < 2) {
+  if (points.length < 2 || hasConnectedSegments(points)) {
     return points;
   }
 
-  const reversedPoints = [...points].reverse();
+  // A mark "this waypoint starts a new segment" sits on the first point of the segment: after the reversal that is the
+  // point that preceded the marked one, which is now the first of the segment (the break stays between the same two)
+  const markedAfter = new Set(points.flatMap((point, index) => (index > 0 && point.startsNewSegment ? [points[index - 1].id] : [])));
+  const reversedPoints = [...points].reverse().map((point) => {
+    const { startsNewSegment: _mark, ...rest } = point;
+    return (markedAfter.has(point.id) ? { ...rest, startsNewSegment: true } : rest) as RoutePoint;
+  });
   const segmentInfo = points.slice(1).map((point) => ({
     segmentType: point.segmentType,
     controlLat: point.controlLat,
@@ -119,7 +131,7 @@ export function reverseRoutePoints(points: RoutePoint[], isThreePointBackboneTas
       nextPoint.type = 'tp';
     }
 
-    if (index > 0) {
+    if (index > 0 && !nextPoint.startsNewSegment) {
       const segment = reversedSegmentInfo[index - 1];
       nextPoint.segmentType = segment.segmentType || 'straight';
       nextPoint.controlLat = segment.controlLat;

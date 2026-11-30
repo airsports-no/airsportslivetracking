@@ -239,6 +239,7 @@ from display.services.route_compatibility import (
     evaluate_route_requirements,
     extract_route_primitives,
     get_blocking_reasons,
+    get_route_warnings,
 )
 from display.services.scorecard_gate_applicability import get_applicable_gate_types, get_applicable_scalar_groups
 from display.services.scoring_explanation import (
@@ -991,7 +992,9 @@ class EditableRouteViewSet(ModelViewSet):
                     "flags": definition.route_editor_flags,
                 }
             )
-        return Response({"compatible_task_types": compatible_task_types, "subtypes": subtypes})
+        # Not requirements: the route is still valid for these task types (see display.services.unknown_leg_bend)
+        warnings = [warning.as_dict() for warning in get_route_warnings(unsaved_route)]
+        return Response({"compatible_task_types": compatible_task_types, "subtypes": subtypes, "warnings": warnings})
 
     @action(detail=False, methods=["get"], url_path="task_templates")
     def task_templates(self, request, *args, **kwargs):

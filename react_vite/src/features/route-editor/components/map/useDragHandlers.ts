@@ -3,8 +3,10 @@ import { hasControl } from '../../curveControl';
 import L from 'leaflet';
 import { getQuadraticBezierPoints } from '../../../../utils/bezierPoints';
 import { RoutePoint, Polygon, ObservationMarker, SelectionType, Mode } from '../../../../types';
+import { selectPointByClick } from '../../pointSelection';
 import { nextOnDummyBranch } from '../../unknownLegWizard';
 import { greatCircleLatLngs } from './renderers';
+import { routeRuns } from '../../routeRuns';
 import { createDragPreview, type DragPreview } from './dragPreview';
 
 interface useDragHandlersProps {
@@ -69,17 +71,16 @@ export default function useDragHandlers({
     return (drag.preview as DragPreview).update(tentative);
   };
 
+  // The segments of the route as the drag leaves them (see routeRuns): the unknown legs and the extensions are drawn again
+  // when the drag is dropped
   const drawRoute = (points: RoutePoint[]) => {
-    const latLngs: L.LatLng[] = [];
-    points.forEach((p, i) => {
-      if (i === 0) latLngs.push(L.latLng(p.lat, p.lng));
-      else if (p.segmentType === 'curved' && hasControl(p)) {
-        latLngs.push(...getQuadraticBezierPoints(points[i - 1], p, { lat: p.controlLat, lng: p.controlLng }));
-      } else {
-        latLngs.push(...greatCircleLatLngs(points[i - 1], p));
-      }
-    });
-    routeLineRef.current?.setLatLngs(latLngs);
+    const { segments } = routeRuns(points, []);
+    routeLineRef.current?.setLatLngs(segments.map((run) => [
+      L.latLng(run[0].from.lat, run[0].from.lng),
+      ...run.flatMap((leg) => (leg.to.segmentType === 'curved' && hasControl(leg.to)
+        ? getQuadraticBezierPoints(leg.from, leg.to, { lat: leg.to.controlLat, lng: leg.to.controlLng })
+        : greatCircleLatLngs(leg.from, leg.to))),
+    ]));
   };
 
   const handleDragMove = (e: L.LeafletMouseEvent) => {
@@ -304,9 +305,8 @@ export default function useDragHandlers({
     } else {
       // Click
       if (type === 'point') {
-        setSelectedId(id);
-        setSelectionType(dragRef.current.selectionType || 'point');
-        setMode('view');
+        // The mode first: the selection can start a guide step that sets it (see selectPointByClick)
+        selectPointByClick({ setMode, setSelectedId, setSelectionType }, id, dragRef.current.selectionType || 'point');
       } else if (type === 'poly_body' || type === 'poly_vertex') {
         setSelectedId(polyId);
         setSelectionType('polygon');

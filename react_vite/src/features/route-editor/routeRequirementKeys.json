@@ -20,6 +20,7 @@
     "route_waypoints",
     "takeoff_gate",
     "unknown_leg",
-    "unknown_leg_extension"
+    "unknown_leg_connection",
+    "chained_unknown_leg"
   ]
 }

@@ -39,6 +39,8 @@ import {
   renumberRoutePoints,
   reorderItemsById,
   reverseRoutePoints,
+  hasConnectedSegments,
+  CANNOT_REVERSE_CONNECTED_NOTICE,
   SECRET_GATE_CHECKS,
   setWidthOfPoints,
   updateItemById,
@@ -60,18 +62,37 @@ import { getWizardTransition } from '../routeEditorWizardTransitions';
 import { getModeBanner } from '../modeBanner';
 import { editorKeyAction } from '../routeEditorKeys';
 import { selectionAfterRestore, type RouteSnapshot } from '../routeHistory';
-import { hasRemoval, planRouteChange, removalNotice } from '../routeIntegrity';
+import { hasRemoval, planRouteChange, removalNotice, removedByRouteChange } from '../routeIntegrity';
 import RouteChangeNotice, { type RouteNotice } from '../components/RouteChangeNotice';
 import useRouteHistory from '../useRouteHistory';
 import { useToast } from '../../competition-map/hooks/useToast';
 import {
-  buildDummyBranchWaypoint,
-  getDummyBranchPhase,
-  getWizardBannerText,
-  isUnknownLegTrigger,
   nameUnknownLegsRoutePoints,
   previousOnDummyBranch,
 } from '../unknownLegWizard';
+import {
+  unknownLegBends,
+  unknownLegBendWarnings,
+} from '../unknownLegBend';
+import {
+  addChainedPoint,
+  asSegmentStart,
+  canStartNewSegment,
+  connectAtLeg,
+  connectAtWaypoint,
+  DRAWING_SEGMENT_PROMPT,
+  NEW_SEGMENT_PROMPT,
+  NOT_A_SEGMENT_FOR_CHAIN_NOTICE,
+  NOT_ON_A_SEGMENT_NOTICE,
+  NOT_ON_AN_UNKNOWN_LEG_NOTICE,
+  segmentMarks,
+  settleRoute,
+  type SegmentChange,
+} from '../unknownLegSegments';
+import type { StepAction } from '../components/TaskWizardPanel';
+
+// How long a notice about a click that did nothing stays
+const NOTICE_MS = 4000;
 
 export default function RouteEditor() {
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
@@ -113,7 +134,8 @@ export default function RouteEditor() {
   const [currentWizardActionLabel, setCurrentWizardActionLabel] = useState<string | null>(null);
   const [pendingPointTypeSelection, setPendingPointTypeSelection] = useState<RoutePoint['type'] | null>(null);
   const [pendingPointFeatureTypeSelection, setPendingPointFeatureTypeSelection] = useState<RoutePoint['featureType'] | undefined>(undefined);
-  const [dummyBranchTriggerId, setDummyBranchTriggerId] = useState<string | null>(null);
+  // 2.A5: the next waypoint placed begins a new segment (Start a new segment was pressed)
+  const [startingNewSegment, setStartingNewSegment] = useState(false);
   const [wizardPrompt, setWizardPrompt] = useState<string | null>(null);
   // The guide step that is active: the tool it started. Cleared when the step stops (stopWizardAction).
   const [activeGuideTool, setActiveGuideTool] = useState<RouteRequirementTool | null>(null);
@@ -122,6 +144,8 @@ export default function RouteEditor() {
   const [taskChoiceOpen, setTaskChoiceOpen] = useState(() => shouldOfferTaskChoice(paramRouteId));
   // A task was chosen: its first unmet required step starts as soon as the steps are known.
   const [startFirstStep, setStartFirstStep] = useState(false);
+  // A saved route made for a task was opened: the guide opens on its first unmet required step, if it has one.
+  const [openGuideOnLoad, setOpenGuideOnLoad] = useState(false);
   const visibleTaskTypeGroups = useMemo(() => {
     const groups = document.configuration.visibleTaskTypeGroups;
     if (Array.isArray(groups) && groups.length > 0) {
@@ -188,9 +212,14 @@ export default function RouteEditor() {
     () => ({ routePoints, standalonePoints, gates, observationMarkers, polygons }),
     [routePoints, standalonePoints, gates, observationMarkers, polygons],
   );
+  // The route points as they were last settled (see settleRoute below)
+  const [settledPoints, setSettledPoints] = useState<{ routePoints: RoutePoint[]; standalonePoints: RoutePoint[] } | null>(null);
   const restoreContent = useCallback((snapshot: RouteSnapshot) => {
     setRoutePoints(snapshot.routePoints);
     setStandalonePoints(snapshot.standalonePoints);
+    // The snapshot is a route as it was already settled: it is the new reference of the settling (see below), so that the
+    // settling does not take the change back as a move of the points next to an unknown-leg point and move the point
+    setSettledPoints({ routePoints: snapshot.routePoints, standalonePoints: snapshot.standalonePoints });
     setGates(snapshot.gates);
     setObservationMarkers(snapshot.observationMarkers);
     setPolygons(snapshot.polygons);
@@ -219,7 +248,7 @@ export default function RouteEditor() {
     maxObsDistRef.current = maxObsDist;
     selectedIdRef.current = selectedId;
   }, [routePoints, observationMarkers, maxObsDist, selectedId]);
-  const showLegNotice = useCallback((message: string) => showToast(message, 'info', 5000), [showToast]);
+  const showLegNotice = useCallback((message: string) => showToast(message, 'info', NOTICE_MS), [showToast]);
   const [routeNotice, setRouteNotice] = useState<RouteNotice | null>(null);
   const noticeCounterRef = useRef(0);
   const dismissRouteNotice = useCallback(() => setRouteNotice(null), []);
@@ -250,22 +279,61 @@ export default function RouteEditor() {
     });
   }, [runUndoableStep]);
 
-  // 2.A5: the generated map labels every shown point, so the points are numbered in the order the map shows them
-  // (dummy legs included) instead of carrying generic names. Also renames an older route when it is opened. Done while
-  // rendering, once per change of the points (https://react.dev/learn/you-might-not-need-an-effect), not in an effect.
-  const [namedPoints, setNamedPoints] = useState<{ routePoints: RoutePoint[]; standalonePoints: RoutePoint[] } | null>(null);
+  // 2.A5, done while rendering, once per change of the points (https://react.dev/learn/you-might-not-need-an-effect), not in
+  // an effect, so that the change and its correction are one step of the history:
+  //  - an unknown-leg point stays ON its segment when a point next to it is moved, or slides along it when it is dragged
+  //    (see settleRoute), so that the segment the contestants see does not bend at it;
+  //  - the generated map labels every shown point, so the points are numbered in the order the map shows them (extension
+  //    waypoints included) instead of carrying generic names. Also renames an older route when it is opened.
+  const [movedGateNotice, setMovedGateNotice] = useState<{ text: string } | null>(null);
   if (
     hasExtensionWaypoints
-    && (namedPoints?.routePoints !== routePoints || namedPoints?.standalonePoints !== standalonePoints)
+    && (settledPoints?.routePoints !== routePoints || settledPoints?.standalonePoints !== standalonePoints)
   ) {
-    const named = nameUnknownLegsRoutePoints(routePoints, standalonePoints);
-    setNamedPoints(named);
+    const kept = settleRoute(settledPoints, { routePoints, standalonePoints });
+    const named = nameUnknownLegsRoutePoints(kept.routePoints, kept.standalonePoints);
+    setSettledPoints(named);
     if (named.routePoints !== routePoints || named.standalonePoints !== standalonePoints) {
       setRoutePoints(named.routePoints);
       setStandalonePoints(named.standalonePoints);
       setIsDirty(true);
     }
+    // Photos that the moved point has put out of range go too, as with any other change of the route
+    const movedAway = named.routePoints !== routePoints
+      ? removedByRouteChange(routePoints, named.routePoints, observationMarkers, maxObsDist).photos
+      : [];
+    if (movedAway.length > 0) {
+      const gone = new Set(movedAway.map((photo) => photo.id));
+      setObservationMarkers(observationMarkers.filter((photo) => !gone.has(photo.id)));
+      if (selectedId && gone.has(selectedId)) {
+        setSelectedId(null);
+        setSelectionType(null);
+      }
+    }
+    const texts: string[] = [];
+    if (kept.removedGates.length > 0) {
+      const gateNames = kept.removedGates.map((gate) => gate.name).join(', ');
+      texts.push(`Removed the hidden ${kept.removedGates.length === 1 ? 'gate' : 'gates'} ${gateNames}: the unknown leg ${kept.removedGates.length === 1 ? 'it was' : 'they were'} on moved with its point.`);
+    }
+    if (movedAway.length > 0) {
+      const photoNotice = removalNotice({ hiddenGates: [], photos: movedAway, legCount: 0 }, maxObsDist);
+      if (photoNotice) texts.push(photoNotice);
+    }
+    if (texts.length > 0) setMovedGateNotice({ text: texts.join(' ') });
   }
+  // The removal was made while rendering, as part of the step of the change that moved the point: the notice has the same
+  // Undo as any other removal. After the history has recorded that render (its effect is declared first, so it has run).
+  const { latestStep } = history;
+  useEffect(() => {
+    if (!movedGateNotice) return;
+    const step = latestStep();
+    if (!step) {
+      showToast(movedGateNotice.text, 'info', 6000);
+      return;
+    }
+    noticeCounterRef.current += 1;
+    setRouteNotice({ id: noticeCounterRef.current, text: movedGateNotice.text, step });
+  }, [movedGateNotice, latestStep, showToast]);
 
   useEffect(() => {
     modeRef.current = mode;
@@ -347,6 +415,7 @@ export default function RouteEditor() {
 
           if (data.name) setRouteName(data.name);
           loadRouteData(data.route);
+          if (getTaskTemplateById(data.settings?.selectedTaskTemplateId)) setOpenGuideOnLoad(true);
         })
         .catch(err => console.error(err));
     }
@@ -429,34 +498,38 @@ export default function RouteEditor() {
   // requirements are not known: the backend still decides compatibility).
   const activeStepMaximum = findStep(wizardChecklist?.steps ?? [], activeGuideTool)?.maximum ?? null;
 
-  const beginDummyBranchStep = useCallback((triggerId: string | null) => {
-    const extension = findStep(wizardChecklist?.steps ?? [], 'extension_waypoint');
-    const step = getToolWizardStep('extension_waypoint', extension?.label ?? 'Extension waypoints', extension?.help ?? getToolAction('extension_waypoint').prompt);
-    if (!step) return;
-
-    setActiveGuideTool('extension_waypoint');
-    const transition = getWizardTransition(step, (item) => getToolAction(item.key as RouteRequirementTool).prompt);
-    setPendingPointTypeSelection(null);
-    setPendingPointFeatureTypeSelection(undefined);
-    setCurrentWizardActionLabel(transition.currentWizardActionLabel);
-    setWizardRouteInsertType(transition.wizardRouteInsertType as RoutePoint['type'] | null);
-    setWizardRouteInsertFeatureType(transition.wizardRouteInsertFeatureType as RoutePoint['featureType'] | undefined);
-    setWizardPolygonType(transition.wizardPolygonType as Polygon['type'] | null);
-    setWizardPrompt(transition.routeInsertPrompt);
-    setDummyBranchTriggerId(triggerId);
+  // The result of a click that chooses where the pilot leaves a segment, or adds a further unknown-leg point: the route as it
+  // is then (through changeRoutePoints, so that what the change makes illegal is removed in the same undoable step) or why
+  // the click cannot do it. The step stays active for the next click.
+  const applySegmentChange = useCallback((result: SegmentChange) => {
+    if (result.kind === 'notice') {
+      // A click that is answered with a notice changes nothing, the selection and the guide's panel included
+      showToast(result.message, 'info', NOTICE_MS);
+      setSelectedId(null);
+      setSelectionType('wizard');
+      return;
+    }
+    markDirty();
+    changeRoutePoints(result.routePoints);
+    setStandalonePoints(result.standalonePoints);
+    setSelectedId(null);
     setSelectionType('wizard');
-
-    // A non-null triggerId is only ever handed in by a caller that already knows it names (or, for
-    // the just-converted-to-'ul' case, is about to become) a valid trigger - checking it against
-    // routePointsRef here would race the change convertSelectedBackbonePointToType
-    // just made, since the ref only catches up after that render commits.
-    setMode(triggerId ? 'add_point' : 'view');
-  }, [wizardChecklist]);
+    if (result.note) showToast(result.note, 'info', NOTICE_MS);
+  }, [showToast, markDirty, changeRoutePoints]);
 
   const handleMapClick = useCallback((latlng: LatLng) => {
     if (mode === 'view') {
+      // 2.A5: a click on the map where the step wants a segment or an unknown leg says so (a click on one is handled by it)
+      if (pendingPointTypeSelection === 'ul' && (activeGuideTool === 'unknown_leg_point' || activeGuideTool === 'chained_unknown_leg_point')) {
+        applySegmentChange({
+          kind: 'notice',
+          message: activeGuideTool === 'chained_unknown_leg_point' ? NOT_ON_AN_UNKNOWN_LEG_NOTICE : NOT_ON_A_SEGMENT_NOTICE,
+        });
+        return;
+      }
       setSelectedId(null);
-      setSelectionType(null);
+      // A guide step has its own panel: a click on empty map does not replace it with the list of points
+      if (!(activeGuideTool && selectionType === 'wizard')) setSelectionType(null);
       return;
     }
 
@@ -530,19 +603,6 @@ export default function RouteEditor() {
     }
 
     if (mode === 'add_point') {
-      if (wizardRouteInsertType && wizardRouteInsertFeatureType === 'dummy_branch_waypoint') {
-        const selectedTrigger = routePoints.find((point) => point.id === dummyBranchTriggerId && isUnknownLegTrigger(point));
-        if (!selectedTrigger) {
-          return;
-        }
-        const siblingBranchPoints = standalonePoints.filter(
-          (point) => point.featureType === 'dummy_branch_waypoint' && point.triggerPointId === selectedTrigger.id,
-        );
-        const newPoint = buildDummyBranchWaypoint(latlng, selectedTrigger, siblingBranchPoints);
-        setStandalonePoints((prev) => [...prev, newPoint]);
-        setIsDirty(true);
-        return;
-      }
       if (wizardRouteInsertType && routePoints.length >= 2) {
         const count = routePoints.filter((point) => point.type === wizardRouteInsertType).length + 1;
         changeRoutePoints(prev => {
@@ -578,9 +638,12 @@ export default function RouteEditor() {
         }
 
         const newPoints = normalizeRoutePointsBeforeAppend(prev, isThreePointBackboneTask);
-        const newPoint = createBackboneRoutePoint(latlng, newPoints, isThreePointBackboneTask, addCurveMode);
+        const created = createBackboneRoutePoint(latlng, newPoints, isThreePointBackboneTask, addCurveMode);
+        // A new segment begins here: no leg arrives at the waypoint (see unknownLegSegments)
+        const newPoint = hasExtensionWaypoints && startingNewSegment && prev.length > 0 ? asSegmentStart(created) : created;
         return [...newPoints, newPoint];
       });
+      setStartingNewSegment(false);
       setIsDirty(true);
       return;
     }
@@ -635,6 +698,8 @@ export default function RouteEditor() {
     tempGatePoint,
     maxObsDist,
     addCurveMode,
+    hasExtensionWaypoints,
+    startingNewSegment,
     wizardRouteInsertType,
     wizardRouteInsertFeatureType,
     currentWizardActionLabel,
@@ -643,10 +708,30 @@ export default function RouteEditor() {
     activeStepMaximum,
     activeGuideTool,
     selectionType,
-    dummyBranchTriggerId,
+    pendingPointTypeSelection,
+    applySegmentChange,
     standalonePointTypes,
     changeRoutePoints,
   ]);
+
+  // A click on a segment while the pilot's turn-off is being chosen: a point on the leg, or on the curve, which is cut there
+  // (see connectAtLeg).
+  const handleConnectClick = useCallback((latlng: LatLng) => {
+    if (activeGuideTool === 'chained_unknown_leg_point') {
+      applySegmentChange({ kind: 'notice', message: NOT_ON_AN_UNKNOWN_LEG_NOTICE });
+      return;
+    }
+    applySegmentChange(connectAtLeg(livePointsRef.current, standalonePoints, latlng));
+  }, [activeGuideTool, applySegmentChange, standalonePoints]);
+
+  // A click on an unknown leg while a further unknown-leg point is being added (see addChainedPoint).
+  const handleChainClick = useCallback((latlng: LatLng) => {
+    if (activeGuideTool !== 'chained_unknown_leg_point') {
+      applySegmentChange({ kind: 'notice', message: NOT_A_SEGMENT_FOR_CHAIN_NOTICE });
+      return;
+    }
+    applySegmentChange(addChainedPoint(livePointsRef.current, standalonePoints, latlng));
+  }, [activeGuideTool, applySegmentChange, standalonePoints]);
 
   const updateSelectedPoint = (field: keyof RoutePoint, value: any) => {
     setIsDirty(true);
@@ -815,6 +900,15 @@ export default function RouteEditor() {
   };
 
   const convertBackbonePointToType = useCallback((id: string, nextType: RoutePoint['type'], nextFeatureType: RoutePoint['featureType'] | undefined) => {
+    // 2.A5: a waypoint chosen as the point where the pilot leaves its segment (see connectAtWaypoint); the step goes on
+    if (nextType === 'ul' && hasExtensionWaypoints) {
+      if (activeGuideTool === 'chained_unknown_leg_point') {
+        applySegmentChange({ kind: 'notice', message: NOT_ON_AN_UNKNOWN_LEG_NOTICE });
+        return;
+      }
+      applySegmentChange(connectAtWaypoint(livePointsRef.current, standalonePoints, id));
+      return;
+    }
     markDirty();
     // Through changeRoutePoints: a hidden gate turned into an unknown-leg point ends legs, so the hidden gates on the
     // legs it now ends are removed (with the notice and the undo step). Runs from an effect, not while rendering.
@@ -822,14 +916,10 @@ export default function RouteEditor() {
     setPendingPointTypeSelection(null);
     setPendingPointFeatureTypeSelection(undefined);
     setSelectionType('point');
-    if (nextType === 'ul') {
-      beginDummyBranchStep(id);
-      return;
-    }
     setCurrentWizardActionLabel(null);
     setWizardPrompt(null);
     setActiveGuideTool(null);
-  }, [beginDummyBranchStep, changeRoutePoints, markDirty]);
+  }, [changeRoutePoints, markDirty, hasExtensionWaypoints, activeGuideTool, applySegmentChange, standalonePoints]);
 
   // A wizard step waiting for a backbone point to convert does so when the user selects one (a click on a point, or on
   // one in the list): in the event handler, not while rendering or in an effect. The conversion clears the pending
@@ -843,8 +933,13 @@ export default function RouteEditor() {
     setSelectionType(type);
     if (type === 'point' && pendingPointTypeSelection && clickedPointIdRef.current) {
       convertBackbonePointToType(clickedPointIdRef.current, pendingPointTypeSelection, pendingPointFeatureTypeSelection);
+    } else if (type === 'standalone_point' && pendingPointTypeSelection === 'ul' && hasExtensionWaypoints) {
+      // A waypoint of the segment past the place where the pilot leaves it: choosing it chooses the place again
+      applySegmentChange(activeGuideTool === 'chained_unknown_leg_point'
+        ? { kind: 'notice', message: NOT_ON_AN_UNKNOWN_LEG_NOTICE }
+        : connectAtWaypoint(livePointsRef.current, standalonePoints, clickedPointIdRef.current ?? ''));
     }
-  }, [pendingPointTypeSelection, pendingPointFeatureTypeSelection, convertBackbonePointToType]);
+  }, [pendingPointTypeSelection, pendingPointFeatureTypeSelection, convertBackbonePointToType, hasExtensionWaypoints, activeGuideTool, applySegmentChange, standalonePoints]);
 
   // Stops the active guide step and the tool it started. The route is not changed.
   const stopWizardAction = useCallback(() => {
@@ -855,9 +950,9 @@ export default function RouteEditor() {
     setCurrentWizardActionLabel(null);
     setPendingPointTypeSelection(null);
     setPendingPointFeatureTypeSelection(undefined);
-    setDummyBranchTriggerId(null);
     setWizardPrompt(null);
     setActiveGuideTool(null);
+    setStartingNewSegment(false);
   }, []);
 
   // Back to select mode from anywhere: stops the tool and the guide step, clears a half-drawn gate line or zone. The
@@ -880,12 +975,6 @@ export default function RouteEditor() {
     const label = state?.label ?? action.shortLabel;
     const help = state?.help || action.prompt;
 
-    if (tool === 'extension_waypoint') {
-      const selectedPoint = routePoints.find((point) => point.id === selectedId) ?? null;
-      beginDummyBranchStep(selectedPoint && isUnknownLegTrigger(selectedPoint) ? selectedPoint.id : null);
-      return;
-    }
-
     const step = getToolWizardStep(tool, label, help);
     if (!step) {
       // No placing tool (curved_leg): nothing is selected and no mode starts; the banner shows how it is done.
@@ -902,7 +991,7 @@ export default function RouteEditor() {
     }
     setPendingPointTypeSelection(null);
     setPendingPointFeatureTypeSelection(undefined);
-    setDummyBranchTriggerId(null);
+    setStartingNewSegment(false);
 
     setActiveGuideTool(tool);
     setCurrentWizardActionLabel(transition.currentWizardActionLabel);
@@ -926,7 +1015,7 @@ export default function RouteEditor() {
     if (transition.mode) {
       setMode(transition.mode);
     }
-  }, [activeGuideTool, beginDummyBranchStep, routePoints, selectedId, stopWizardAction, wizardChecklist]);
+  }, [activeGuideTool, stopWizardAction, wizardChecklist]);
 
   // The step ended (by the user or by itself): start the next unmet required step, or stop. All required steps met is
   // said in the panel and, for a guide that is closed, in a toast.
@@ -1011,29 +1100,15 @@ export default function RouteEditor() {
     if (first) startWizardStep(first.key);
   }
 
-  useEffect(() => {
-    if (wizardRouteInsertFeatureType !== 'dummy_branch_waypoint') {
-      return;
-    }
-    if (selectionType !== 'point' || !selectedId) {
-      return;
-    }
-
-    const selectedPoint = routePointsRef.current.find((point) => point.id === selectedId) ?? null;
-    if (!selectedPoint || !isUnknownLegTrigger(selectedPoint)) {
-      return;
-    }
-
-    setDummyBranchTriggerId(selectedPoint.id);
-    setMode('add_point');
-  }, [selectedId, selectionType, wizardRouteInsertFeatureType]);
-
-  // The trigger being given dummy waypoints stopped being an unknown-leg trigger (deleted or converted): stop placing
-  // them. Done while rendering rather than in an effect; clearing the trigger makes it run once.
-  if (dummyBranchTriggerId && !isUnknownLegTrigger(routePoints.find((point) => point.id === dummyBranchTriggerId) ?? null)) {
-    setDummyBranchTriggerId(null);
-    if (wizardRouteInsertFeatureType === 'dummy_branch_waypoint') {
-      setMode('view');
+  // A saved route that still lacks a required step opens with the guide on that step, as a new route does; a finished one as
+  // it is. Once the verdict for the opened route is known.
+  if (openGuideOnLoad && wizardChecklist && wizardChecklist.steps.length > 0 && compatibilityStatus !== 'pending') {
+    setOpenGuideOnLoad(false);
+    const first = nextUnmetRequiredStep(wizardChecklist.steps);
+    if (first) {
+      setSelectedId(null);
+      setSelectionType('wizard');
+      startWizardStep(first.key);
     }
   }
 
@@ -1067,17 +1142,21 @@ export default function RouteEditor() {
     isCurveRequiredTask,
   ).concat(
     observationPhotoNameProblems(routePoints, standalonePoints, observationMarkers),
-  ).concat(
-    hasExtensionWaypoints
-      ? routePoints
-          .filter((point) => point.type === 'ul')
-          .flatMap((triggerPoint) => (
-            standalonePoints.some((point) => point.featureType === 'dummy_branch_waypoint' && point.triggerPointId === triggerPoint.id)
-              ? []
-              : [`Unknown-leg trigger "${triggerPoint.name}" must have at least one dummy-branch waypoint.`]
-          ))
-      : []
-  ), [routePoints, standalonePoints, observationMarkers, isThreePointBackboneTask, isCircleStandaloneTask, isTimedTurnpointStandaloneTask, isCurveRequiredTask, hasExtensionWaypoints]);
+  ), [routePoints, standalonePoints, observationMarkers, isThreePointBackboneTask, isCircleStandaloneTask, isTimedTurnpointStandaloneTask, isCurveRequiredTask]);
+
+  // 2.A5: where the segment the contestants see bends at an unknown-leg point. A warning, never a reason not to save: it is
+  // shown in the route's list of problems, in the guide's step for connecting the segments and on the map, and the save
+  // goes through (see handleSave). Recomputed with every change of the points, so it follows an edit as soon as it is made.
+  const unknownLegBendList = useMemo(
+    () => (hasExtensionWaypoints ? unknownLegBends(routePoints, standalonePoints) : []),
+    [routePoints, standalonePoints, hasExtensionWaypoints],
+  );
+  // 2.A5: where each segment begins and ends, marked on the map
+  const segmentMarkList = useMemo(
+    () => (hasExtensionWaypoints ? segmentMarks(routePoints, standalonePoints) : undefined),
+    [routePoints, standalonePoints, hasExtensionWaypoints],
+  );
+  const validationWarnings = useMemo(() => unknownLegBendWarnings(unknownLegBendList), [unknownLegBendList]);
 
   const handleSave = async () => {
     if (!routeName || !routeName.trim()) {
@@ -1097,6 +1176,10 @@ export default function RouteEditor() {
     }
 
     showToast('Remember to review the supported task types for this route before saving.', 'info');
+    // Not a reason to stop: the warnings stay in the route's list of problems
+    if (validationWarnings.length > 0) {
+      showToast(`Saving with ${validationWarnings.length === 1 ? 'a warning' : `${validationWarnings.length} warnings`}. ${validationWarnings.join(' ')}`, 'warning');
+    }
 
     const payload: SavePayload = buildRouteEditorSavePayload({
       routeName,
@@ -1130,12 +1213,16 @@ export default function RouteEditor() {
   };
 
   const handleReverseRoute = useCallback(() => {
+    if (hasConnectedSegments(routePoints)) {
+      showToast(CANNOT_REVERSE_CONNECTED_NOTICE, 'info', NOTICE_MS);
+      return;
+    }
     markDirty();
     // Reverse/renumber keeps backbone semantics stable for 3-point tasks:
     // after reversal the authored backbone is still normalized back to SP/MP/FP
     // before persistence, rather than preserving literal pre-reverse labels.
     changeRoutePoints((prevPoints) => reverseRoutePoints(prevPoints, isThreePointBackboneTask));
-  }, [isThreePointBackboneTask, markDirty, changeRoutePoints]);
+  }, [isThreePointBackboneTask, markDirty, changeRoutePoints, routePoints, showToast]);
 
   const handleRenumberWaypoints = useCallback(() => {
     markDirty();
@@ -1143,32 +1230,31 @@ export default function RouteEditor() {
   }, [isThreePointBackboneTask, markDirty, changeRoutePoints]);
 
   const activeStepState = findStep(wizardChecklist?.steps ?? [], activeGuideTool);
-  const dummyBranchPhase = getDummyBranchPhase(
-    wizardRouteInsertFeatureType === 'dummy_branch_waypoint',
-    dummyBranchTriggerId,
-    routePoints,
-  );
-  const activeDummyTrigger = dummyBranchTriggerId
-    ? routePoints.find((point) => point.id === dummyBranchTriggerId) ?? null
+  // 2.A5: what a click does while the segments are being drawn
+  const segmentPrompt = hasExtensionWaypoints && activeGuideTool === 'route_waypoint'
+    ? (startingNewSegment ? NEW_SEGMENT_PROMPT : DRAWING_SEGMENT_PROMPT)
     : null;
-  const bannerText = dummyBranchPhase !== 'idle'
-    ? getWizardBannerText(dummyBranchPhase, activeDummyTrigger?.name)
-    : null;
+  const stepActions: Partial<Record<RouteRequirementTool, StepAction>> | undefined = hasExtensionWaypoints
+    ? {
+      route_waypoint: {
+        label: startingNewSegment ? 'Click the map where the new segment begins' : 'Start a new segment',
+        onClick: () => setStartingNewSegment((previous) => !previous),
+        disabled: !startingNewSegment && !canStartNewSegment(routePoints, standalonePoints),
+        title: 'End this segment and start the next one: there is no leg between two segments. A segment needs two points first.',
+        pressed: startingNewSegment,
+      },
+    }
+    : undefined;
   const modeBanner = getModeBanner({
     mode,
     tempGatePoint,
     activeGuideTool,
-    guidePrompt: bannerText?.instruction || wizardPrompt,
+    guidePrompt: segmentPrompt || wizardPrompt,
     legInsertType: wizardRouteInsertType,
   });
-  const awaitingNonTriggerSelection = dummyBranchPhase === 'awaiting_trigger'
-    && selectionType === 'point'
-    && !!selectedId
-    && !isUnknownLegTrigger(routePoints.find((point) => point.id === selectedId));
-
   return (
     <>
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
+      <ToastContainer toasts={toasts} removeToast={removeToast} placement="toast-bottom toast-end max-w-md" />
       {taskChoiceOpen && (
         <TaskChoiceModal
           visibleTaskTypeGroups={visibleTaskTypeGroups}
@@ -1201,6 +1287,9 @@ export default function RouteEditor() {
           selectedId={selectedId}
           selectionType={selectionType}
           validationErrors={validationErrors}
+          validationWarnings={validationWarnings}
+          stepActions={stepActions}
+          groupBySegment={hasExtensionWaypoints}
           showCorridor={showCorridor}
           setShowCorridor={(val) => {
             setShowCorridor(val);
@@ -1281,7 +1370,6 @@ export default function RouteEditor() {
         {modeBanner && (
           <MapModeBanner
             banner={modeBanner}
-            title={bannerText?.title}
             onStop={stopPlacing}
             guideAction={activeGuideTool
               ? {
@@ -1290,8 +1378,6 @@ export default function RouteEditor() {
                 description: currentWizardActionLabel ?? undefined,
               }
               : null}
-            dummyBranchPhase={dummyBranchPhase}
-            awaitingNonTriggerSelection={awaitingNonTriggerSelection}
           />
         )}
 
@@ -1311,13 +1397,16 @@ export default function RouteEditor() {
           showCorridor={showCorridor}
           hideLabels={hideLabels}
           wizardPolygonType={wizardPolygonType}
-          legInsertType={legInsertTypeFor(mode, wizardRouteInsertType)}
+          // While the unknown-leg point is being chosen a click on a curved leg puts it on the curve
+          legInsertType={pendingPointTypeSelection === 'ul' ? 'ul' : legInsertTypeFor(mode, wizardRouteInsertType)}
+          onConnectClick={pendingPointTypeSelection === 'ul' ? handleConnectClick : undefined}
+          onChainClick={pendingPointTypeSelection === 'ul' ? handleChainClick : undefined}
+          unknownLegBends={unknownLegBendList}
+          segmentMarks={segmentMarkList}
           onNotice={showLegNotice}
           onEdit={markDirty}
           onDragGestureStart={history.beginGesture}
           onDragGestureEnd={history.endGesture}
-          activeTriggerId={dummyBranchPhase === 'placing' ? dummyBranchTriggerId : null}
-          emphasizeUnknownLegTriggers={dummyBranchPhase === 'awaiting_trigger'}
           setRoutePoints={changeRoutePoints}
           setStandalonePoints={setStandalonePoints}
           setGates={setGates}

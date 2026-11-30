@@ -5,11 +5,13 @@ import {
   canUndo as historyCanUndo,
   createHistory,
   isLatestStep,
+  isLatestStepById,
   recordSnapshot,
   redo as redoHistory,
   type History,
   undo as undoHistory,
   undoStep,
+  undoStepById,
   type RouteSnapshot,
 } from './routeHistory';
 
@@ -42,6 +44,9 @@ export interface RouteHistoryApi {
   endGesture: () => void;
   // Runs [change] as one undoable step and gives a handle to undo exactly that step.
   runUndoableStep: (change: () => void) => UndoableStep;
+  // A handle on the latest step as it is now, for a change that was made by rendering (see settleRoute) and is already
+  // part of that step. null while there is nothing to undo.
+  latestStep: () => UndoableStep | null;
 }
 
 /**
@@ -167,6 +172,22 @@ export default function useRouteHistory(content: RouteSnapshot, restore: (snapsh
     };
   }, [endGesture, restoreTo]);
 
+  const latestStep = useCallback((): UndoableStep | null => {
+    const latest = historyRef.current;
+    if (!historyCanUndo(latest)) return null;
+    // Identified by the step's own id, not by its key: a later edit of the same field makes another step with that key
+    const { id } = latest.present;
+    return {
+      undo: () => {
+        const next = undoStepById(historyRef.current, id);
+        if (!next) return false;
+        restoreTo(next);
+        return true;
+      },
+      isLatest: () => isLatestStepById(historyRef.current, id),
+    };
+  }, [restoreTo]);
+
   return {
     canUndo: historyCanUndo(history),
     canRedo: historyCanRedo(history),
@@ -177,5 +198,6 @@ export default function useRouteHistory(content: RouteSnapshot, restore: (snapsh
     beginGesture,
     endGesture,
     runUndoableStep,
+    latestStep,
   };
 }
