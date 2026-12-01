@@ -1,12 +1,13 @@
 {
-  "source": "out/app/app-preflight.mp4",
-  "taps": "app/cuts/taps/app-preflight.taps.json",
+  "source": "out/app/app-own-flight.mp4",
+  "taps": "out/app/app-own-flight.taps.json",
   "out": "public/media/own-test-task-app.mp4",
-  "offset": 0,
-  "note": "For tutorials/scripts/own-test-task.ts (showClip): the pre-flight check, tracking running and stop, cut from the 2026-11-29 recordings (fictional 'Starmoen Open' data and the tutorial account only). Home with the play button, a tap on Pre-flight and its list; the timer counting down with 'Tracking is on'; the stop button, the confirmation and Home. No clip shows the press of the play button.",
+  "offset": 1.0,
+  "note": "For tutorials/scripts/own-test-task.ts (showClip): ONE recording (scenario own-flight, so the status bar's clock is the same all through): Home with the play button, a tap on Pre-flight and its list; Home and a tap on play, the battery advice and Later; the timer counting down to the first gate; the stop button, the confirmation and Home. Fictional 'Starmoen Club Day' data and the tutorial account only.",
   "segments": [
-    { "from": 3.2, "to": 9.4, "label": "Home with the play button, tap Pre-flight, the checks" },
-    { "source": "out/app/app-live-timer.mp4", "taps": "app/cuts/taps/app-live-timer.taps.json", "from": 0, "to": 7, "label": "tracking is on, the timer counts down to the first gate" },
-    { "source": "out/app/app-flight-recorded.mp4", "taps": "app/cuts/taps/app-flight-recorded.taps.json", "from": 2.2, "to": 7.0, "label": "tap stop, confirm, Home" }
+    { "from": 0.8, "to": 8.6, "label": "Home, tap Pre-flight, the checks" },
+    { "from": 14.0, "to": 24.4, "label": "Home, tap play, the battery advice, Later, tracking is on" },
+    { "from": 33.6, "to": 43.0, "label": "the timer counts down to the first gate" },
+    { "from": 72.2, "to": 79.3, "label": "tap stop, confirm, Home" }
   ]
 }

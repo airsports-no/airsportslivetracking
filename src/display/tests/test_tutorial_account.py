@@ -87,6 +87,10 @@ class TestTutorialAccount(TestCase):
                 run_command("--json", "--api-token")
         self.assertFalse(Token.objects.exists())
 
+    def test_json_tells_the_users_id_so_that_the_tool_deletes_only_what_the_account_created(self):
+        result = run_json()
+        self.assertEqual(result["userId"], get_user_model().objects.get(email=EMAIL).pk)
+
     def test_creates_the_account_once(self):
         first = run_json()
         second = run_json()

@@ -66,6 +66,7 @@ class Command(BaseCommand):
 
         result = self._mint_session(user)
         result["email"] = user.email
+        result["userId"] = user.pk  # the video tool deletes only contests this user created (tutorials/src/runner/cleanup.ts)
         result["displayName"] = f"{user.first_name} {user.last_name}".strip()
         result["notes"] = notes
         if options["api_token"]:

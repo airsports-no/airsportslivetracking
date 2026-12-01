@@ -13,9 +13,9 @@ import {
 } from "remotion";
 import { tapMarks, tapPosition } from "../shared/ad";
 import { planCamera } from "../shared/camera";
-import { clipAt, clipBox, type PlacedClip } from "../shared/clip";
+import { clipAt, clipBox, phoneClipLayout, type PlacedClip } from "../shared/clip";
 import { captionCues } from "../shared/captions";
-import { STEP_LEAD_MS, type Edit, type PlacedOverlay } from "../shared/edit";
+import { STEP_LEAD_MS, type Edit, type PlacedLine, type PlacedOverlay } from "../shared/edit";
 import { HEADER_HEIGHT, VIDEO, WINDOW_MARGIN } from "../shared/layout";
 import { isHidden, type Action, type Box, type Frame, type Timeline } from "../shared/timeline";
 import { brand } from "./brand";
@@ -149,7 +149,7 @@ export const Screen = ({
         </div>
       </div>
       {edit.clips.map((clip) => (
-        <ClipLayer key={clip.step} clip={clip} outMs={outMs} />
+        <ClipLayer key={clip.step} clip={clip} outMs={outMs} lines={edit.narration} />
       ))}
       {voice &&
         edit.narration.map(
@@ -183,7 +183,9 @@ export const Screen = ({
           windowWidth={windowWidth}
         />
       ))}
-      {(showCaptions ?? timeline.captions) && <Captions edit={edit} outMs={outMs} />}
+      {(showCaptions ?? timeline.captions) && !edit.clips.some((clip) => clip.frame === "phone" && clipAt(clip, outMs).visible) && (
+        <Captions edit={edit} outMs={outMs} />
+      )}
       {getRemotionEnvironment().isStudio && <StepBadge timeline={timeline} edit={edit} srcMs={srcMs} />}
     </AbsoluteFill>
   );
@@ -194,13 +196,20 @@ const CLIP_AREA = { top: HEADER_HEIGHT + 10, height: 790 };
 
 // A clip (showClip) over the page for its stretch: a phone in the middle of the frame on the brand's background, with a ring at each touch
 // the file's taps log; a landscape picture (no frame) is shown whole in the same place. The page stands still behind it.
-const ClipLayer = ({ clip, outMs }: { clip: PlacedClip; outMs: number }) => {
+//
+// A phone is as tall as the frame allows, on the right, and the line being said stands large on the left (the captions at the bottom are
+// not drawn meanwhile): the layout of the advertisements' wide phone shape (phoneClipLayout).
+const ClipLayer = ({ clip, outMs, lines }: { clip: PlacedClip; outMs: number; lines: PlacedLine[] }) => {
   const { fps } = useVideoConfig();
   const { visible, opacity, mediaSeconds } = clipAt(clip, outMs);
   if (!visible) return null;
   const phone = clip.frame === "phone";
-  const box = clipBox(clip, { width: VIDEO.width, height: CLIP_AREA.height });
-  const screen = { ...box, y: box.y + CLIP_AREA.top };
+  const placed = phone ? phoneClipLayout(clip, { width: VIDEO.width, height: VIDEO.height, headerHeight: HEADER_HEIGHT }) : null;
+  const flat = clipBox(clip, { width: VIDEO.width, height: CLIP_AREA.height });
+  const box = placed ? placed.screen : flat;
+  const screen = placed ? placed.screen : { ...flat, y: flat.y + CLIP_AREA.top };
+  // The line being said, held until the next one starts (the ones before the clip are not shown)
+  const said = placed ? lines.filter((line) => line.start <= outMs && line.start >= clip.startMs - 400).at(-1) : undefined;
   const marks = tapMarks(clip.taps, mediaSeconds);
   const picture = (
     <div style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h, overflow: "hidden", background: "#000" }}>
@@ -222,9 +231,35 @@ const ClipLayer = ({ clip, outMs }: { clip: PlacedClip; outMs: number }) => {
     <AbsoluteFill style={{ background: theme.background, opacity, top: HEADER_HEIGHT, height: VIDEO.height - HEADER_HEIGHT }}>
       <div style={{ position: "absolute", left: 0, top: -HEADER_HEIGHT, width: VIDEO.width, height: VIDEO.height }}>
         {phone ? (
-          <PhoneBezel box={screen} enter={phoneEnter(outMs - clip.startMs)}>
-            {picture}
-          </PhoneBezel>
+          <>
+            {said && placed && (
+              <div
+                key={said.step}
+                style={{
+                  position: "absolute",
+                  left: placed.text.left,
+                  top: placed.text.top,
+                  width: placed.text.width,
+                  height: placed.text.height,
+                  display: "flex",
+                  alignItems: "center",
+                  color: theme.text,
+                  fontSize: 66,
+                  fontWeight: 800,
+                  lineHeight: 1.12,
+                  letterSpacing: -1,
+                  textWrap: "balance",
+                  textShadow: "0 4px 28px rgba(0,0,0,0.6)",
+                  opacity: Math.min(1, (outMs - said.start) / 300),
+                }}
+              >
+                {said.text}
+              </div>
+            )}
+            <PhoneBezel box={screen} enter={phoneEnter(outMs - clip.startMs)}>
+              {picture}
+            </PhoneBezel>
+          </>
         ) : (
           <div style={{ position: "absolute", left: screen.x, top: screen.y, width: box.w, height: box.h, borderRadius: 14, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.55)" }}>
             {picture}

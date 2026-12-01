@@ -517,6 +517,48 @@ const SCENARIOS = {
       adbTry("shell", "am", "force-stop", PACKAGE);
     },
   },
+  // A pilot's whole flight in the app, in ONE recording (so that the status bar's clock is the same all through): the pre-flight check,
+  // the press of the play button, tracking running with the timer counting to the first gate, and stop with its confirmation. The long
+  // wait for the server to know the first gate is in the file; app/cuts/own-test-task-app.json cuts it out.
+  "own-flight": {
+    clips: ["own-flight"],
+    async run(only) {
+      const data = seed({ ahead: -3, past: 1, gpx: true });
+      await freshApp(/You will track|Tracking for/);
+      if (only("own-flight")) {
+        let feeder = null;
+        await record("app-own-flight", Number(param("seconds")) || 125, async () => {
+          await sleep(1500);
+          await tapText("Pre-flight");
+          await sleep(3500);
+          swipe(1055, 1700, 1055, 1000, 700);
+          await sleep(2500);
+          back();
+          await sleep(2000);
+          const hint = await waitFor("Tap play to share your position.", 15);
+          if (!hint) die("the flight deck's play button is not there: is the flight on? (see shots)");
+          await sleep(800);
+          tapAt(136, hint.cy - 40, "play"); // the round play button of the flight deck
+          await sleep(2500);
+          await tapText("Later", { optional: true }); // the battery advice
+          const first = firstPointTime(seededGpx);
+          feeder = startFeeder(seededGpx, 400);
+          log(`the track starts in ${Math.round((first - Date.now()) / 1000)} s; positions are played into the emulator`);
+          await sleep(Math.max(0, first - Date.now()) + 1000);
+          await tapText("Timer");
+          await sleep(40_000); // the server needs positions before it knows the next gate
+          await waitFor(/Next gate/, 30);
+          await sleep(5000);
+          tapAt(136, 1905, "stop"); // the red stop button of the flight deck on the Timer page
+          await tapText("Stop", { seconds: 10 }); // the confirmation's button
+          await sleep(4000);
+        });
+        feeder?.kill();
+      }
+      adbTry("shell", "am", "force-stop", PACKAGE);
+      void data;
+    },
+  },
   // A flight is on: tracking, the gate countdown on the Timer page, and the end of the flight
   live: {
     clips: ["live-timer", "flight-recorded"],

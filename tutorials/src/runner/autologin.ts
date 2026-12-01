@@ -20,7 +20,7 @@ type Cookie = {
   secure: boolean;
   sameSite: "Lax" | "Strict" | "None";
 };
-type LoginResult = { sessionCookie: Cookie; csrfCookie?: Cookie; email: string; displayName: string };
+type LoginResult = { sessionCookie: Cookie; csrfCookie?: Cookie; email: string; displayName: string; userId?: number };
 
 export const loginCommand = () => process.env.TUTORIAL_LOGIN_COMMAND?.trim() || DEFAULT_LOGIN_COMMAND;
 
@@ -65,6 +65,6 @@ export function autoLogin(): { email: string; displayName: string } {
   mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
   writeFileSync(AUTH_FILE, JSON.stringify({ cookies, origins: [] }, null, 2));
   // Beside the session: whose it is, for scripts (account.email)
-  rememberAccount({ email: result.email, displayName: result.displayName });
+  rememberAccount({ email: result.email, displayName: result.displayName, userId: result.userId });
   return { email: result.email, displayName: result.displayName };
 }

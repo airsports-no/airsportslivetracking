@@ -77,6 +77,26 @@ export function clipBox(clip: Pick<Clip, "width" | "height">, area: { width: num
   return { x: (area.width - w) / 2, y: (area.height - h) / 2, w, h };
 }
 
+// A phone clip in a tutorial: the phone as tall as the frame allows (below the header, with a margin that leaves room for the bezel and
+// its shadow) and on the right, and the left for the narration line, large, the way the advertisements' wide layout does it. The text box
+// is where that line is set. Pure, and tested.
+export function phoneClipLayout(
+  clip: Pick<Clip, "width" | "height">,
+  frame: { width: number; height: number; headerHeight: number },
+) {
+  const aspect = clip.width / clip.height;
+  const margin = 34; // clear of the frame's edge and of the header: bezel (about 18 px) and shadow stay inside the picture
+  const bezel = 20;
+  const h = Math.round(frame.height - frame.headerHeight - 2 * (margin + bezel));
+  const w = Math.round(h * aspect);
+  const centre = Math.round(frame.width * 0.72);
+  const x = Math.min(frame.width - margin - bezel - w, centre - Math.round(w / 2));
+  const y = frame.headerHeight + margin + bezel;
+  const left = 150;
+  const textRight = x - bezel - 90;
+  return { screen: { x, y, w, h }, text: { left, top: y, width: Math.max(300, textRight - left), height: h } };
+}
+
 // A clip where it is in the video: from startMs to endMs (video time, from the edit)
 export type PlacedClip = Clip & { startMs: number; endMs: number };
 

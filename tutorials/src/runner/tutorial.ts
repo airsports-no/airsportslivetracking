@@ -143,6 +143,9 @@ export type TutorialContext = {
 // What an earlier recording created and the next one would create again, removed (by exact name) before every
 // recording: the replay then starts from the same state and does not find two of everything
 export type CleanUp = {
+  // Contests the tutorial creates (a fictional name only it uses): deleted only when the name is exact AND the tutorial account
+  // created the contest, with its tasks and teams. A contest of that name made by anybody else stops the clean-up
+  contests?: string[];
   routes?: string[];
   navigationTasks?: string[];
   // The contest the tasks are in: only that one is searched (quicker than all contests)

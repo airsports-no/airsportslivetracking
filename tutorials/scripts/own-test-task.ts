@@ -2,13 +2,17 @@ import { defineTutorial } from "../src/runner/tutorial";
 
 const ROUTE = "My first test route";
 const TASK = "My first test task";
-const CONTEST = "Starmoen Training Day";
+// A contest the video makes itself. Contest names are unique on the site, so this is one only this tutorial uses; cleanUp deletes it (by this
+// exact name, and only when the tutorial account created it) before every recording, so the contest is new and empty each time
+const CONTEST = "My first contest";
 // The pilot: the tutorial account itself, in an aircraft of its own and the seeded club. The time is early today so that the flight
 // the video gives that entry is over (the site accepts a start time in the past, and tutorial_flights --contestant refuses a flight
 // that is not over)
 const AIRCRAFT = "LN-DEMO";
 const CLUB_SEARCH = "Starmoen";
 const START_TIME = "06:30";
+// The entry flies at 06:30 and must be over when the flight is generated: before 08:00 the video uses yesterday, as the site accepts dates in the past
+const DAY = new Date().getHours() < 8 ? -1 : 0;
 const APP_CLIP = "own-test-task-app.mp4";
 
 // A zigzag of four legs of 3.8 NM with turns of 80 degrees: start, three turn points and the finish. Everything is below
@@ -26,46 +30,42 @@ export default defineTutorial({
   series: "Getting started",
   next: "",
   description: [
-    "A navigation task in Air Sports Live Tracking is a route, a set of scoring rules and a list of pilots with start times. " +
+    "A navigation task in Air Sports Live Tracking is a route, a set of scoring rules and a list of pilots with start times, and it lives in a contest. " +
       "You can make a small one yourself, alone, and fly it with the phone app: nobody has to organise anything. " +
       "Everything you make stays private until you change its visibility.",
-    "This video is for a pilot or club member who wants to try the platform. It draws a short precision route in the route " +
-      "editor, makes a navigation task of it in a contest, registers you as the pilot with a start time, and shows the " +
+    "This video is for a pilot or club member who wants to try the platform. It makes a contest of your own, draws a short precision route in the route " +
+      "editor, makes a navigation task of it in that contest, registers you as the pilot with a start time, and shows the " +
       "flight order that comes of it. It then shows the phone app's pre-flight check, tracking and stop, and replays a flight on the live map with the gate times and the score.",
     "The flight on the live map is generated for the video, for the pilot added earlier. With the app, the live map shows your own track in the same way.",
   ],
   learn: [
+    "Create a contest of your own, with its dates and place",
     "Draw a short precision route with the route editor's guide",
-    "Create a navigation task from the route, in a contest of your own",
-    "Register your team in the contest and put yourself on the task with a start time",
-    "Read the flight order made for you",
+    "Create a navigation task from the route, in your contest",
+    "Register your team in the contest, put yourself on the task with a start time and read the flight order",
     "Run the app's pre-flight check, start tracking and stop after landing",
     "Follow a flight on the live map and read its gates and score",
   ],
   links: [
+    { label: "Create a contest", url: "/display/contest/create/" },
     { label: "Route editor", url: "/routeeditor/" },
     { label: "Your first contest in 15 minutes", url: "airsports.no/docs/12_First_Contest_in_15_Minutes" },
     { label: "Register for a navigation task", url: "airsports.no/docs/16_Register_for_a_Navigation_Task" },
     { label: "Contestant guide", url: "airsports.no/docs/02_Contestant_Guide" },
     { label: "The live map", url: "airsports.no/docs/15_Live_Map" },
   ],
-  // What the tutorial creates, deleted before every recording. The pilot is registered by the script (withdrawn again before the next run).
+  // What the tutorial creates, deleted before every recording: its contest, with the task and the team in it (the route is not in the contest)
   cleanUp: {
     routes: [ROUTE],
-    navigationTasks: [TASK],
-    contest: CONTEST,
+    contests: [CONTEST],
   },
   startUrl: "/display/contest/create/",
   async run() {
-    // The recording starts on the contest form. Its location map is blank on the local site (a known fault, looked into elsewhere), so
-    // the form is enlarged until the map is below the picture; the start of the recording is cut, so that the page is never seen as it loaded
+    // The recording starts on the contest form. Its location map is filled in for a new contest (at the organiser's last contest); the start
+    // of the recording is cut, so that the page is never seen as it loaded, and the tiles are drawn before the video comes back to it
     await startHidden();
     await page.getByRole("heading", { name: "Create new Contest" }).waitFor();
-    await page.evaluate(() => {
-      const heading = [...document.querySelectorAll("h2")].find((item) => /Create new Contest/.test(item.textContent ?? ""));
-      if (heading?.parentElement) heading.parentElement.style.zoom = "1.6";
-    });
-    // The enlarged form is drawn and captured before the video comes back to it
+    await page.locator(".leaflet-tile-loaded").first().waitFor();
     await page.waitForTimeout(800);
     await endHidden();
     await say(
@@ -75,23 +75,36 @@ export default defineTutorial({
 
     // ── Phase: A contest ──
     await chapter("Start with a contest");
-    await say("Every task lives in a contest. A new contest is private: only you can see it.", { aside: true });
+    await say("Every task belongs to a contest. A new contest is private: only you can see it.", { aside: true });
     await narrate("Give it {a name}.", async () => {
-      await page.getByRole("textbox", { name: "Name" }).fill("My first test contest");
+      await page.getByRole("textbox", { name: "Name" }).fill(CONTEST);
     });
     await narrate("Then {the dates} it runs.", async () => {
-      await page.locator("#id_start_time").fill(`${day(0)}T06:00`);
-      await page.locator("#id_finish_time").fill(`${day(0)}T18:00`);
+      await page.locator("#id_start_time").fill(`${day(DAY)}T06:00`);
+      await page.locator("#id_finish_time").fill(`${day(DAY)}T18:00`);
     });
-    await say(
-      "The form has a few more fields, and Submit makes the contest. This video uses a contest that is already made, so the form stays as it is.",
-      { aside: true },
-    );
+    await narrate("The place on the map is {already filled in}: it starts at the place of your last contest, and a click on the map changes it.", async () => {
+      await page.locator(".leaflet-container").scrollIntoViewIfNeeded();
+      await highlight(page.locator(".leaflet-container"), { durationMs: 4000 });
+    });
+    await narrate("The other fields can wait. Press {Submit}.", async () => {
+      await highlight(page.locator("#submit-id-submit"), { durationMs: 1800 });
+    });
+    // The contest page loads after the click, and the page is white for a moment: the click and the load are hidden (the press is shown
+    // as the highlighted button; the picture then jumps to the contest page)
+    await startHidden();
+    await page.locator("#submit-id-submit").click();
+    await page.waitForURL(/\/mission-dashboard\/\d+/);
+    const contestId = Number(page.url().match(/mission-dashboard\/(\d+)/)![1]);
+    await page.getByText(CONTEST, { exact: true }).first().waitFor();
+    await endHidden();
+    await say("The contest exists, and it is still empty. It needs a route and a task, and a route comes first.", { aside: true });
 
     // ── Phase: The route ──
     await chapter("Draw the route");
     await narrate("The route comes next. Open {the route editor}.", async () => {
-      await page.getByRole("link", { name: "Route editor", exact: true }).click();
+      // The contest page's own set-up list leads there (the top bar has the same link)
+      await page.locator("#root").getByRole("link", { name: "Route editor", exact: true }).click();
     });
     await narrate("Then {start a new route}.", async () => {
       await page.getByText("Create new route").click();
@@ -127,8 +140,13 @@ export default defineTutorial({
     // ── Phase: The task ──
     await chapter("Make the task");
     await narrate("{A route becomes a task} in the route list.", async () => {
-      await page.getByRole("link", { name: "Back" }).click();
+      await highlight(page.getByRole("link", { name: "Back" }), { durationMs: 1800 });
     });
+    await startHidden();
+    await page.getByRole("link", { name: "Back" }).click();
+    await page.getByRole("searchbox", { name: "Search routes by name" }).waitFor();
+    await page.waitForTimeout(800);
+    await endHidden();
     await narrate("{Find your route}.", async () => {
       await page.getByRole("searchbox", { name: "Search routes by name" }).fill(ROUTE);
     });
@@ -148,24 +166,23 @@ export default defineTutorial({
     });
     await narrate("And {set its start and finish time}.", async () => {
       // Early today
-      await page.getByRole("textbox", { name: "Start time" }).fill(`${day(0)}T06:00`);
-      await page.getByRole("textbox", { name: "Finish time" }).fill(`${day(0)}T18:00`);
+      await page.getByRole("textbox", { name: "Start time" }).fill(`${day(DAY)}T06:00`);
+      await page.getByRole("textbox", { name: "Finish time" }).fill(`${day(DAY)}T18:00`);
     });
     await narrate("The {scorecard} is already chosen, and can be changed later.", async () => {
       await highlight(page.getByText("Scorecard", { exact: true }).first(), { durationMs: 3500 });
     });
-    await page.getByRole("button", { name: "Create navigation task" }).click();
-    // The page is blank for a moment after the click: hide it. Hidden too: back to the contest page, with the team of an earlier recording
-    // withdrawn from it, so that the next chapter registers it again
+    await narrate("Then {press Create navigation task}.", async () => {
+      await highlight(page.getByRole("button", { name: "Create navigation task" }), { durationMs: 1800 });
+    });
+    // The task page is white for a moment after the click: click and load are hidden. Hidden too: back to the
+    // contest page, where the next chapter registers the team
     await startHidden();
+    await page.getByRole("button", { name: "Create navigation task" }).click();
     await page.waitForURL(/\/mission-dashboard\/\d+\/task\/\d+/);
-    const [, contestId, taskId] = page.url().match(/mission-dashboard\/(\d+)\/task\/(\d+)/)!.map(Number);
+    const taskId = Number(page.url().match(/\/task\/(\d+)/)![1]);
     await page.goto(`/mission-dashboard/${contestId}`);
-    await page.getByRole("button", { name: /Register my team|Withdraw/ }).first().waitFor();
-    if (await page.getByRole("button", { name: "Withdraw" }).isVisible()) {
-      await page.getByRole("button", { name: "Withdraw" }).click();
-      await page.getByRole("button", { name: "Register my team" }).waitFor();
-    }
+    await page.getByRole("button", { name: "Register my team" }).waitFor();
     await endHidden();
 
     // ── Phase: The pilot ──
@@ -202,7 +219,7 @@ export default defineTutorial({
     await narrate("Choose {your team}, and {the time at the starting point}.", async () => {
       const team = await page.locator("select option", { hasText: `(${AIRCRAFT})` }).getAttribute("value");
       await page.getByLabel("Team").selectOption({ value: team! });
-      await page.getByLabel("Time at starting point").fill(`${day(0)}T${START_TIME}`);
+      await page.getByLabel("Time at starting point").fill(`${day(DAY)}T${START_TIME}`);
     });
     await narrate("Then press {Create}.", async () => {
       await page.getByRole("button", { name: "Create", exact: true }).click();
@@ -248,18 +265,18 @@ export default defineTutorial({
     await say("Print it before you leave home, and take it in the aircraft.", { aside: true });
 
     // ── Phase: Flying it ──
-    // A phone recording of the app (public/media/own-test-task-app.mp4, cut with app/cut-clip.mjs from app/cuts/own-test-task-app.json):
-    // the checks, tracking running and stop. The lines are said at moments of the clip.
+    // A phone recording of the app (public/media/own-test-task-app.mp4, cut with app/cut-clip.mjs from app/cuts/own-test-task-app.json, ONE
+    // recording of scenario own-flight): the pre-flight check, the press of play, tracking running and stop. The lines are said at moments of the clip.
     await chapter("Fly it with the app");
     await say("On the day, you fly with the phone app.", { aside: true });
     await showClip(APP_CLIP, {
       frame: "phone",
       says: [
         { at: 0.1, text: "Open the app and run the pre-flight check." },
-        { at: 3.9, text: "Every problem it finds has a button that fixes it." },
-        { at: 6.4, text: "Press play before take-off." },
-        { at: 9.6, text: "The timer then counts down to the first gate." },
-        { at: 13.1, text: "After landing, press stop, and confirm." },
+        { at: 4.6, text: "Every problem it finds has a button that fixes it." },
+        { at: 8.6, text: "Press play before take-off. It may ask to keep tracking reliable: choose Later." },
+        { at: 17.6, text: "Tracking is on. The timer counts down to the first gate, and then counts the seconds you are off." },
+        { at: 28.2, text: "After landing, press stop and confirm." },
       ],
     });
 

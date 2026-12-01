@@ -27,15 +27,15 @@ const logOf = (file) => {
   return logs.get(file);
 };
 const defaultOffset = spec.offset ?? 0.2;
-// The source files, one input each
-const sources = [...new Set(spec.segments.map((segment) => segment.source ?? spec.source))];
+// One input for each segment (the same file twice when several segments are from it: a filter graph cannot use one input label twice)
+const sources = spec.segments.map((segment) => segment.source ?? spec.source);
 
 const chains = [];
 let start = 0;
 const out = { taps: [], segments: [] };
 spec.segments.forEach((segment, index) => {
   const mask = segment.mask ? `,drawbox=x=0:y=ih*${segment.mask.y}:w=iw:h=ih*${1 - segment.mask.y}:color=${segment.mask.color}:t=fill` : "";
-  const input = sources.indexOf(segment.source ?? spec.source);
+  const input = index;
   chains.push(`[${input}:v]trim=start=${segment.from}:end=${segment.to},setpts=PTS-STARTPTS${mask},fps=30[v${index}]`);
   const length = segment.to - segment.from;
   const log = logOf(segment.taps ?? spec.taps);

@@ -70,6 +70,21 @@ export function rememberAccount(info) {
   writeFileSync(accountFile(), JSON.stringify(info, null, 2));
 }
 
+// The site's id of the account the tool is logged in as (tutorial_account prints it as userId), for the clean-up that deletes only
+// what that account created. A note written before the id was kept is renewed by running the login command once more.
+export function accountUserId() {
+  const info = existsSync(accountFile()) ? JSON.parse(readFileSync(accountFile(), "utf8")) : null;
+  if (Number.isInteger(info?.userId)) return info.userId;
+  const loginCommand = process.env.TUTORIAL_LOGIN_COMMAND?.trim() || DEFAULT_LOGIN_COMMAND;
+  const login = spawnSync(loginCommand, { shell: true, encoding: "utf8", timeout: 120_000 });
+  const text = (login.stdout ?? "").trim();
+  if (login.status !== 0 || !text.includes("{")) return null;
+  const result = JSON.parse(text.slice(text.indexOf("{")));
+  if (!Number.isInteger(result.userId) || !result.email) return null;
+  rememberAccount({ email: result.email, displayName: result.displayName, userId: result.userId });
+  return result.userId;
+}
+
 export function account() {
   const given = process.env.TUTORIAL_ACCOUNT_EMAIL?.trim();
   if (given) return { email: given, displayName: given };
@@ -81,7 +96,7 @@ export function account() {
     const text = (login.stdout ?? "").trim();
     if (login.status === 0 && text.includes("{")) {
       const result = JSON.parse(text.slice(text.indexOf("{")));
-      info = { email: result.email, displayName: result.displayName };
+      info = { email: result.email, displayName: result.displayName, userId: result.userId };
       rememberAccount(info);
     }
   }

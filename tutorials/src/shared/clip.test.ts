@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clipAt, clipBox, parseTapsFile, resolveClip, type PlacedClip } from "./clip";
+import { clipAt, clipBox, parseTapsFile, phoneClipLayout, resolveClip, type PlacedClip } from "./clip";
 import { computeEdit } from "./edit";
 import { timelineOf, voiceFor, type Recorded } from "./edit.fixtures";
 import { lintEdit } from "./lint";
@@ -218,4 +218,16 @@ test("a hidden part from the very start leaves no jump and no wait for a page to
   const later = timelineOf({ ...recorded, runs: [{ from: 0, to: 6000, frameEveryMs: 100 }], hidden: [{ start: 1000, end: 3000 }] });
   const jumped = computeEdit(later, voiceFor(later, { "A #1": 2000 }));
   assert.equal(jumped.jumps.length, 1);
+});
+
+test("a phone clip fills the frame's height below the header with a margin, the phone on the right and the text box on the left", () => {
+  const frame = { width: 1920, height: 1080, headerHeight: 78 };
+  const { screen, text } = phoneClipLayout({ width: 1080, height: 2400 }, frame);
+  // Fills the height: more than 85 % of what is below the header, and it fits with its bezel inside the frame
+  assert.ok(screen.h > 0.85 * (frame.height - frame.headerHeight), `height ${screen.h}`);
+  assert.ok(screen.y - 18 >= frame.headerHeight && screen.y + screen.h + 18 <= frame.height);
+  assert.ok(Math.abs(screen.w / screen.h - 1080 / 2400) < 0.002);
+  // On the right, with the whole phone in the frame, and the text to the left of it, not under it
+  assert.ok(screen.x > frame.width / 2 && screen.x + screen.w + 18 < frame.width);
+  assert.ok(text.left + text.width < screen.x - 18 && text.width > 600);
 });
