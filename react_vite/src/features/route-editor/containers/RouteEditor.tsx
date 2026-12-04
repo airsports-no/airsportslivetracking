@@ -28,7 +28,7 @@ import { getQuadraticBezierPoints } from '../../../utils/bezierPoints';
 import { RoutePoint, Gate, ObservationMarker, Polygon, LatLng, SelectionType, Mode } from '../../../types';
 import { Map } from 'leaflet';
 import { buildWizardChecklist, type CompatibilityStatus, getRouteEditorFlags } from '../taskRequirements';
-import { getTaskTemplateById } from '../taskTemplates';
+import { getTaskTemplateById, taskTemplateIntentKey } from '../taskTemplates';
 import { applyGuideChoice, applyManualTick, emptyIntent, intentForLoadedRoute, RouteIntent } from '../routeIntent';
 import { countForTool, countTimedTurnPoints, getToolAction, getToolWizardStep } from '../guideTools';
 import { autoAdvance, doneButtonLabel, findStep, nextUnmetRequiredStep, resolveStepEnd, shouldOfferTaskChoice, type StepEnd } from '../guideProgress';
@@ -409,7 +409,7 @@ export default function RouteEditor() {
             // What the author chose, as the backend reads it (an old pre-filled intent comes back empty).
             setIntent(intentForLoadedRoute(
               data.intended_task_types,
-              getTaskTemplateById(data.settings?.selectedTaskTemplateId)?.subtype,
+              taskTemplateIntentKey(data.settings?.selectedTaskTemplateId),
             ));
           }
 
@@ -1064,7 +1064,7 @@ export default function RouteEditor() {
     stopPlacing();
     setSelectedTaskTemplateId(id);
     // The chosen task is part of the route's intent, even while the route does not meet it yet.
-    setIntent((previous) => applyGuideChoice(previous, getTaskTemplateById(id)?.subtype));
+    setIntent((previous) => applyGuideChoice(previous, taskTemplateIntentKey(id)));
     setIsDirty(true);
     setTaskChoiceOpen(false);
     setSelectedId(null);

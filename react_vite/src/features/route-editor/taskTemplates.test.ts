@@ -1,4 +1,4 @@
-import { getVisibleTaskTemplates, getTaskTemplateById, groupTaskTypesByFamily, groupTemplates, isTaskSubtypeVisible, TASK_TEMPLATES } from './taskTemplates';
+import { getVisibleTaskTemplates, getTaskTemplateById, groupTaskTypesByFamily, groupTemplates, isTaskSubtypeVisible, taskTemplateIntentKey, TASK_TEMPLATES } from './taskTemplates';
 
 describe('task templates', () => {
   it('gives every template the registry key of its task type', () => {
@@ -133,5 +133,19 @@ describe('groupTaskTypesByFamily', () => {
     const groups = groupTaskTypesByFamily(['unknown_key'], subtypeByKey);
 
     expect(groups).toEqual([]);
+  });
+});
+describe('taskTemplateIntentKey', () => {
+  it('is the registry key of the task, for legacy and CIMA templates alike', () => {
+    expect(taskTemplateIntentKey('precision')).toBe('legacy_precision');
+    expect(taskTemplateIntentKey('anr')).toBe('legacy_anr_corridor');
+    expect(taskTemplateIntentKey('airsports_challenge')).toBe('legacy_airsport_challenge');
+    expect(taskTemplateIntentKey('cima_a3')).toBe('contract_navigation_time_controls');
+  });
+
+  it('gives every template a key, and none for no or an unknown template', () => {
+    for (const template of TASK_TEMPLATES) expect(taskTemplateIntentKey(template.id)).toBe(template.backendKey);
+    expect(taskTemplateIntentKey(null)).toBeUndefined();
+    expect(taskTemplateIntentKey('nope')).toBeUndefined();
   });
 });
