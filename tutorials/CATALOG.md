@@ -22,7 +22,6 @@ Status: **done** (final render exists), **next** (being made), **planned**. Leng
 | R4 | `route-precision` | A precision route | organisers | start and finish, turning points, secret gates, procedure turns, a flown task | planned |
 | R5 | `route-anr` | An ANR corridor route | organisers | the corridor, its width, the gates, a flown task | planned |
 | R6 | `route-poker-run` | A poker run | organisers | the waypoints, the cards, a flown task | planned |
-| R7 | `route-landing` | A landing task | organisers | the landing gate and how it is scored | planned |
 
 ## CIMA task types
 
@@ -62,6 +61,6 @@ One video per task type, each from an empty map to a flown and scored task, in t
 
 ## Order
 
-R1, R2, R3 first (the route editor is what every other video leans on), then P1, P2, then O1 to O7, then R4 to R7 and
+R1, R2, R3 first (the route editor is what every other video leans on), then P1, P2, then O1 to O7, then R4 to R6 and
 the remaining CIMA task types. A video is only marked done when its final render has been looked at frame by frame
 and its listening review is clean.
