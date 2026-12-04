@@ -191,6 +191,11 @@ says: [{ at, text }] })`: cut it into `public/media/` with `app/cut-clip.mjs`, a
 phone fills the frame's height with the spoken line large beside it, so keep those lines short. Film one recording per
 clip (`clip own-flight` is the flight from pre-flight check to stop), so the phone's clock is steady across cuts.
 
+**The catalogue** of videos to make, with their order and status, is `tutorials/CATALOG.md`: update a video's status
+when it is delivered. The route list shows every route of the tutorial account, other videos' leftovers too: fill its
+search box in a hidden start. To change one sentence after recording, give the step a `text` in the timing file and
+render with `--no-record`.
+
 **Hide a page load** by highlighting the button in the tied line, then `startHidden()`, the click, a wait for the next
 page, `endHidden()`. A `startHidden()` after the click still shows the white page. Before 08:00, use yesterday for an
 entry whose generated flight must already be over. A phone clip must show where the pilot taps: the recorder logs every tap

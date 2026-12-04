@@ -6,6 +6,18 @@ is wrong, and add what you learn.
 
 Recording size in these notes is 1920x1080 unless stated.
 
+## The route editor, general tour (checked 2026-12-04, making route-editor-basics)
+
+- **Route list** (`/routeeditor/`): tiles of the account's editable routes, among them those other videos made: fill `getByRole("searchbox", { name: "Search routes by name" })` in the hidden start ("Starmoen" lists only the three seeded routes). "Create new route" is a link (`getByText`), "Import route" a link, tile buttons "Edit route" (link) and "Create task". A saved route's tile has `data-testid="tags-Made for"` (only when a made-for type is set) and `tags-suits` ("Suits ..." or "Also suits ...").
+- **Toolbar names**: Select, Task Wizard, Backbone (the guide calls it Route waypoint), Catalogue, Hidden gate, Photo, Zone, Landing, Take-off (all `exact: true`), Undo, Redo (`getByRole("button", { name: "Undo" })`), "More actions" then `getByRole("menuitem", { name: "Gate widths" })`. No place search exists in the editor; the map has the "Map selector" panel (`getByRole("button", { name: /^Map selector/ })`, radios by label: OpenStreetMap, Google Satellite, ...) and wheel zoom.
+- **Guide**: the Precision step stays "Current step" after the last click; `[data-step="route_waypoint"]` button "Done, next step" ends it and `div[role="status"]` shows "All required steps are done." (the plain text matches twice, in a toast too). Closing the guide: `getByRole("button", { name: "Close the guide" })`; while a point is selected the sidebar shows "Edit Point" instead, and with nothing selected and no guide the route list with "Route Valid".
+- **Edit Point**: type `select.select-bordered`, width `page.locator("label", { hasText: "Width (NM)" }).locator("xpath=following-sibling::input")` (the gate widths window has a field like it, so `input[type=number]` is ambiguous), "Delete Point", close `button[title="Close"]`. Make Curved / Make Straight are at the map's bottom left while a point is selected; the curve handle starts at the middle of the leg's chord.
+- **Blue dot on a leg**: drag from the leg's middle; it is only there after the previous change has been drawn again, so in `check` (no pauses) a `waitForTimeout(600)` after a drag is needed before pressing a dot; in a recording the settle waits do it.
+- **Gate widths window**: `page.locator("dialog")`; "Turning points only", `getByLabel("New width (NM)")`, `getByRole("button", { name: /^Apply to/ })`, close `dialog` button "Close". Default width 1.00 NM; the circle round a point is the width as diameter.
+- **Settings** (gear, `getByRole("button", { name: "Settings", exact: true })`): "This route is made for" ticks, e.g. `getByLabel("Legacy precision navigation")`. Choosing Precision/ANR/Challenge in the guide does NOT set made-for (only CIMA tasks do); tick it here to get the "Made for" chip.
+- Take-off/Landing: two clicks each, "TO Gate 1"/"L Gate 2" under Auxiliary gates. Hidden gate on a leg: click a third of the way along; named "Secret n" on the map, "Hidden gate" in the Type menu. Reverse/Renumber are sidebar buttons; Reverse can be undone.
+- A video of about 5.5 minutes records 10 minutes (steps wait for the page); a full run takes 14 minutes to a draft.
+
 ## Route editor (checked 2026-11-29, making the 2.A5 tutorial)
 
 **Opening a new route.** `/routeeditor/create` opens with the task choice window ("What is this route for?") over the

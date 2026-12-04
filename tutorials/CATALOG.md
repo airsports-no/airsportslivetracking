@@ -16,8 +16,8 @@ Status: **done** (final render exists), **next** (being made), **planned**. Leng
 
 | # | Script | Title | For | What it shows | Status |
 |---|---|---|---|---|---|
-| R1 | `route-editor-basics` | The route editor | everyone who draws a route | the tools one by one: the guide, placing, moving and deleting points, curves, gate widths and types, take-off and landing gates, undo, the map selector, validation, save, the route list | next |
-| R2 | `one-route-four-tasks` | One route, four tasks | organisers | one saved route used for precision, ANR, Air Sports Race and Air Sport Challenge; what each scores; how the gate widths set the corridor width for the race and the challenge, shown by changing widths and seeing the corridor on the live map | planned |
+| R1 | `route-editor-basics` | The route editor | everyone who draws a route | the tools one by one: the guide, placing, moving and deleting points, curves, gate widths and types, take-off and landing gates, undo, the map selector, validation, save, the route list | done |
+| R2 | `one-route-four-tasks` | One route, four tasks | organisers | one saved route used for precision, ANR, Air Sports Race and Air Sport Challenge; what each scores; how the gate widths set the corridor width for the race and the challenge, shown by changing widths and seeing the corridor on the live map | next |
 | R3 | `zones` | Penalty and prohibited zones | organisers | drawing prohibited, penalty and information zones; what each costs; ideas that make a task more interesting (a penalty shortcut, a zone that forces a choice, a no-fly area on the direct line), each flown and scored | planned |
 | R4 | `route-precision` | A precision route | organisers | start and finish, turning points, secret gates, procedure turns, a flown task | planned |
 | R5 | `route-anr` | An ANR corridor route | organisers | the corridor, its width, the gates, a flown task | planned |
