@@ -12,9 +12,9 @@ const AboutAirsportChallenge: React.FC<Props> = ({ scorecard, route }) => {
         return waypoint.width
     })
     return <div>
-        <h2 className="text-2xl font-bold mb-4">Air Sport Challenge</h2>
+        <h2 className="text-2xl font-bold mb-4">Air Sports Challenge</h2>
         <p>
-            Air Sport Challenge is a flying competition where the user is tasked with crossing a set of known and secret gates at specific
+            Air Sports Challenge is a flying competition where the user is tasked with crossing a set of known and secret gates at specific
             times while at the same time remaining within the corridor and avoiding any prohibited and penalty zones
             along the way. The only navigation tools available to the pilot is
             a paper map annotated with the prescribed route and the expected passing times for the scorecard.

@@ -29,7 +29,7 @@ FAMILY_DISPLAY_NAMES = {
     PRECISION: "Precision navigation",
     ANR_CORRIDOR: "ANR corridor",
     AIRSPORTS: "Air Sports Race",
-    AIRSPORT_CHALLENGE: "Air Sport Challenge",
+    AIRSPORT_CHALLENGE: "Air Sports Challenge",
     POKER: "Poker run",
     LANDING: "Landing",
 }

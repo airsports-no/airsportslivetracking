@@ -45,7 +45,7 @@ FAMILY_CHOICES = (
     (PRECISION, "Precision"),
     (ANR_CORRIDOR, "ANR Corridor"),
     (AIRSPORTS, "Air Sports Race"),
-    (AIRSPORT_CHALLENGE, "Air Sport Challenge"),
+    (AIRSPORT_CHALLENGE, "Air Sports Challenge"),
     (POKER, "Poker run"),
     (LANDING, "Landing"),
 )
@@ -521,7 +521,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_AIRSPORT_CHALLENGE,
         rule_set=RULE_SET_ANNEX_9,
-        title="Air Sport Challenge",
+        title="Air Sports Challenge",
         coarse_family=AIRSPORT_CHALLENGE,
         calculator_pipeline=PIPELINE_ANR_STYLE,
         default_for_family=True,

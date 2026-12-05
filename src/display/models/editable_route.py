@@ -535,7 +535,7 @@ class EditableRoute(models.Model):
         """
         from display.utilities.route_building_utilities import create_anr_corridor_route_from_waypoint_list
 
-        self.validate_valid_corridor_route("Air Sport Challenge and Air Sports Race")
+        self.validate_valid_corridor_route("Air Sports Challenge and Air Sports Race")
         waypoint_list = self._create_waypoint_list()
         if not waypoint_list:
             return None

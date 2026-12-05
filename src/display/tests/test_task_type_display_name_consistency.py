@@ -17,7 +17,7 @@ from display.utilities.task_information import FAMILY_DISPLAY_NAMES
 class TestTaskTypeDisplayNameConsistency(SimpleTestCase):
     def test_airsport_challenge_label_is_spelled_consistently_everywhere(self):
         navigation_task_types_label = dict(FAMILY_CHOICES)[AIRSPORT_CHALLENGE]
-        self.assertEqual(navigation_task_types_label, "Air Sport Challenge")
+        self.assertEqual(navigation_task_types_label, "Air Sports Challenge")
         self.assertEqual(FAMILY_DISPLAY_NAMES[AIRSPORT_CHALLENGE], navigation_task_types_label)
 
         legacy_definition = TASK_TYPE_REGISTRY[LEGACY_AIRSPORT_CHALLENGE]

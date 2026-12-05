@@ -2857,12 +2857,12 @@ class NavigationTaskEditableRoutReferenceSerialiser(serializers.ModelSerializer)
     task_subtype = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     task_config = serializers.JSONField(required=False)
     corridor_width = serializers.FloatField(
-        help_text="If the task type is ANR, Air Sports Race, or Air Sport Challenge, this value must be set.",
+        help_text="If the task type is ANR, Air Sports Race, or Air Sports Challenge, this value must be set.",
         write_only=True,
         required=False,
     )
     rounded_corners = serializers.BooleanField(
-        help_text="If the task type is ANR, Air Sports Race, or Air Sport Challenge, this value must be set.",
+        help_text="If the task type is ANR, Air Sports Race, or Air Sports Challenge, this value must be set.",
         write_only=True,
         required=False,
     )

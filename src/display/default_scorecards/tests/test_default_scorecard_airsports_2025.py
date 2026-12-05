@@ -156,7 +156,7 @@ class TestAirSportChallenge2025Scorecard(TestCase):
     def test_the_older_scorecard_is_left_as_it_was(self):
         older = get_challenge_2023_scorecard()
         self.assertNotEqual(older.pk, self.scorecard.pk)
-        self.assertEqual("Air Sport Challenge 2023", older.name)
+        self.assertEqual("Air Sports Challenge 2023", older.name)
         self.assertEqual([AIRSPORT_CHALLENGE], older.task_type)
         self.assertEqual(200, older.prohibited_zone_penalty)
         self.assertEqual(0, older.get_gate_scorecard(TAKEOFF_GATE).graceperiod_before)
@@ -212,19 +212,19 @@ class TestAirSportChallengeTasksAndScorecards(TestCase):
 
     def test_a_new_task_made_from_the_family_default_has_the_annex_9_scorecard(self):
         task = self.make_task("New", DEFAULT_SCORECARD_SHORTCUT_NAMES[AIRSPORT_CHALLENGE])
-        self.assertEqual("Air Sport Challenge 2025 (Annex 9)", task.original_scorecard.name)
+        self.assertEqual("Air Sports Challenge 2025 (Annex 9)", task.original_scorecard.name)
         self.assertEqual(AIRSPORT_CHALLENGE, task.coarse_task_family)
         self.assertEqual(200, task.scorecard.get_gate_scorecard(TURNPOINT).maximum_penalty)
         self.assertEqual(3, task.scorecard.get_gate_scorecard(TAKEOFF_GATE).graceperiod_before)
 
     def test_a_task_made_from_the_older_scorecard_keeps_it(self):
         task = self.make_task("Older", "AirSport Challenge")
-        self.assertEqual("Air Sport Challenge 2023", task.original_scorecard.name)
+        self.assertEqual("Air Sports Challenge 2023", task.original_scorecard.name)
         self.assertEqual(0, task.scorecard.get_gate_scorecard(TAKEOFF_GATE).graceperiod_before)
         # Creating the scorecards again (a deployment) leaves the task as it was
         create_scorecards()
         task.refresh_from_db()
-        self.assertEqual("Air Sport Challenge 2023", task.original_scorecard.name)
+        self.assertEqual("Air Sports Challenge 2023", task.original_scorecard.name)
         self.assertEqual(0, task.scorecard.get_gate_scorecard(TAKEOFF_GATE).graceperiod_before)
 
     def test_both_scorecards_run_the_same_calculators(self):

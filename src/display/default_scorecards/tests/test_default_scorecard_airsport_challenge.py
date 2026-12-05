@@ -1,7 +1,7 @@
 """
 Regression test (local code review, scheduling/scorecards section, finding #6):
 get_default_scorecard() renamed "Airsports Challenge 2023" -> "AirSport Challenge 2023" but then
-upserted a different name, "Air Sport Challenge 2023" (extra space) - once both names existed
+upserted a different name, "Air Sports Challenge 2023" (extra space) - once both names existed
 (the normal state after this had run at least once), a stray leftover "Airsports Challenge 2023"
 row would hit Scorecard.name's unique constraint on the very next rename attempt.
 """
@@ -26,4 +26,4 @@ class TestDefaultScorecardAirsportChallenge(TestCase):
                 "'Airsports Challenge 2023' row coexists with the canonical scorecard"
             )
 
-        self.assertEqual(Scorecard.objects.filter(name="Air Sport Challenge 2023").count(), 1)
+        self.assertEqual(Scorecard.objects.filter(name="Air Sports Challenge 2023").count(), 1)

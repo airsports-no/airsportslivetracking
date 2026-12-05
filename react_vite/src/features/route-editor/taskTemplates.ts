@@ -42,7 +42,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
   { id: 'precision', backendKey: 'legacy_precision', label: 'Precision', group: 'Legacy', description: 'Start, turn points and finish, with optional hidden gates.' },
   { id: 'anr', backendKey: 'legacy_anr_corridor', label: 'ANR', group: 'Legacy', description: 'An air navigation race route flown in a corridor.' },
   { id: 'airsports_race', backendKey: 'legacy_airsports', label: 'Air Sports Race', group: 'Legacy', description: 'A race route with start, waypoints and finish.' },
-  { id: 'airsports_challenge', backendKey: 'legacy_airsport_challenge', label: 'Air Sport Challenge', group: 'Legacy', description: 'A challenge route with start, waypoints and finish.' },
+  { id: 'airsports_challenge', backendKey: 'legacy_airsport_challenge', label: 'Air Sports Challenge', group: 'Legacy', description: 'A challenge route with start, waypoints and finish.' },
   { id: 'poker_run', backendKey: 'legacy_poker', label: 'Poker run', group: 'Legacy', description: 'Waypoints in flying order; the pilot is dealt a card at each one.' },
   { id: 'cima_a1', backendKey: 'curve_navigation_time_estimation', label: '2.A1 Curve navigation with time estimation', group: 'CIMA', subtype: 'curve_navigation_time_estimation', description: 'A precision route with at least one curved leg.' },
   { id: 'cima_a2', backendKey: 'precision_navigation', label: '2.A2 Precision navigation', group: 'CIMA', subtype: 'precision_navigation', description: 'A precision route scored on its hidden gates.' },
@@ -106,12 +106,12 @@ export const taskTemplateIntentKey = (id: string | null | undefined): string | u
 // Human-readable labels for the coarse task-type families (display.utilities.
 // navigation_task_type_definitions's PRECISION/ANR_CORRIDOR/AIRSPORTS/AIRSPORT_CHALLENGE/
 // POKER/LANDING string values) - matching the labels already established in the Django model's
-// historic choices, spaced for readability (e.g. "Air Sport Challenge", not "AirSport Challenge").
+// historic choices, spaced for readability (e.g. "Air Sports Challenge", not "AirSport Challenge").
 export const COARSE_FAMILY_LABELS: Record<string, string> = {
   precision: 'Precision',
   anr_corridor: 'ANR Corridor',
   airsports: 'Air Sports Race',
-  airsportchallenge: 'Air Sport Challenge',
+  airsportchallenge: 'Air Sports Challenge',
   poker: 'Poker Run',
   landing: 'Landing',
 };

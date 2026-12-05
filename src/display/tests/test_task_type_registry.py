@@ -76,7 +76,7 @@ _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
     ),
     "legacy_airsport_challenge": (
         "legacy_airsport_challenge",
-        "Air Sport Challenge",
+        "Air Sports Challenge",
         "airsportchallenge",
         False,
         ("route_path", "route_waypoint"),
@@ -386,7 +386,7 @@ class TestRegistryHoldsPreviousContents(SimpleTestCase):
                 ("precision", "Precision"),
                 ("anr_corridor", "ANR Corridor"),
                 ("airsports", "Air Sports Race"),
-                ("airsportchallenge", "Air Sport Challenge"),
+                ("airsportchallenge", "Air Sports Challenge"),
                 ("poker", "Poker run"),
                 ("landing", "Landing"),
             ),
