@@ -45,7 +45,7 @@ If you are already signed in, you are on the home screen and can go straight to 
     *   **Aircraft Registration**
     *   **Airspeed** (knots)
     *   **Club** (your flying club)
-4.  Set **Starting Point Time**: the time you want to cross the starting point.
+4.  Set **Starting Point Time**: the time you want to cross the starting point. It must be within the hours shown for the task under **Register today**, in the time zone of the venue. If it is not, the form tells you the hours that are allowed.
 5.  Enter the **Wind Speed** (knots) and **Wind Direction** (the direction the wind blows from, in degrees). Use the forecast. The wind is used to calculate your planned times.
 6.  Tick **Adaptive Start** (see [below](#use-adaptive-start)).
 7.  Tap **Book start time**.

@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-05
+#### Backend
+- **Booking your own flight checks the task's hours (no API change):** `contestant_self_registration` (the booking page, also in the app's web view) refuses a Starting Point Time outside the task's start and finish time with a 400 whose message names the allowed hours in the contest's time zone; with adaptive start the chosen time is what counts. Organisers adding contestants and the MSFS practice flight are not affected.
+
 ### 2026-11-29
 #### Backend
 - **The live map of a 2.A3 task shows the free catalogue points (no API change):** with no contestant selected the map now draws every free turn point of the task (from the existing `task_catalogue_targets`) as labelled amber rings without legs, and a selected contestant's declared route replaces them as before.
