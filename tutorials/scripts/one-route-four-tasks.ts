@@ -33,17 +33,19 @@ const TP3_NARROW = "0.3";
 const WIDE_AT_ANR_AND_RACE = ["--wide-gate", "WP 3", "--wide-metres", "600"];
 const WIDE_AFTER_CHANGE = ["--wide-gate", "WP 4", "--wide-metres", "500"];
 
+// The task type list's options: the route list's task filter has a native select with the same names, so only the dialog's list is meant
+const taskOption = (name: string) => page.locator(".my-react-select__option").getByText(name, { exact: true });
 const pointWidth = () => page.locator("label", { hasText: "Width (NM)" }).locator("xpath=following-sibling::input");
 
 export default defineTutorial({
   title: "One route, four tasks",
-  subtitle: "Make precision, ANR, Air Sports Race and Air Sport Challenge tasks from one route, and see how gate widths set the corridor.",
+  subtitle: "Make precision, ANR, Air Sports Race and Air Sports Challenge tasks from one route, and see how gate widths set the corridor.",
   series: "Route creation",
   next: "Penalty and prohibited zones",
   description: [
     "A route in Air Sports Live Tracking is only the path: points, gates and zones. The rules come with the task you make from it, so one saved route can be used for " +
-      "Precision, ANR, Air Sports Race and Air Sport Challenge. Precision scores the timing at every gate. ANR keeps the pilot inside a corridor of one fixed width. " +
-      "Air Sports Race and Air Sport Challenge score both, and their corridor is as wide at each gate as that gate.",
+      "Precision, ANR, Air Sports Race and Air Sports Challenge. Precision scores the timing at every gate. ANR keeps the pilot inside a corridor of one fixed width. " +
+      "Air Sports Race and Air Sports Challenge score both, and their corridor is as wide at each gate as that gate.",
     "This video is for organisers. It starts from one saved route near Starmoen, with gates of different widths, makes a task of each of the four types from it, and looks at each on " +
       "the live map with generated flights. It then changes two gate widths in the route editor, reloads the route into a task, and shows the corridor, and a flight that leaves it, change.",
     "In the race and the challenge a narrow gate is a difficulty for the pilots and a wide one gives room, and both are set with the same gate width field.",
@@ -52,7 +54,7 @@ export default defineTutorial({
     "Make tasks of four different types from one saved route",
     "Choose the corridor width and the corner style of an ANR task",
     "See what each task type scores on the live map",
-    "Understand that for Air Sports Race and Air Sport Challenge the gate widths are the corridor",
+    "Understand that for Air Sports Race and Air Sports Challenge the gate widths are the corridor",
     "Change gate widths in the route editor and preview the corridor there",
     "Reload the changed route into a task that has no contestants yet",
   ],
@@ -92,8 +94,9 @@ export default defineTutorial({
     }
     await page.getByRole("textbox", { name: "Route Name" }).fill(ROUTE);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    for (const label of ["Legacy precision navigation", "Legacy ANR corridor", "Legacy Air Sports Race", "Legacy Air Sport Challenge"]) {
-      await page.getByLabel(label).check();
+    // The guide has ticked Precision navigation already; the other three are ticked here
+    for (const id of ["legacy_precision", "legacy_anr_corridor", "legacy_airsports", "legacy_airsport_challenge"]) {
+      await page.locator(`#task-type-${id}`).check();
     }
     await page.getByRole("button", { name: "Save Route" }).click();
     await page.waitForURL(/\/routeeditor\/edit\/\d+/);
@@ -140,10 +143,10 @@ export default defineTutorial({
     // ── Phase: One route ──
     await chapter("Introduction");
     await say("Here is one saved route in the route list. It is near Starmoen, with a start, three turning points and a finish.", { aside: true });
-    await narrate("The tile says what the route is {made for}: precision, ANR, Air Sports Race and Air Sport Challenge.", async () => {
+    await narrate("The tile says what the route is {made for}: precision, ANR, Air Sports Race and Air Sports Challenge.", async () => {
       await highlight(page.getByTestId("tags-Made for"), { durationMs: 5000 });
     });
-    await say("Those are four different tasks, with different rules. This video makes all four from this one route, and shows what each asks of the pilot.", {
+    await say("Those are four tasks with different rules. This video makes all four from this one route.", {
       aside: true,
     });
 
@@ -183,7 +186,7 @@ export default defineTutorial({
     });
     await narrate("{Choose Precision} as the task type.", async () => {
       await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
-      await page.getByRole("option", { name: "Precision", exact: true }).click();
+      await taskOption("Precision").click();
     });
     await narrate("{Choose the contest} the task belongs to.", async () => {
       await chooseContest();
@@ -207,10 +210,10 @@ export default defineTutorial({
     await fly(PRECISION_TASK, ["--recipe", "typical"], 45);
     await endHidden();
     await say(
-      "The live map shows the gates, each a line as wide as the gate. The pilot is scored on the time at every one: three points for each second off, after two seconds of grace.",
+      "The live map shows the gates, each a line as wide as the gate. Each is timed: three points for each second off, after two seconds of grace.",
       { wait: false, aside: true },
     );
-    await pause(14000);
+    await pause(11500);
     await narrate("{The ranking} gives each pilot's penalty points. Fewest wins.", async () => {
       await highlight(page.getByRole("list", { name: "Ranking" }), { durationMs: 4000 });
     });
@@ -226,7 +229,7 @@ export default defineTutorial({
     });
     await narrate("This time choose {ANR Corridor}.", async () => {
       await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
-      await page.getByRole("option", { name: "ANR Corridor", exact: true }).click();
+      await taskOption("ANR Corridor").click();
     });
     await narrate("{Choose the same contest}.", async () => {
       await chooseContest();
@@ -251,10 +254,10 @@ export default defineTutorial({
     await fly(ANR_TASK, ["--recipe", "wide", ...WIDE_AT_ANR_AND_RACE], 45);
     await endHidden();
     await say(
-      "The corridor is half a nautical mile wide all the way, whatever the widths of the gates. Only the start and the finish are timed. A second outside the corridor, after five seconds of grace, costs three points.",
+      "The corridor is half a nautical mile wide all the way, whatever the gates. Only the start and the finish are timed. A second outside it costs three points, after five seconds.",
       { wait: false, aside: true },
     );
-    await pause(14000);
+    await pause(11500);
     await narrate("The second pilot flew wide at the second turn and left the corridor. {The ranking} shows what it cost.", async () => {
       await highlight(page.getByRole("list", { name: "Ranking" }), { durationMs: 4000 });
     });
@@ -269,7 +272,7 @@ export default defineTutorial({
     });
     await narrate("Choose {Air Sports Race}.", async () => {
       await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
-      await page.getByRole("option", { name: "Air Sports Race", exact: true }).click();
+      await taskOption("Air Sports Race").click();
     });
     await narrate("{The same contest}.", async () => {
       await chooseContest();
@@ -292,28 +295,23 @@ export default defineTutorial({
     await fly(RACE_TASK, ["--recipe", "wide", ...WIDE_AT_ANR_AND_RACE], 45);
     await endHidden();
     await say(
-      "Here the corridor is made from the gates. At each gate it is as wide as that gate, and between two gates it widens or narrows in a straight line.",
+      "Here the corridor is made from the gates: as wide at each gate as that gate, and widening or narrowing between. Every gate is timed, and a second outside the corridor costs one point after five.",
       { wait: false, aside: true },
     );
-    await pause(11000);
-    await say(
-      "Every gate is timed, two points for each second off after two seconds of grace, and a second outside the corridor costs one point after five seconds.",
-      { wait: false, aside: true },
-    );
-    await pause(8000);
+    await pause(13500);
     await narrate("The second pilot flew the same wide line as in the ANR task, but {here it stays inside}, because that gate is wide. Its points are timing.", async () => {
       await highlight(page.getByRole("list", { name: "Ranking" }), { durationMs: 4000 });
     });
 
-    // ── Phase: Air Sport Challenge ──
+    // ── Phase: Air Sports Challenge ──
     await startHidden();
     await search();
     await endHidden();
-    await chapter("Air Sport Challenge");
-    await narrate("The fourth task is {Air Sport Challenge}.", async () => {
+    await chapter("Air Sports Challenge");
+    await narrate("The fourth task is {Air Sports Challenge}.", async () => {
       await page.getByRole("button", { name: "Create task" }).click();
       await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
-      await page.getByRole("option", { name: "Air Sport Challenge", exact: true }).click();
+      await taskOption("Air Sports Challenge").click();
     });
     await narrate("{The same contest}.", async () => {
       await chooseContest();
@@ -325,26 +323,25 @@ export default defineTutorial({
     await startHidden();
     await fillDetails(CHALLENGE_TASK);
     await endHidden();
-    await narrate("Its {scorecard} is the Air Sport Challenge rules of 2025.", async () => {
-      await highlight(page.getByText("Air Sport Challenge 2025 (Annex 9)", { exact: true }), { durationMs: 3000 });
+    await narrate("Its {scorecard} is the Air Sports Challenge rules of 2025.", async () => {
+      await highlight(page.getByText("Air Sports Challenge 2025 (Annex 9)", { exact: true }), { durationMs: 3000 });
     });
     await startHidden();
-    await create("Air Sport Challenge");
-    await page.goto(`/competition-map/${contestId}/${taskIds["Air Sport Challenge"]}`);
+    await create("Air Sports Challenge");
+    await page.goto(`/competition-map/${contestId}/${taskIds["Air Sports Challenge"]}`);
     await page.locator(".leaflet-container").waitFor();
     await page.waitForTimeout(3000);
     await endHidden();
     await say(
-      "The route is built in the same way, and the corridor is the same. The default rules of the two have the same penalties, so what sets them apart is the competition each one stands for.",
+      "The route is built in the same way, and the corridor is the same. The default rules of the two have the same penalties, so what sets them apart is the competition each one stands for. This task has no flights yet.",
       { aside: true },
     );
-    await say("This task has no flights yet.", { aside: true });
 
     // ── Phase: Gate widths ──
     await chapter("Gate widths set the corridor");
-    await say("So for the race and the challenge the gate widths are the corridor. Change a width, and the corridor changes.", { aside: true });
+    await say("For the race and the challenge the gate widths are the corridor. Change a width, and it follows.", { aside: true });
     await startHidden();
-    await page.goto(`/mission-dashboard/${contestId}/task/${taskIds["Air Sport Challenge"]}`);
+    await page.goto(`/mission-dashboard/${contestId}/task/${taskIds["Air Sports Challenge"]}`);
     await page.getByText("Manage", { exact: true }).waitFor();
     await page.waitForTimeout(800);
     await endHidden();
@@ -379,7 +376,7 @@ export default defineTutorial({
     await narrate("Write {0.3 nautical miles}.", async () => {
       await pointWidth().fill(TP3_NARROW);
     });
-    await say("The corridor is wide at the first turn and narrow at the last. A narrow stretch is a difficulty for the pilots, and a wide one is room.", {
+    await say("Wide at the first turn, narrow at the last: a narrow stretch is a difficulty, a wide one is room.", {
       aside: true,
     });
     await page.locator('button[title="Close"]').click();
@@ -389,21 +386,21 @@ export default defineTutorial({
     });
     await page.waitForTimeout(1500);
     await startHidden();
-    await page.goto(`/mission-dashboard/${contestId}/task/${taskIds["Air Sport Challenge"]}`);
+    await page.goto(`/mission-dashboard/${contestId}/task/${taskIds["Air Sports Challenge"]}`);
     await page.getByText("Manage", { exact: true }).waitFor();
     await page.waitForTimeout(800);
     await endHidden();
     await narrate("Open {the Manage menu} again.", async () => {
       await page.getByText("Manage", { exact: true }).click();
     });
-    await say("A task that already has contestants cannot reload its route: make a new task from the route instead.", { aside: true });
+    await say("A task with contestants cannot reload its route: make a new task from the route instead.", { aside: true });
     await narrate("Press {Reload route}.", async () => {
       await page.getByRole("button", { name: "Reload route" }).click();
     });
     await page.getByText(/Route reloaded/).waitFor();
     await pause(2500);
     await startHidden();
-    await page.goto(`/competition-map/${contestId}/${taskIds["Air Sport Challenge"]}`);
+    await page.goto(`/competition-map/${contestId}/${taskIds["Air Sports Challenge"]}`);
     await page.locator(".leaflet-container").waitFor();
     await page.waitForTimeout(3000);
     await endHidden();
@@ -413,20 +410,20 @@ export default defineTutorial({
     await startHidden();
     await fly(CHALLENGE_TASK, ["--recipe", "wide", ...WIDE_AFTER_CHANGE], 45);
     await endHidden();
-    await say("Now two pilots fly it.", { wait: false, aside: true });
-    await pause(8500);
-    await say("The second flies to the side of the narrow gate, outside the corridor.", { wait: false, aside: true });
-    await pause(4500);
+    await say("Now two pilots fly it. The second flies to the side of the narrow gate, outside the corridor.", { wait: false, aside: true });
+    await pause(10500);
     await narrate("{The ranking} shows what that costs: the corridor, and the narrow gate that was missed.", async () => {
       await highlight(page.getByRole("list", { name: "Ranking" }), { durationMs: 4000 });
     });
 
     // ── Phase: Close ──
     await chapter("One route, four tasks");
-    await say("One route, kept once, and four tasks made from it. Precision looks at time at the gates, ANR at a corridor of one width, and the race and challenge at both.", {
+    await say("One route, kept once, and four tasks made from it. Precision looks at time, ANR at a corridor of one width, and the race and challenge at both.", {
       aside: true,
     });
-    await say("For the race and the challenge, the gate widths are yours to set. Take-off and landing gates and zones come with the route into all four tasks.", { aside: true });
-    await say("The next video draws penalty and prohibited zones on a route.", { aside: true });
+    await say(
+      "For the race and the challenge, the gate widths are yours to set. Take-off and landing gates and zones come with the route into all four tasks. The next video draws penalty and prohibited zones.",
+      { aside: true },
+    );
   },
 });

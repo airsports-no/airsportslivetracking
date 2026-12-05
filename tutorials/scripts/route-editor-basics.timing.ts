@@ -7,7 +7,6 @@ export default defineTiming({
   // How still stretches are cut: longer than minGapMs is shortened to keepGapMs
   // edit: { minGapMs: 700, keepGapMs: 250 },
   steps: {
-    "Check, name and save #12": { text: "The route is saved, and stays in your list of routes." },
     // Twice as fast from this step until the step "until" (by default the next one):
     // "Placing the points #3": { speed: 2, until: "Placing the points #12" },
     // The picture held 1.5 s longer before this step (negative: that much less of the wait before it):

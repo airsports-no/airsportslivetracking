@@ -57,7 +57,7 @@ export default defineTutorial({
     "The route editor is where every route in Air Sports Live Tracking is drawn. A route is the path of the task: a start, turning points and a finish, " +
       "with the gates, hidden gates, photos and zones that the task type needs. Once saved, one route can be used for tasks in any of your contests.",
     "This video is for anyone who is going to draw a route, whatever the task. It starts from the route list, chooses Precision as the simplest example, " +
-      "and places the points with the guide. It then moves, adds, deletes and undoes, curves a leg, sets the width of a gate, adds a hidden gate, " +
+      "and places the points with the guide, which also marks the route as made for that task. It then moves, adds, deletes and undoes, curves a leg, sets the width of a gate, adds a hidden gate, " +
       "a take-off gate and a landing gate, changes the map, checks that the route is valid, names and saves it, and finds it again in the list.",
     "The later videos use these tools to draw the routes of each task type.",
   ],
@@ -107,7 +107,7 @@ export default defineTutorial({
 
     // ── Phase: Start with a task ──
     await chapter("Start with a task");
-    await say("The editor first asks what the route is for. The guide that follows depends on the answer.", { aside: true });
+    await say("The editor first asks what the route is for. The guide that follows depends on the answer, and the route is marked as made for that task.", { aside: true });
     await narrate("{Build without a guide} is for those who want to place everything themselves.", async () => {
       await highlight(page.getByRole("button", { name: "Build without a guide" }), { durationMs: 3000 });
     });
@@ -314,9 +314,10 @@ export default defineTutorial({
     await narrate("The {settings} show which kinds of task the route suits.", async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
     });
-    await narrate("Tick {the task the route is made for}. The list of routes shows it.", async () => {
-      await page.getByLabel("Legacy precision navigation").check();
+    await narrate("The task you chose in the guide is {already ticked} as the one the route is made for. The list of routes shows it.", async () => {
+      await highlight(page.locator("#task-type-legacy_precision").locator("xpath=.."), { durationMs: 4000 });
     });
+    await say("Tick more tasks here if the route should be offered for them too.", { aside: true });
     await narrate("Then {save it}.", async () => {
       await page.getByRole("button", { name: "Save Route" }).click();
     });
@@ -337,8 +338,11 @@ export default defineTutorial({
       await page.getByRole("searchbox", { name: "Search routes by name" }).fill(ROUTE);
     });
     await narrate("The tile says what the route is {made for}, and below it what else it suits.", async () => {
-      await highlight(page.getByTestId("tags-Made for"), { durationMs: 4000 });
+      await highlight(page.getByTestId("tags-Made for"), { durationMs: 3500 });
     });
+    // The caption covers the lower half of the tile: the second row is shown after the line, without a caption
+    await highlight(page.getByTestId("tags-suits"), { durationMs: 2500 });
+    await pause(2500);
     await narrate("Press {Edit route} to open it again.", async () => {
       await highlight(page.getByRole("link", { name: "Edit route" }), { durationMs: 1800 });
     });

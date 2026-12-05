@@ -125,7 +125,7 @@ export default defineTutorial({
     }
     await page.getByRole("textbox", { name: "Route Name" }).fill(ROUTE);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    for (const label of ["Legacy Air Sports Race", "Legacy Air Sport Challenge"]) await page.getByLabel(label).check();
+    for (const id of ["legacy_airsports", "legacy_airsport_challenge"]) await page.locator(`#task-type-${id}`).check();
     await page.getByRole("button", { name: "Save Route" }).click();
     await page.waitForURL(/\/routeeditor\/edit\/\d+/);
     await page.waitForTimeout(1500);

@@ -7,6 +7,8 @@ export default defineTiming({
   // How still stretches are cut: longer than minGapMs is shortened to keepGapMs
   // edit: { minGapMs: 700, keepGapMs: 250 },
   steps: {
+    // The pause after Reload route (the toast is read in about a second): 1.5 s less
+    "Gate widths set the corridor #32": { holdMs: -1500 },
     // Twice as fast from this step until the step "until" (by default the next one):
     // "Placing the points #3": { speed: 2, until: "Placing the points #12" },
     // The picture held 1.5 s longer before this step (negative: that much less of the wait before it):
