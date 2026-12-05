@@ -24,6 +24,20 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
         minZoom: minZoom,
     });
     const wasHidden = useRef(false);
+    // Set while the map moves itself to the contests: those moves fire zoomstart too, but are not the user's
+    const movingProgrammatically = useRef(false);
+    const showContests = (target: L.Map, located: { position: [number, number] }[]) => {
+        movingProgrammatically.current = true;
+        try {
+            if (located.length === 1) {
+                target.setView(located[0].position, 13, { animate: false });
+            } else if (located.length > 1) {
+                target.fitBounds(L.latLngBounds(located.map(c => c.position)), { padding: [50, 50], animate: false });
+            }
+        } finally {
+            movingProgrammatically.current = false;
+        }
+    };
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -40,12 +54,7 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
         
         map.invalidateSize();
 
-        if (validContests.length === 1) {
-            map.setView(validContests[0].position, 13);
-        } else if (validContests.length > 1) {
-            const bounds = L.latLngBounds(validContests.map(c => c.position));
-            map.fitBounds(bounds, { padding: [50, 50] });
-        }
+        showContests(map, validContests);
 
         validContests.forEach(({ contest, position }) => {
             const marker = L.marker(position).addTo(map);
@@ -76,6 +85,7 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
         if (!map || !onInteraction) return;
 
         const handleFirstInteraction = () => {
+            if (movingProgrammatically.current) return;
             onInteraction();
             map.off('mousedown', handleFirstInteraction);
             map.off('zoomstart', handleFirstInteraction);
@@ -106,12 +116,7 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
                     if (wasHidden.current) {
                         wasHidden.current = false;
                         const validContests = locatedContests(contests);
-                        if (validContests.length === 1) {
-                            map.setView(validContests[0].position, 13);
-                        } else if (validContests.length > 1) {
-                            const bounds = L.latLngBounds(validContests.map(c => c.position));
-                            map.fitBounds(bounds, { padding: [50, 50] });
-                        }
+                        showContests(map, validContests);
                     }
                 }
             }

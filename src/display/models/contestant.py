@@ -406,7 +406,7 @@ gives a penalty of {scorecard.backtracking_penalty} points.
 """
 
     def _poker_rule_description(self):
-        return """There are no specific rules for a poker run. Just cross the gates in the correct order to receive your playing cards."""
+        return """There are no specific rules for a poker run. Just fly through the gates, in any order, to receive your playing cards (one card per gate)."""
 
     def _anr_rule_description(self):
         scorecard = self.navigation_task.scorecard

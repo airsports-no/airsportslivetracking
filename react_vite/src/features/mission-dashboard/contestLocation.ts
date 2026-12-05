@@ -17,3 +17,13 @@ export const locatedContests = <T extends Pick<Contest, 'latitude' | 'longitude'
         const position = contestLatLng(contest);
         return position ? [{ contest, position }] : [];
     });
+
+/** Whether the list's map filter keeps the contest: one without a location can't be placed on the map, so it is never hidden by it. */
+export const matchesMapBounds = (
+    contest: Pick<Contest, 'latitude' | 'longitude'>,
+    bounds: { contains: (position: [number, number]) => boolean } | null,
+): boolean => {
+    if (!bounds) return true;
+    const position = contestLatLng(contest);
+    return position === null || bounds.contains(position);
+};

@@ -1,4 +1,4 @@
-import { contestLatLng, locatedContests } from './contestLocation';
+import { contestLatLng, locatedContests, matchesMapBounds } from './contestLocation';
 
 describe('contestLatLng', () => {
     it('gives the position of a contest', () => {
@@ -22,5 +22,19 @@ describe('locatedContests', () => {
         const located = { latitude: 60.8, longitude: 11.1 };
         const result = locatedContests([located, { latitude: null, longitude: null }]);
         expect(result).toEqual([{ contest: located, position: [60.8, 11.1] }]);
+    });
+});
+
+describe('matchesMapBounds', () => {
+    const bounds = { contains: ([lat]: [number, number]) => lat > 50 };
+    it('keeps what is inside the bounds and drops what is outside', () => {
+        expect(matchesMapBounds({ latitude: 60.8, longitude: 11.1 }, bounds)).toBe(true);
+        expect(matchesMapBounds({ latitude: 40, longitude: 11.1 }, bounds)).toBe(false);
+    });
+    it('never hides a contest without a location', () => {
+        expect(matchesMapBounds({ latitude: null, longitude: null }, bounds)).toBe(true);
+    });
+    it('keeps everything without bounds', () => {
+        expect(matchesMapBounds({ latitude: 40, longitude: 11.1 }, null)).toBe(true);
     });
 });
