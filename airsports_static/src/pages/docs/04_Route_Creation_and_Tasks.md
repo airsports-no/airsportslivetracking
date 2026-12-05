@@ -68,17 +68,17 @@ When you create a Navigation Task, you must link:
 *   **Precision Flying:** Focuses on waypoint timing and track deviation.
 *   **ANR Corridor:** Focuses on staying within a specified width (e.g., 0.4 NM).
 *   **ANR Prohibited Zones:** Uses drawn polygons. Entering a polygon triggers a penalty.
-*   **Poker Run:** Special mode where crossing a gate polygon "deals" a card to the contestant's hand.
+*   **Poker Run:** Special mode where flying through a gate (a route waypoint) "deals" a card to the contestant's hand.
 
 ---
 
 ## 3. Specific Requirements for Advanced Task Types
 
 ### Pilot Poker Run
-To support a Poker Run, your route must have **Gate Polygons**.
-*   Standard waypoints are too small for a casual event.
-*   Instead of a single line, draw a **Polygon** (a large area) around each target airfield or landmark.
-*   When a pilot flies into this polygon, the system registers the "crossing".
+A Poker Run route is an ordinary route of waypoints: a start point, a turn point over each target airfield or landmark, and a finish point.
+*   Every waypoint is a gate and deals one card, the first time the pilot passes within half the gate width of it. The gates can be flown in any order.
+*   Standard gates are 1 NM wide. For a casual event you can make them wider with **More → Gate widths** in the route editor, so that they are easier to hit.
+*   Penalty and prohibited zones can be added; they subtract points but do not affect the cards.
 
 ### ANR (Air Navigation Race)
 *   **Corridor Width:** You must define the width of the corridor in the task configuration.
