@@ -123,7 +123,7 @@ const EditableRouteTile: React.FC<{
                                 title={suits.full}
                                 aria-label={suits.full}
                                 data-testid="tags-suits"
-                                className="text-xs text-base-content/60 truncate focus:whitespace-normal focus:overflow-visible focus:outline focus:outline-1 focus:outline-base-content/30 rounded"
+                                className="text-xs text-base-content/60 break-words focus:outline focus:outline-1 focus:outline-base-content/30 rounded"
                             >
                                 {suits.text}
                             </p>
