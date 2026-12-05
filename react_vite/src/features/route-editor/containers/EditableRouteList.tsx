@@ -18,9 +18,8 @@ const EditableRouteTile: React.FC<{
     visibleSubtypeKeys: Set<string>;
     onCreateNavigationTask: (routeId: number) => void;
 }> = ({ route, subtypeByKey, visibleSubtypeKeys, onCreateNavigationTask }) => {
-    const hasThumbnail = Boolean(route.thumbnail);
-    const managePermissionsLabel = route.editors.length > 1 ? `${route.editors.length} editors` : route.is_editor ? "You can edit" : "Shared route";
-    const titleClassName = "card-title text-base sm:text-lg leading-tight line-clamp-2 hover:underline break-words";
+        const managePermissionsLabel = route.editors.length > 1 ? `${route.editors.length} editors` : route.is_editor ? "You can edit" : "Shared route";
+    const titleClassName = "card-title text-base sm:text-lg font-semibold leading-tight text-base-content line-clamp-2 hover:underline break-words";
     const badgeClassName = "badge badge-sm badge-outline";
 
     // Never show a CIMA type the viewer doesn't have access to, even if the route happens to support it. "Made for"
@@ -44,19 +43,8 @@ const EditableRouteTile: React.FC<{
     };
 
     return (
-        <div className={`card shadow-xl border border-base-300 overflow-hidden h-[300px] ${hasThumbnail ? "image-full bg-base-300" : "bg-base-200"}`}>
-            {hasThumbnail && (
-                <figure>
-                    <img
-                        src={route.thumbnail}
-                        alt={`${route.name} thumbnail`}
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                        decoding="async"
-                    />
-                </figure>
-            )}
-            <div className="card-body p-4 flex flex-col h-full">
+        <div className="card shadow-xl border border-base-300 overflow-hidden h-full bg-base-100">
+            <div className="card-body p-4 flex flex-col gap-3">
                 <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                         <Link
@@ -65,7 +53,7 @@ const EditableRouteTile: React.FC<{
                         >
                             {route.name}
                         </Link>
-                        <div className="text-xs mt-2 text-base-content/70">
+                        <div className="text-xs mt-1 text-base-content/70">
                             {managePermissionsLabel}
                         </div>
                     </div>
@@ -101,6 +89,18 @@ const EditableRouteTile: React.FC<{
                             </li>
                         </ul>
                     </div>
+                </div>
+
+                <div className="aspect-video w-full overflow-hidden rounded-box bg-base-300" data-testid="route-tile-thumbnail">
+                    {route.thumbnail && (
+                        <img
+                            src={route.thumbnail}
+                            alt={`${route.name} thumbnail`}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                        />
+                    )}
                 </div>
 
                 <div className="mt-auto space-y-3">
