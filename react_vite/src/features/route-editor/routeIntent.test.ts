@@ -42,16 +42,47 @@ describe('route intent', () => {
 });
 
 describe('intent of a loaded route', () => {
+  it('keeps the persisted guide ownership across save and load, so a new task replaces it', () => {
+    const chosen = applyGuideChoice(emptyIntent(['landing']), 'legacy_precision');
+    const loaded = intentForLoadedRoute(chosen.types, chosen.guideChosen, undefined);
+    expect(loaded).toEqual(chosen);
+    expect(applyGuideChoice(loaded, 'legacy_anr_corridor').types.sort()).toEqual(['landing', 'legacy_anr_corridor']);
+    expect(applyGuideChoice(loaded, null).types).toEqual(['landing']);
+  });
+
+  it('persisted "no guide type" means the types are the author\'s, whatever the template', () => {
+    const loaded = intentForLoadedRoute(['legacy_precision'], null, 'legacy_precision');
+    expect(loaded.guideChosen).toBeNull();
+    expect(applyGuideChoice(loaded, 'legacy_anr_corridor').types.sort()).toEqual(['legacy_anr_corridor', 'legacy_precision']);
+  });
+
+  it('ignores a persisted guide type that is no longer among the types', () => {
+    expect(intentForLoadedRoute(['landing'], 'legacy_precision').guideChosen).toBeNull();
+  });
+
+  it('without persisted ownership, keeps a hand-ticked legacy type when the guide changes or is left', () => {
+    const loaded = intentForLoadedRoute(['legacy_precision'], undefined, undefined);
+    expect(loaded.guideChosen).toBeNull();
+    expect(applyGuideChoice(loaded, 'legacy_anr_corridor').types.sort()).toEqual(['legacy_anr_corridor', 'legacy_precision']);
+    expect(applyGuideChoice(loaded, null).types).toEqual(['legacy_precision']);
+  });
+
+  it('without persisted ownership, still treats a CIMA template\'s subtype as guide-chosen, as before', () => {
+    const loaded = intentForLoadedRoute(['circle', 'landing'], undefined, 'circle');
+    expect(loaded).toEqual({ types: ['circle', 'landing'], guideChosen: 'circle' });
+    expect(applyGuideChoice(loaded, 'duration').types.sort()).toEqual(['duration', 'landing']);
+  });
+
   it('treats the stored template\'s type as the guide-chosen one, so a new task replaces it', () => {
-    const loaded = intentForLoadedRoute(['precision', 'landing'], 'precision');
+    const loaded = intentForLoadedRoute(['precision', 'landing'], undefined, 'precision');
     expect(loaded).toEqual({ types: ['precision', 'landing'], guideChosen: 'precision' });
     expect(applyGuideChoice(loaded, 'anr').types.sort()).toEqual(['anr', 'landing']);
   });
 
   it('has no guide choice when there is no stored template or it is not among the types', () => {
-    expect(intentForLoadedRoute(['precision'], null).guideChosen).toBeNull();
-    expect(intentForLoadedRoute(['precision'], undefined).guideChosen).toBeNull();
-    expect(intentForLoadedRoute(['precision'], 'anr').guideChosen).toBeNull();
-    expect(intentForLoadedRoute([], 'anr')).toEqual({ types: [], guideChosen: null });
+    expect(intentForLoadedRoute(['precision'], undefined, null).guideChosen).toBeNull();
+    expect(intentForLoadedRoute(['precision'], undefined, undefined).guideChosen).toBeNull();
+    expect(intentForLoadedRoute(['precision'], undefined, 'anr').guideChosen).toBeNull();
+    expect(intentForLoadedRoute([], undefined, 'anr')).toEqual({ types: [], guideChosen: null });
   });
 });

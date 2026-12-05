@@ -149,6 +149,7 @@ export function buildRouteEditorSavePayload(args: {
   hideLabels: boolean;
   selectedTaskTemplateId: string | null;
   intendedTaskTypes: string[];
+  guideChosenIntent?: string | null;
 }): SavePayload {
   const {
     routeName,
@@ -162,6 +163,7 @@ export function buildRouteEditorSavePayload(args: {
     hideLabels,
     selectedTaskTemplateId,
     intendedTaskTypes,
+    guideChosenIntent,
   } = args;
 
   // Persistence contract: route_path is derived from ordered backbone points
@@ -298,6 +300,7 @@ export function buildRouteEditorSavePayload(args: {
       maxObsDist,
       hideLabels,
       selectedTaskTemplateId,
+      ...(guideChosenIntent !== undefined && { guideChosenIntent }),
     },
     intended_task_types: intendedTaskTypes,
   };
