@@ -46,6 +46,7 @@ const PilotDeclarationPage: React.FC = () => {
         [booking, bookingContestId, bookingTaskId, bookingReturnTo],
     );
 
+    const [saveCount, setSaveCount] = useState(0);
     const [declaration, setDeclaration] = useState<PilotDeclaration | null>(null);
     const [form, setForm] = useState<PilotFormState | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -80,7 +81,7 @@ const PilotDeclarationPage: React.FC = () => {
     }, [contestantId]);
 
     const refreshFlightOrder = useCallback(async () => (await fetchDeclaration(contestantId)).flight_order_status, [contestantId]);
-    const flightOrder = useFlightOrderStatus(declaration?.flight_order_status ?? null, refreshFlightOrder);
+    const flightOrder = useFlightOrderStatus(declaration?.flight_order_status ?? null, refreshFlightOrder, undefined, saveCount);
 
     const leave = useCallback(() => {
         if (bookingIds) finishBooking(bookingIds, navigate);
@@ -132,6 +133,7 @@ const PilotDeclarationPage: React.FC = () => {
         try {
             const result = await saveDeclaration(contestantId, built.payload);
             setDeclaration(result);
+            setSaveCount((count) => count + 1);
             setForm(initialFormState(result));
             setDirty(false);
             setSaved(true);
