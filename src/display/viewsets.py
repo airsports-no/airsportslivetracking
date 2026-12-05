@@ -3341,6 +3341,13 @@ def score_data_version(contestant) -> str:
     return f"{contestant.track_version}-{contestant.score_version}-f{SCORE_DATA_FORMAT}s{secrets}"
 
 
+def _compile_keeping_declaration(contestant: Contestant):
+    """Compile the contestant's task configuration for a read, from the declaration already saved (which may be partial)."""
+    from display.services.contestant_task_compiler import ContestantTaskCompiler
+
+    return ContestantTaskCompiler(contestant).compile_keeping_declaration()
+
+
 def generate_score_data(contestant_pk):
     contestant = get_object_or_404(Contestant, pk=contestant_pk)  # type: Contestant
 
@@ -3459,9 +3466,7 @@ def generate_score_data(contestant_pk):
         payload = contestant.contestanttaskconfiguration.compiled_effective_route_payload or {}
         data["compiled_effective_route_payload"] = payload
     else:
-        from display.services.contestant_task_compiler import ContestantTaskCompiler
-
-        compiled = ContestantTaskCompiler(contestant).compile(force=True)
+        compiled = _compile_keeping_declaration(contestant)
         data["compiled_effective_route_payload"] = compiled.compiled_effective_route_payload or {}
 
     return data
@@ -3664,14 +3669,11 @@ class ContestantViewSet(ModelViewSet):
         # contestant's real version genuinely reaches it later - so the long-cache branch
         # below is only reachable when the path actually matches the canonical version.
         is_versioned = requested_version == score_data_version(contestant)
-        if not hasattr(contestant, "contestanttaskconfiguration"):
-            from display.services.contestant_task_compiler import ContestantTaskCompiler
-
-            ContestantTaskCompiler(contestant).compile(force=True)
-        elif not contestant.contestanttaskconfiguration.is_valid:
-            from display.services.contestant_task_compiler import ContestantTaskCompiler
-
-            ContestantTaskCompiler(contestant).compile(force=True)
+        if (
+            not hasattr(contestant, "contestanttaskconfiguration")
+            or not contestant.contestanttaskconfiguration.is_valid
+        ):
+            _compile_keeping_declaration(contestant)
 
         # ETag based on contestant's track and score versions.
         # track_version only bumps on (re)start. score_version bumps on admin edits.

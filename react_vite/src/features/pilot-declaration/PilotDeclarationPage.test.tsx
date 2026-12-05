@@ -174,6 +174,39 @@ describe('saving', () => {
         expect(container.querySelector('[data-testid="flight-order-being-made"]')?.textContent).toContain('Your flight order is being made');
     });
 
+    it('a second save shows "being made" until the new flight order is ready, never the link of the deleted one', async () => {
+        vi.useFakeTimers();
+        try {
+            const beingMade = { state: 'being_made' as const, path: null, created_at: null, reason: null };
+            const ready = (path: string) => ({ state: 'ready' as const, path, created_at: '2026-08-01T07:00:00+00:00', reason: null });
+            const complete = { state: 'complete' as const, errors: [] };
+            await mount(make(TIMES));
+            type(input('TP1, minutes after the start point'), '10');
+            api.saveDeclaration.mockResolvedValue(make(TIMES, { flight_order_status: beingMade }, complete));
+            await submit();
+            // The first flight order gets ready
+            api.fetchDeclaration.mockResolvedValue(make(TIMES, { flight_order_status: ready('/display/maplink/first/') }, complete));
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(5000);
+            });
+            expect(container.querySelector('[data-testid="flight-order-ready"] a')?.getAttribute('href')).toBe('/display/maplink/first/');
+
+            // Saving a changed declaration deletes it and makes another: the answer to the save is the same as the first time
+            type(input('TP1, minutes after the start point'), '11');
+            await submit();
+            expect(container.querySelector('[data-testid="flight-order-ready"]')).toBeNull();
+            expect(container.querySelector('[data-testid="flight-order-being-made"]')).not.toBeNull();
+
+            api.fetchDeclaration.mockResolvedValue(make(TIMES, { flight_order_status: ready('/display/maplink/second/') }, complete));
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(5000);
+            });
+            expect(container.querySelector('[data-testid="flight-order-ready"] a')?.getAttribute('href')).toBe('/display/maplink/second/');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('a failed save keeps everything typed and says so', async () => {
         await mount(make(TIMES));
         type(input('TP1, minutes after the start point'), '10');

@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-05
+#### Backend
+- **A saved partial declaration survives a visit to the live map (no API change):** loading a contestant's score data (`/api/v1/contestant/<id>/score_data/`) for a flight whose declaration is not complete no longer replaces the saved declaration by an empty one, so "Declaration needed" no longer comes back after the pilot opened the map.
+
 ### 2026-11-29
 #### Backend
 - **The live map of a 2.A3 task shows the free catalogue points (no API change):** with no contestant selected the map now draws every free turn point of the task (from the existing `task_catalogue_targets`) as labelled amber rings without legs, and a selected contestant's declared route replaces them as before.
