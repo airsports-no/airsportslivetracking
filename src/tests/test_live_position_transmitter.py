@@ -6,7 +6,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import OperationalError
 
 import live_position_transmitter as lpt
-from position_processor_process import PERSON_TYPE
+from position_processor_process import CONTESTANT_TYPE, PERSON_TYPE
 
 
 def _item(name="p1", is_simulator=False):
@@ -182,6 +182,94 @@ def test_recovery_logs_one_info_line_and_a_new_outage_starts_afresh(env):
     env.logger.warning.reset_mock()
     env.step(_item("again"))
     assert env.logger.warning.call_count == 1
+
+
+def _contestant_item(contestant_id=7, is_simulator=False):
+    return (CONTESTANT_TYPE, contestant_id, _item()[2], _item()[3], is_simulator)
+
+
+def _contestant(registration="LN-XYZ", public=True, navigation_task_id=42):
+    contestant = MagicMock(navigation_task_id=navigation_task_id)
+    contestant.team.aeroplane.registration = registration
+    contestant.navigation_task.everything_public = public
+    return contestant
+
+
+@pytest.fixture
+def contestant_first(env):
+    """Replaces the contestant query chain; yields the mock whose .first() decides the lookup result."""
+    with patch.object(lpt.Contestant.objects, "filter") as filter_:
+        first = filter_.return_value.select_related.return_value.first
+        first.return_value = _contestant()
+        env.first = first
+        yield env
+
+
+def test_contestant_position_uses_the_team_aeroplane_registration_and_public_task_id(contestant_first):
+    env = contestant_first
+    env.step(_contestant_item())
+    env.facade.transmit_airsports_position_data.assert_called_once()
+    args = env.facade.transmit_airsports_position_data.call_args.args
+    assert args[0] == "LN-XYZ"
+    assert args[3] == 42
+
+
+def test_contestant_in_a_non_public_task_is_sent_without_navigation_task_id(contestant_first):
+    env = contestant_first
+    env.first.return_value = _contestant(public=False)
+    env.step(_contestant_item())
+    args = env.facade.transmit_airsports_position_data.call_args.args
+    assert args[0] == "LN-XYZ"
+    assert args[3] is None
+
+
+def test_simulator_tracked_contestant_position_is_not_sent(contestant_first):
+    env = contestant_first
+    env.step(_contestant_item(is_simulator=True))
+    env.facade.transmit_airsports_position_data.assert_not_called()
+
+
+def test_missing_contestant_sends_nothing_and_is_cached(contestant_first):
+    env = contestant_first
+    env.first.return_value = None
+    for _ in range(3):
+        assert env.step(_contestant_item()) is True
+    env.facade.transmit_airsports_position_data.assert_not_called()
+    assert env.first.call_count == 1  # the miss is cached, as before
+    env.logger.warning.assert_not_called()
+
+
+def test_contestant_database_error_is_suppressed_per_key_then_retried_after_the_window(contestant_first):
+    env = contestant_first
+    env.first.side_effect = OperationalError(2006, "Server has gone away")
+    for _ in range(20):
+        env.step(_contestant_item(7))
+    assert env.first.call_count == 1
+    env.conns.close_all.assert_called()
+
+    # The suppression is keyed separately from a person's, and from another contestant's.
+    env.step(_item("a"))
+    assert env.person_get.call_count == 1
+    env.step(_contestant_item(8))
+    assert env.first.call_count == 2
+
+    env.first.side_effect = None
+    env.first.return_value = _contestant()
+    env.clock.t += lpt.DB_FAILURE_MEMORY_SECONDS + 0.1
+    env.step(_contestant_item(7))
+    assert env.first.call_count == 3
+    # the person's position went out earlier, the contestant's only after the window
+    names = [c.args[0] for c in env.facade.transmit_airsports_position_data.call_args_list]
+    assert names == ["LN-ABC", "LN-XYZ"]
+
+
+def test_person_with_the_same_id_does_not_share_a_suppression_key_with_a_contestant(contestant_first):
+    env = contestant_first
+    env.person_get.side_effect = OperationalError(2006, "gone")
+    env.step(_item(7))
+    env.step(_contestant_item(7))
+    assert env.first.call_count == 1
+    env.facade.transmit_airsports_position_data.assert_called_once()
 
 
 def test_stop_sentinel_and_keyboard_interrupt_still_stop(env):
