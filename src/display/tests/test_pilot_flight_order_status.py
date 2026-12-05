@@ -135,6 +135,87 @@ class TestFlightOrderStatus(FlightOrderTestBase):
         send.assert_called_once()
         self.assertEqual("ready", self.status()["state"])
 
+    def test_a_mail_failure_leaves_the_flight_order_ready_and_downloadable(self):
+        import smtplib
+
+        self.complete_declaration()
+        with (
+            patch(CONNECTIONS),
+            patch(GENERATE, return_value=b"pdf"),
+            patch("display.models.email_map_link.send_mail", side_effect=smtplib.SMTPServerDisconnected("no server")),
+            self.assertLogs("display.tasks", level="ERROR") as logged,
+        ):
+            generate_and_maybe_notify_flight_order(self.contestant.pk, "a@example.com", "A", True)
+        self.assertTrue(any("SMTPServerDisconnected" in line for line in logged.output))
+        result = self.status()
+        self.assertEqual("ready", result["state"])
+        self.assertTrue(result["path"])
+        self.assertIn("e-mail", result["reason"])
+        self.assertIn("could not be sent", result["reason"])
+        self.assertEqual("done", status_module.read_flight_order_state(self.contestant.pk)["state"])
+        self.assertFalse(status_module.last_generation_failed(self.contestant.pk))
+
+    def test_a_flight_order_that_was_mailed_has_no_reason(self):
+        self.complete_declaration()
+        with patch(CONNECTIONS), patch(GENERATE, return_value=b"pdf"), patch.object(EmailMapLink, "send_email"):
+            generate_and_maybe_notify_flight_order(self.contestant.pk, "a@example.com", "A", True)
+        self.assertIsNone(self.status()["reason"])
+
+    def test_the_download_is_offered_but_the_mail_is_pending_while_the_task_sends_it(self):
+        self.complete_declaration()
+        seen = []
+
+        def send(*args):
+            seen.append(self.status())
+
+        with (
+            patch(CONNECTIONS),
+            patch(GENERATE, return_value=b"pdf"),
+            patch.object(EmailMapLink, "send_email", side_effect=send),
+        ):
+            generate_and_maybe_notify_flight_order(self.contestant.pk, "a@example.com", "A", True)
+        self.assertEqual("ready", seen[0]["state"])
+        self.assertTrue(seen[0]["path"])
+        self.assertTrue(seen[0]["mail_pending"])
+        self.assertFalse(self.status()["mail_pending"])
+
+    def make_ready_with_mail_not_sent(self):
+        import smtplib
+
+        self.complete_declaration()
+        with (
+            patch(CONNECTIONS),
+            patch(GENERATE, return_value=b"pdf"),
+            patch("display.models.email_map_link.send_mail", side_effect=smtplib.SMTPServerDisconnected("no server")),
+            self.assertLogs("display.tasks", level="ERROR"),
+        ):
+            generate_and_maybe_notify_flight_order(self.contestant.pk, "a@example.com", "A", True)
+        self.assertIn("could not be sent", self.status()["reason"])
+
+    def test_a_successful_resend_clears_the_note_that_the_mail_was_not_sent(self):
+        from display.tasks import notify_flight_order
+
+        self.make_ready_with_mail_not_sent()
+        with patch(CONNECTIONS), patch.object(EmailMapLink, "send_email"):
+            notify_flight_order(self.contestant.pk, "a@example.com", "A")
+        result = self.status()
+        self.assertEqual("ready", result["state"])
+        self.assertIsNone(result["reason"])
+
+    def test_a_failed_resend_keeps_the_note(self):
+        import smtplib
+
+        from display.tasks import notify_flight_order
+
+        self.make_ready_with_mail_not_sent()
+        with (
+            patch(CONNECTIONS),
+            patch.object(EmailMapLink, "send_email", side_effect=smtplib.SMTPServerDisconnected("no server")),
+            self.assertLogs("display.tasks", level="ERROR"),
+        ):
+            notify_flight_order(self.contestant.pk, "a@example.com", "A")
+        self.assertIn("could not be sent", self.status()["reason"])
+
     def test_not_available_for_a_flight_the_organiser_made_until_there_is_a_flight_order(self):
         Contestant.objects.filter(pk=self.contestant.pk).update(self_registered=False)
         self.assertEqual("not_available", self.status()["state"])

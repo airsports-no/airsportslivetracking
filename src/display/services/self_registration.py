@@ -24,6 +24,31 @@ from display.utilities.simulator_policy import (
 logger = logging.getLogger(__name__)
 
 
+def assert_starting_point_time_within_task_hours(
+    navigation_task: NavigationTask, starting_point_time: datetime.datetime
+) -> None:
+    """
+    A pilot booking their own flight picks a starting point time inside the task's start and finish time, the hours the
+    Open for Registration list announces ("Flights can be registered between ..."). Only the starting point time counts: the
+    flight may end after the finish time, and with adaptive start the pilot may cross the starting point up to an hour either
+    side of the time they pick. Organisers adding contestants (and the MSFS practice flight) are not held to it.
+    """
+    if navigation_task.start_time <= starting_point_time <= navigation_task.finish_time:
+        return
+    time_zone = navigation_task.contest.time_zone
+    start = navigation_task.start_time.astimezone(time_zone)
+    finish = navigation_task.finish_time.astimezone(time_zone)
+    chosen = starting_point_time.astimezone(time_zone)
+    if start.date() == finish.date():
+        hours = f"on {start:%Y-%m-%d} between {start:%H:%M} and {finish:%H:%M}"
+    else:
+        hours = f"between {start:%Y-%m-%d %H:%M} and {finish:%Y-%m-%d %H:%M}"
+    raise ValidationError(
+        f"The starting point time {chosen:%Y-%m-%d %H:%M} is outside the hours of this task. Flights in {navigation_task.name} "
+        f"can be booked {hours} (time in {time_zone})."
+    )
+
+
 def create_self_managed_contestant(
     navigation_task: NavigationTask,
     contest_team: ContestTeam,

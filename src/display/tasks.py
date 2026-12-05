@@ -360,6 +360,7 @@ def generate_and_maybe_notify_flight_order(
         MARKER_QUEUED,
         MARKER_RUNNING,
         REASON_GENERIC,
+        REASON_MAIL_NOT_SENT,
         REASON_TOO_LARGE,
         read_flight_order_state,
         record_flight_order_state,
@@ -378,6 +379,7 @@ def generate_and_maybe_notify_flight_order(
         started = datetime.datetime.now(datetime.timezone.utc)
         record_flight_order_state(contestant.pk, MARKER_RUNNING)
         append_cache_dict(f"completed_flight_orders_map_{contestant.navigation_task.pk}", contestant.pk, False)
+        mail_not_sent = False
         try:
             from display.flight_order_and_maps.generate_flight_orders import generate_flight_orders
 
@@ -397,7 +399,18 @@ def generate_and_maybe_notify_flight_order(
                 mail_link.delete()
                 return
             if transmit_immediately:
-                mail_link.send_email(email, first_name)
+                try:
+                    mail_link.send_email(email, first_name)
+                except Exception as mail_error:
+                    # The flight order exists and can be downloaded: only the e-mail failed, so it is not a failed
+                    # flight order. Logged as an exception, so it is reported as before.
+                    logger.exception(f"Exception sending the flight order e-mail of contestant {contestant_pk}")
+                    append_cache_dict(
+                        f"transmit_failed_flight_orders_map_{contestant.navigation_task.pk}",
+                        contestant.pk,
+                        str(mail_error),
+                    )
+                    mail_not_sent = True
         except Exception as e:
             append_cache_dict(
                 f"generate_failed_flight_orders_map_{contestant.navigation_task.pk}", contestant.pk, str(e)
@@ -406,7 +419,7 @@ def generate_and_maybe_notify_flight_order(
         for c in connections.all():
             c.close_if_unusable_or_obsolete()
         append_cache_dict(f"completed_flight_orders_map_{contestant.navigation_task.pk}", contestant.pk, True)
-        record_flight_order_state(contestant.pk, MARKER_DONE)
+        record_flight_order_state(contestant.pk, MARKER_DONE, REASON_MAIL_NOT_SENT if mail_not_sent else None)
     except Exception as e:
         from display.flight_order_and_maps.map_plotter import MemoryEstimationExceededError
 
@@ -441,6 +454,9 @@ def notify_flight_order(contestant_pk: int, email: str, first_name: str):
                     f"No flight order has been generated yet for contestant {contestant_pk}"
                 )
             mail_link.send_email(email, first_name)
+            from display.services.flight_order_status import clear_mail_not_sent
+
+            clear_mail_not_sent(contestant_pk)
         except Exception as e:
             append_cache_dict(
                 f"transmit_failed_flight_orders_map_{contestant.navigation_task.pk}", contestant.pk, str(e)

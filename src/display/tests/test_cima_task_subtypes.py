@@ -14,7 +14,7 @@ from display.utilities.task_types import (
     get_task_type,
     validate_subtype_family_compatibility,
 )
-from display.utilities.task_information import build_navigation_task_information, build_navigation_task_rules_latex
+from display.utilities.task_information import build_navigation_task_information, build_navigation_task_rules_text
 
 
 class TestCimaTaskSubtypes(TestCase):
@@ -159,7 +159,7 @@ class TestCimaTaskSubtypes(TestCase):
         self.assertEqual(info["subtype_display_name"], "2.A7 Circle")
         self.assertIn("Configured radius band is 250 m to 800 m.", info["overrides"])
 
-    def test_build_navigation_task_rules_latex_contains_task_family_and_subtype(self):
+    def test_build_navigation_task_rules_text_contains_task_family_and_subtype(self):
         scorecard = Scorecard.get_originals().get(shortcut_name="FAI Precision")
         task = NavigationTask.create(
             name="Circle rules task",
@@ -172,7 +172,7 @@ class TestCimaTaskSubtypes(TestCase):
             task_config={"circle_radius_min_m": 250, "circle_radius_max_m": 800},
         )
 
-        latex = build_navigation_task_rules_latex(task)
+        latex = build_navigation_task_rules_text(task)
 
         self.assertIn("Task family: Precision navigation", latex)
         self.assertIn("Task subtype: 2.A7 Circle", latex)

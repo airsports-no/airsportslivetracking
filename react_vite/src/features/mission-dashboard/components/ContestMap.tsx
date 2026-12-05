@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { Contest } from '../types';
 import { useNavigate } from 'react-router-dom';
 import useLeafletMap from '../../../hooks/useLeafletMap';
+import { locatedContests } from '../contestLocation';
 
 interface ContestMapProps {
     contests: Contest[];
@@ -23,6 +24,20 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
         minZoom: minZoom,
     });
     const wasHidden = useRef(false);
+    // Set while the map moves itself to the contests: those moves fire zoomstart too, but are not the user's
+    const movingProgrammatically = useRef(false);
+    const showContests = (target: L.Map, located: { position: [number, number] }[]) => {
+        movingProgrammatically.current = true;
+        try {
+            if (located.length === 1) {
+                target.setView(located[0].position, 13, { animate: false });
+            } else if (located.length > 1) {
+                target.fitBounds(L.latLngBounds(located.map(c => c.position)), { padding: [50, 50], animate: false });
+            }
+        } finally {
+            movingProgrammatically.current = false;
+        }
+    };
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -35,19 +50,14 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
             }
         });
 
-        const validContests = contests.filter(c => c.latitude != null && c.longitude != null);
+        const validContests = locatedContests(contests);
         
         map.invalidateSize();
 
-        if (validContests.length === 1) {
-            map.setView([validContests[0].latitude, validContests[0].longitude], 13);
-        } else if (validContests.length > 1) {
-            const bounds = L.latLngBounds(validContests.map(c => [c.latitude, c.longitude]));
-            map.fitBounds(bounds, { padding: [50, 50] });
-        }
+        showContests(map, validContests);
 
-        validContests.forEach(contest => {
-            const marker = L.marker([contest.latitude, contest.longitude]).addTo(map);
+        validContests.forEach(({ contest, position }) => {
+            const marker = L.marker(position).addTo(map);
             marker.bindPopup(`<b>${contest.name}</b>`).on('click', () => {
                 navigate(`/mission-dashboard/${contest.id}`);
             });
@@ -75,6 +85,7 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
         if (!map || !onInteraction) return;
 
         const handleFirstInteraction = () => {
+            if (movingProgrammatically.current) return;
             onInteraction();
             map.off('mousedown', handleFirstInteraction);
             map.off('zoomstart', handleFirstInteraction);
@@ -104,13 +115,8 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
                     map.invalidateSize();
                     if (wasHidden.current) {
                         wasHidden.current = false;
-                        const validContests = contests.filter(c => c.latitude != null && c.longitude != null);
-                        if (validContests.length === 1) {
-                            map.setView([validContests[0].latitude, validContests[0].longitude], 13);
-                        } else if (validContests.length > 1) {
-                            const bounds = L.latLngBounds(validContests.map(c => [c.latitude, c.longitude]));
-                            map.fitBounds(bounds, { padding: [50, 50] });
-                        }
+                        const validContests = locatedContests(contests);
+                        showContests(map, validContests);
                     }
                 }
             }

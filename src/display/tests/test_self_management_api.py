@@ -37,7 +37,8 @@ class TestContestantGatesCalculation(APITestCase):
             editable_route, _ = EditableRoute.create_from_csv("Test", file.readlines()[1:])
             self.route = editable_route.create_precision_route(True, self.scorecard)
         self.navigation_task_start_time = datetime.datetime(2020, 8, 1, 6, 0, 0).astimezone()
-        self.navigation_task_finish_time = datetime.datetime(2020, 8, 1, 16, 0, 0).astimezone()
+        # Self-booked flights must start inside the task's hours: the bookings of these tests are in 2021 and now-ish
+        self.navigation_task_finish_time = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)
         aeroplane = Aeroplane.objects.create(registration="LN-YDB")
         self.contest = Contest.objects.create(
             name="contest",

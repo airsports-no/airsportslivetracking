@@ -20,7 +20,7 @@ You do not need a national jury, ground marshals, or specialized logger boxes to
 ### 10-Minute Organizer Setup
 1. **Become an Organizer:** Log in at `https://app.airsports.no/` and click **Become an Organizer** in the top bar (instant).
 2. **Create a Contest:** Go to **My contests → Create New Contest**, set your club's airfield location, and set visibility to **Public** (or keep it **Private** and share with your club [Squadron](/docs/13_Squadrons)).
-3. **Draw the Course:** Open **Route editor → Create new route**. Draw **Gate Polygons** over 4–5 destination airfields. Optional: add an "Extra Card Gate" guarded by tighter virtual penalty zones for brave crews.
+3. **Draw the Course:** Open **Route editor → Create new route**. Place a turn point (a gate that deals a card) over each of 4–5 destination airfields, between a start and a finish point, and widen the gates with **More → Gate widths** if you like. Optional: add an extra turn point that can only be reached through a virtual penalty zone for brave crews.
 4. **Create the Task:** Add a **Navigation Task** of type **Pilot Poker Run**, tick **Allow self-management** so pilots can register themselves, and set task visibility to **Public**.
 5. **Print & Project:** Click **Generate Hangar Flyer** to print your custom QR registration poster for the clubhouse wall, and open the **Live Map** on your clubhouse TV with `?display=screen` ([Airfield Screens](/docs/15_Live_Map#airfield-screens)).
 

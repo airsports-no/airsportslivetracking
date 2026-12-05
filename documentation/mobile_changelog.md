@@ -15,6 +15,9 @@ that says what a pilot, an organiser or an admin gets.
 
 ### 2026-12-05
 #### Backend
+- **`flight_order_status` gains `mail_pending` (additive):** `true` while a `ready` flight order is still being e-mailed (the download `path` is already given and `state` stays `ready`, so an app that does not know the field behaves as before); the website asks again until it is `false`, then shows `reason` if the e-mail failed. A successful resend by an organiser clears that `reason`.
+- **A failed flight-order e-mail no longer turns the flight order into "failed" (no API change):** the flight order stays `ready` with its download path, and `flight_order_status.reason` (otherwise `null` for `ready`) then says that the e-mail could not be sent, which the Home card may show next to the download.
+- **Booking your own flight checks the task's hours (no API change):** `contestant_self_registration` (the booking page, also in the app's web view) refuses a Starting Point Time outside the task's start and finish time with a 400 whose message names the allowed hours in the contest's time zone; with adaptive start the chosen time is what counts. Organisers adding contestants and the MSFS practice flight are not affected.
 - **A saved partial declaration survives a visit to the live map (no API change):** loading a contestant's score data (`/api/v1/contestant/<id>/score_data/`) for a flight whose declaration is not complete no longer replaces the saved declaration by an empty one, so "Declaration needed" no longer comes back after the pilot opened the map.
 
 ### 2026-11-29

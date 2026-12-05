@@ -2617,12 +2617,14 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             if contest_team.team.crew.member1.email != request.user.email:
                 raise drf_exceptions.ValidationError("You cannot add a team where you are not the pilot")
             from display.services.self_registration import (
+                assert_starting_point_time_within_task_hours,
                 create_self_managed_contestant,
                 resolve_flight_mode,
                 send_self_registration_flight_order,
             )
 
             flight_mode = resolve_flight_mode(request, serialiser.validated_data.get("flight_mode"), navigation_task)
+            assert_starting_point_time_within_task_hours(navigation_task, serialiser.validated_data["starting_point_time"])
             # Pretend that the submitted time is in the contest time zone
             contestant = create_self_managed_contestant(
                 navigation_task,

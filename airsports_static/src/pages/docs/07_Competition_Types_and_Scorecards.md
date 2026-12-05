@@ -55,7 +55,7 @@ A casual event where "cards" are the primary result.
 
 ![Pilot Poker Run](../../assets/img/PokerRun.png)
 
-*   **Scoring Logic:** The system grants a playing card each time a pilot enters a designated **Gate Polygon**.
+*   **Scoring Logic:** The system grants a playing card the first time a pilot flies through each **gate** (route waypoint) of the route, in any order. Penalty and prohibited zones subtract points.
 *   **Common Rules:** Often used for fun fly-ins. The "winner" is determined by the final poker hand rather than flying precision.
 
 ---

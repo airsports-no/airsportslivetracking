@@ -31,8 +31,9 @@ export interface Contest {
     country_flag_url: string;
     country: string;
     registered: boolean;
-    latitude: number;
-    longitude: number;
+    /** null when the contest has no location */
+    latitude: number | null;
+    longitude: number | null;
     is_editor: boolean;
     organizing_club?: number | null;
     summary_score_sorting_direction: string;

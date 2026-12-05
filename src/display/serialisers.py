@@ -952,8 +952,8 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
     country_flag_url = serializers.CharField(max_length=200, required=False, read_only=True)
     country = CountryField(required=False)
     registered = SerializerMethodField("get_registered")
-    latitude = serializers.FloatField(read_only=True)
-    longitude = serializers.FloatField(read_only=True)
+    latitude = serializers.SerializerMethodField("get_latitude")
+    longitude = serializers.SerializerMethodField("get_longitude")
     is_editor = serializers.SerializerMethodField("get_is_editor")
     contestteam_set = ContestTeamSerialiser(read_only=True, many=True)
     has_open_tasks = serializers.SerializerMethodField()
@@ -971,6 +971,20 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
 
     def get_is_editor(self, contest) -> bool:
         return contest.id in self.context.get("editable_contest_ids", set())
+
+    @staticmethod
+    def _has_location(contest) -> bool:
+        # Contest.latitude/longitude fall back to 0.0 when the location is empty or unreadable, which would
+        # put the contest in the sea off West Africa on every map
+        return bool(contest.location) and (contest.latitude != 0.0 or contest.longitude != 0.0)
+
+    def get_latitude(self, contest) -> Optional[float]:
+        """Degrees; null when the contest has no location."""
+        return contest.latitude if self._has_location(contest) else None
+
+    def get_longitude(self, contest) -> Optional[float]:
+        """Degrees; null when the contest has no location."""
+        return contest.longitude if self._has_location(contest) else None
 
     def get_has_open_tasks(self, contest) -> bool:
         if hasattr(contest, "has_open_tasks_count"):
