@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     ANR_TP,
     FINISHPOINT,
@@ -99,9 +99,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="FAI ANR 2017",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "FAI ANR 2017",
+        {
             "shortcut_name": "FAI ANR 2017",
             "valid_from": datetime.datetime(2017, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",

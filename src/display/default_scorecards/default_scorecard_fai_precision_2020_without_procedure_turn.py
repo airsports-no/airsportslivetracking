@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     TAKEOFF_GATE,
@@ -93,9 +93,9 @@ def get_default_scorecard():
         FINISHPOINT: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="FAI Precision 2020 (without procedure turns)",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "FAI Precision 2020 (without procedure turns)",
+        {
             "shortcut_name": "FAI Precision no procedure turns",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",

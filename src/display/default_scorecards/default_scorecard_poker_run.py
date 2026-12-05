@@ -1,6 +1,7 @@
 #
 import datetime
 
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.models import Scorecard
 from display.utilities.gate_definitions import GATE_TYPES
 from display.utilities.task_types import POKER
@@ -22,8 +23,6 @@ FREE_TEXT = """
 
 
 def get_default_scorecard():
-    Scorecard.objects.filter(name="Poker run").update(name="Pilot Poker Run")
-
     turning_point = {
         "extended_gate_width": 6,
         "bad_crossing_extended_gate_penalty": 0,
@@ -38,9 +37,9 @@ def get_default_scorecard():
     # Every gate type gets the same config as the turning point.
     gates = {gate_type: dict(turning_point) for gate_type, friendly_name in GATE_TYPES}
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="Pilot Poker Run",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "Pilot Poker Run",
+        {
             "shortcut_name": "Pilot Poker Run",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "desc",

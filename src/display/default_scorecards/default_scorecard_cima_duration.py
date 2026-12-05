@@ -1,6 +1,6 @@
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import LANDING_GATE, TAKEOFF_GATE
 from display.utilities.task_types import PRECISION
 
@@ -26,9 +26,9 @@ def get_default_scorecard():
         "included_fields": [["Penalties", "maximum_penalty", "missed_penalty"]],
     }
     gates = {TAKEOFF_GATE: dict(unscored_gate), LANDING_GATE: dict(unscored_gate)}
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="CIMA Duration 2026",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "CIMA Duration 2026",
+        {
             "shortcut_name": "CIMA Duration",
             "valid_from": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "desc",

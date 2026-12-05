@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     ANR_TP,
     FINISHPOINT,
@@ -155,9 +155,9 @@ def get_scorecard_defaults() -> dict:
 
 
 def get_default_scorecard():
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="FAI ANR 2022",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "FAI ANR 2022",
+        {
             **get_scorecard_defaults(),
             "shortcut_name": "FAI ANR",
             "valid_from": datetime.datetime(2023, 1, 1, tzinfo=datetime.timezone.utc),

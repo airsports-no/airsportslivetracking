@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     TAKEOFF_GATE,
@@ -16,7 +16,6 @@ from display.utilities.task_types import AIRSPORTS
 
 
 def get_default_scorecard():
-    Scorecard.objects.filter(name="Airsports").update(name="Air Sports Race")
 
     regular_gate = {
         "extended_gate_width": 0,
@@ -99,9 +98,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="Air Sports Race",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "Air Sports Race",
+        {
             "shortcut_name": "Air Sports Race",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",
