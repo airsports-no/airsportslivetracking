@@ -36,7 +36,7 @@ export const penaltyExplanation: ScoringExplanation = {
     task_value: null,
     qmax_policy: null,
     task_type: 'legacy_precision',
-    task_type_name: 'Legacy precision navigation',
+    task_type_name: 'Precision navigation',
     headline: 'Penalty points are added up; the lowest total wins. Scores do not depend on the other pilots.',
     raw_points: ['Mistakes add penalty points; the score is the total.'],
     task_score: 'The score is worked out from the pilot’s own flight only.',

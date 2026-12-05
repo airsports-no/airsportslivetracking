@@ -43,7 +43,7 @@ _DEFINITION_FIELDS = (
 _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
     "legacy_precision": (
         "legacy_precision",
-        "Legacy precision navigation",
+        "Precision navigation",
         "precision",
         False,
         ("route_path", "route_waypoint"),
@@ -54,7 +54,7 @@ _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
     ),
     "legacy_anr_corridor": (
         "legacy_anr_corridor",
-        "Legacy ANR corridor",
+        "ANR corridor",
         "anr_corridor",
         False,
         ("route_path", "route_waypoint"),
@@ -65,7 +65,7 @@ _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
     ),
     "legacy_airsports": (
         "legacy_airsports",
-        "Legacy Air Sports Race",
+        "Air Sports Race",
         "airsports",
         False,
         ("route_path", "route_waypoint"),
@@ -76,7 +76,7 @@ _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
     ),
     "legacy_airsport_challenge": (
         "legacy_airsport_challenge",
-        "Legacy Air Sport Challenge",
+        "Air Sport Challenge",
         "airsportchallenge",
         False,
         ("route_path", "route_waypoint"),
@@ -87,7 +87,7 @@ _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
     ),
     "legacy_poker": (
         "legacy_poker",
-        "Legacy poker run",
+        "Poker run",
         "poker",
         False,
         ("route_path", "route_waypoint"),
@@ -96,7 +96,7 @@ _PREVIOUS_DEFINITIONS_WITH_PRIMITIVES = {
         (),
         None,
     ),
-    "legacy_landing": ("legacy_landing", "Legacy landing", "landing", False, ("landing_gate",), (), None, (), None),
+    "legacy_landing": ("legacy_landing", "Landing", "landing", False, ("landing_gate",), (), None, (), None),
     "curve_navigation_time_estimation": (
         "curve_navigation_time_estimation",
         "2.A1 Curve navigation with time estimation",
@@ -332,6 +332,25 @@ class TestRegistryHoldsPreviousContents(SimpleTestCase):
 
     def test_legacy_defaults(self):
         self.assertEqual({d.coarse_family: d.key for d in TASK_TYPE_REGISTRY.values() if d.default_for_family}, PREVIOUS_LEGACY_DEFAULTS)
+
+    def test_no_user_facing_task_type_name_says_legacy(self):
+        """The original task types are ordinary ones; their keys say "legacy", the names a user reads must not."""
+        from display.services.task_templates import task_template_choices
+
+        for key, definition in TASK_TYPE_REGISTRY.items():
+            self.assertNotIn("legacy", definition.display_name.lower(), key)
+            self.assertNotIn("legacy", definition.title.lower(), key)
+        for rule_set in RULE_SETS.values():
+            self.assertNotIn("legacy", rule_set.display_name.lower(), rule_set.key)
+        for _key, label in FAMILY_CHOICES:
+            self.assertNotIn("legacy", label.lower())
+        for group, choices in task_template_choices():
+            self.assertNotIn("legacy", group.lower())
+            for _value, label in choices:
+                self.assertNotIn("legacy", label.lower())
+        # A standard task type stays distinguishable from its CIMA namesake by the catalogue number.
+        names = [definition.display_name for definition in TASK_TYPE_REGISTRY.values()]
+        self.assertEqual(len(names), len(set(names)))
 
     def test_legacy_task_types_are_the_ones_with_legacy_keys(self):
         self.assertEqual({key for key, d in TASK_TYPE_REGISTRY.items() if d.is_legacy}, set(PREVIOUS_LEGACY_DEFAULTS.values()))

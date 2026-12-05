@@ -86,7 +86,7 @@ class TestTaskTemplatesApi(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         payload = response.json()
         group_names = {group["group"] for group in payload["groups"]}
-        self.assertIn("Legacy", group_names)
+        self.assertIn("Standard", group_names)
         self.assertIn(PRECISION, self._flatten(payload["groups"]))
 
     @override_settings(GATE_CIMA_TASK_VISIBILITY=True, DEFAULT_FREE_TASK_TYPE_GROUPS=["legacy"])

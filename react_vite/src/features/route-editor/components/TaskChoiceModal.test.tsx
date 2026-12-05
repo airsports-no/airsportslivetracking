@@ -58,7 +58,7 @@ describe('task choice', () => {
   it('offers the task types the user may see, grouped, one line each', () => {
     render({ groups: ['legacy'] });
     const text = dialog()!.textContent!;
-    expect(text).toContain('Legacy');
+    expect(text).toContain('Standard');
     expect(text).toContain('Precision');
     expect(text).toContain('Start, turn points and finish, with optional hidden gates.');
     expect(text).not.toContain('CIMA');

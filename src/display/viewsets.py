@@ -999,7 +999,7 @@ class EditableRouteViewSet(ModelViewSet):
     @action(detail=False, methods=["get"], url_path="task_templates")
     def task_templates(self, request, *args, **kwargs):
         """
-        Grouped (Legacy/CIMA) task-template choices for the task-type picker, filtered by the
+        Grouped (Standard/CIMA) task-template choices for the task-type picker, filtered by the
         requesting user's own CIMA visibility and, when ?editable_route=<id> is given, further
         hard-filtered to task subtypes that route's authored content actually satisfies (the same
         canonical ruleset task_compatibility above reports on, and the one create() re-checks

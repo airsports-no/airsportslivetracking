@@ -122,7 +122,7 @@ class TestOpenRegistrationToday(TestCase):
         self.assertTrue(item["is_open_now"])
         self.assertEqual(item["time_zone"], "Europe/Oslo")
         self.assertEqual(item["task_type"], {
-            "key": "legacy_precision", "display_name": "Legacy precision navigation",
+            "key": "legacy_precision", "display_name": "Precision navigation",
             "coarse_family": "precision", "coarse_family_label": "Precision",
         })
 

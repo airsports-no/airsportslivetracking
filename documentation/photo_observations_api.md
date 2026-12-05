@@ -101,7 +101,7 @@ between the two projections is converted to millimetres with `FlightOrderConfigu
 
 | Task type | Rule | Scorecard field |
 | --- | --- | --- |
-| Legacy | Within 1 mm either side is a hit, anything else is a miss and costs the penalty. | `observation_photo_penalty` (default 100) |
+| Standard tasks | Within 1 mm either side is a hit, anything else is a miss and costs the penalty. | `observation_photo_penalty` (default 100) |
 | CIMA 2.A4 / 2.A5 | Qh = Vh * Nh: within 2 mm full, 2-5 mm half, more than 5 mm zero. | `observation_photo_value` (Vh, default 100) |
 
 * The distances are configurable per scorecard with `observation_photo_full_tolerance_mm` and

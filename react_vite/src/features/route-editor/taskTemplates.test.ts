@@ -1,6 +1,15 @@
-import { getVisibleTaskTemplates, getTaskTemplateById, groupTaskTypesByFamily, groupTemplates, isTaskSubtypeVisible, taskTemplateIntentKey, TASK_TEMPLATES } from './taskTemplates';
+import { getVisibleTaskTemplates, getTaskTemplateById, groupTaskTypesByFamily, groupTemplates, isTaskSubtypeVisible, taskTemplateIntentKey, taskGroupLabel, TASK_TEMPLATES } from './taskTemplates';
 
 describe('task templates', () => {
+  it('never shows the word legacy to a user', () => {
+    for (const template of TASK_TEMPLATES) {
+      for (const text of [template.label, template.description, taskGroupLabel(template.group)]) {
+        expect(text.toLowerCase()).not.toContain('legacy');
+      }
+    }
+    expect(groupTemplates(TASK_TEMPLATES).map(([group]) => taskGroupLabel(group))).toEqual(['Standard', 'CIMA']);
+  });
+
   it('gives every template the registry key of its task type', () => {
     for (const template of TASK_TEMPLATES) {
       expect(template.backendKey).toBeTruthy();
@@ -98,8 +107,8 @@ describe('groupTaskTypesByFamily', () => {
   const subtypeByKey = {
     cima_a2: { coarse_family: 'precision', display_name: '2.A2 Precision navigation' },
     cima_a8: { coarse_family: 'precision', display_name: '2.A8 Precision navigation Air Nav Race (ANR)' },
-    legacy_precision: { coarse_family: 'precision', display_name: 'Legacy precision navigation' },
-    legacy_anr_corridor: { coarse_family: 'anr_corridor', display_name: 'Legacy ANR corridor' },
+    legacy_precision: { coarse_family: 'precision', display_name: 'Precision navigation' },
+    legacy_anr_corridor: { coarse_family: 'anr_corridor', display_name: 'ANR corridor' },
   };
 
   it('collapses multiple subtypes from the same family into a single group', () => {
@@ -108,7 +117,7 @@ describe('groupTaskTypesByFamily', () => {
     expect(groups).toEqual([
       {
         family: 'precision',
-        subtypeNames: ['2.A2 Precision navigation', '2.A8 Precision navigation Air Nav Race (ANR)', 'Legacy precision navigation'],
+        subtypeNames: ['2.A2 Precision navigation', '2.A8 Precision navigation Air Nav Race (ANR)', 'Precision navigation'],
       },
     ]);
   });

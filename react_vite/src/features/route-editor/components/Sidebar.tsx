@@ -18,7 +18,7 @@ import { RoutePoint, Gate, ObservationMarker, Polygon, SelectionType } from '../
 import { TaskCompatibilityResult } from '../api';
 import type { CompatibilityStatus, WizardChecklist } from '../taskRequirements';
 import type { RouteRequirementTool } from '../api';
-import { isTaskSubtypeVisible } from '../taskTemplates';
+import { isTaskSubtypeVisible, taskGroupLabel } from '../taskTemplates';
 import { unfinishedSteps } from '../guideProgress';
 
 interface SidebarProps {
@@ -246,7 +246,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   if (groupSubtypes.length === 0) return null;
                   return (
                     <div key={group} className="space-y-1">
-                      <div className="text-xs font-semibold text-gray-500 uppercase">{group}</div>
+                      <div className="text-xs font-semibold text-gray-500 uppercase">{taskGroupLabel(group)}</div>
                       {groupSubtypes.map((subtype) => {
                         const checked = intendedTaskTypes.includes(subtype.key);
                         return (

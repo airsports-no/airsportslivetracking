@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Circle, CircleDot, Wand2, X } from 'lucide-react';
-import { getVisibleTaskTemplates, groupTemplates, getTaskTemplateById } from '../taskTemplates';
+import { getVisibleTaskTemplates, groupTemplates, getTaskTemplateById, taskGroupLabel } from '../taskTemplates';
 import type { RouteRequirementResult, RouteRequirementTool } from '../api';
 import { type CompatibilityStatus, type WizardChecklist, type WizardStepState } from '../taskRequirements';
 import { allRequiredMet, doneButtonLabel, findStep } from '../guideProgress';
@@ -243,7 +243,7 @@ const TaskWizardPanel: React.FC<TaskWizardPanelProps> = ({
       <div className="space-y-4">
         {!selectedTemplate && grouped.map(([group, templates]) => (
           <div key={group} className="space-y-2">
-            <h3 className="text-xs font-bold uppercase text-gray-500">{group}</h3>
+            <h3 className="text-xs font-bold uppercase text-gray-500">{taskGroupLabel(group)}</h3>
             <div className="space-y-2">
               {templates.map((template) => (
                 <button
