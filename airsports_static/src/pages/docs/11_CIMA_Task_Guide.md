@@ -7,7 +7,7 @@ title: "CIMA Task Guide: Routes, Declarations and Scoring"
 
 This guide is for contest organisers who run the microlight tasks of the FAI task catalogue (Sporting Code Section 10, Annex 4, tasks **2.A1** to **2.B3**). It also has a section for the pilots who fly them ([section 4](#4-for-pilots)) and one for the Air Sports Race scorecard of Annex 9 ([section 6](#6-air-sports-race-annex-9)).
 
-> **New to ASLT?** Read [How ASLT Works](/docs/00_How_ASLT_Works) and [Route Creation and Task Configuration](/docs/04_Route_Creation_and_Tasks) first. This guide only covers what is special about the CIMA tasks. The older task types (Precision, ANR, Air Sports Challenge, Poker Run, Landing) are in [Competition Types and Scorecards](/docs/07_Competition_Types_and_Scorecards).
+> **New to ASLT?** Read [How ASLT Works](/docs/00_How_ASLT_Works) and [Route Creation and Task Configuration](/docs/04_Route_Creation_and_Tasks) first. This guide only covers what is special about the CIMA tasks. The standard task types (Precision, ANR, Air Sports Race, Air Sport Challenge, Poker run, Landing) are in [Competition Types and Scorecards](/docs/07_Competition_Types_and_Scorecards).
 
 **In short**
 

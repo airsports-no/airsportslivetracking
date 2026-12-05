@@ -39,10 +39,10 @@ A modern, spectator-friendly format.
     *   **Backtracking:** Heavy penalties (e.g., 200 points) for flying backwards relative to the leg.
     *   **Prohibited Zones:** Penalties for entering "Danger Zone" polygons drawn on the map.
 
-### Air Sports Challenge
+### Air Sport Challenge
 A hybrid format merging Precision Flying and ANR into a single high-intensity challenge.
 
-![Air Sports Challenge](../../assets/img/AirSportsChallenge.png)
+![Air Sport Challenge](../../assets/img/AirSportsChallenge.png)
 
 *   **Scoring Logic:** Pilots must maintain precise timing while navigating a corridor with varying constraints. These routes are typically short but dense with technical elements.
 *   **Common Features:**
