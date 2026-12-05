@@ -11,6 +11,7 @@ from display.models import (
     Aeroplane,
     Contest,
     Contestant,
+    ContestantTaskConfiguration,
     ContestTeam,
     Crew,
     EditableRoute,
@@ -192,3 +193,30 @@ class TestSelfRegistrationDeclarationFlightOrder(TestCase):
         # An organiser is never held to the cut-off
         self.assertIsNone(response.json()["read_only_reason"])
         self.assertEqual("waiting_for_declaration", response.json()["flight_order_status"]["state"])
+
+    def _declaration_payload(self, contestant: Contestant) -> dict:
+        return ContestantTaskConfiguration.objects.get(contestant=contestant).declaration_payload
+
+    def test_a_live_map_visit_leaves_a_partial_declaration_as_it_is(self, flight_order, *_args):
+        contestant = self._self_register()
+        partial = {"declared_before_mp": [], "declared_after_mp": []}
+        self._save_declaration(contestant, partial)
+        saved = self._declaration_payload(contestant)
+        self.assertEqual(["MP", "FP"], saved["declared_sequence"])
+
+        kwargs = {"contest_pk": self.contest.pk, "navigationtask_pk": self.navigation_task.pk}
+        listing = self.client.get(reverse("contestants-list", kwargs=kwargs))
+        self.assertEqual(200, listing.status_code, listing.content)
+        detail = self.client.get(reverse("contestants-detail", kwargs={**kwargs, "pk": contestant.pk}))
+        self.assertEqual(200, detail.status_code, detail.content)
+
+        # What the live map asks for the contestant's data (the score view)
+        score = self.client.get(f"/api/v1/contestant/{contestant.pk}/score_data/")
+        self.assertEqual(200, score.status_code, score.content)
+
+        self.assertEqual(saved, self._declaration_payload(contestant))
+        # The map still has something to show: the free points of the incomplete declaration
+        payload = detail.json()["compiled_effective_route_payload"]
+        self.assertEqual(["MP", "FP"], payload["declared_sequence"])
+        self.assertEqual(["MP", "FP"], score.json()["compiled_effective_route_payload"]["declared_sequence"])
+        flight_order.assert_not_called()
