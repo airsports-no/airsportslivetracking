@@ -21,7 +21,7 @@ Status: **done** (final render exists), **next** (being made), **planned**. Leng
 | R3 | `zones` | Penalty and prohibited zones | organisers | drawing prohibited, penalty and information zones; what each costs; ideas that make a task more interesting (a penalty shortcut, a zone that forces a choice, a no-fly area on the direct line), each flown and scored | done |
 | R4 | `route-precision` | A precision route | organisers | start and finish, turning points, secret gates, procedure turns, a flown task | planned |
 | R5 | `route-anr` | An ANR corridor route | organisers | the corridor, its width, the gates, a flown task | planned |
-| R6 | `route-poker-run` | A poker run | organisers | the waypoints, the cards, a flown task | planned |
+| R6 | `route-poker-run` | A poker run | organisers | the gates, and that a card is dealt for CROSSING a gate (not for entering an area: gate polygons are no longer used); gate widths, order, a missed gate; the cards and hands; a flown task | planned |
 
 ## CIMA task types
 
@@ -45,13 +45,13 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | # | Script | Title | What it shows | Status |
 |---|---|---|---|---|
 | P1 | `sign-up` | Sign up for a flight | finding an open task, registering your team, booking a start time, the flight order, on the website and in the app | done |
-| P2 | `sign-up-declaration` | Sign up and declare your flight | the same for a task that needs a declaration (contract navigation: the points, the order and the time), and what the flight order and the score make of it | next |
+| P2 | `sign-up-declaration` | Sign up and declare your flight | the same for a task that needs a declaration (contract navigation: the points, the order and the time), and what the flight order and the live map make of it | done |
 
 ## For organisers
 
 | # | Script | Title | What it shows | Status |
 |---|---|---|---|---|
-| O1 | `contest-admin` | Running a contest | the contest page: settings, visibility, who may help (permissions), the set-up checklist, several tasks in one contest, duplicating a task | planned |
+| O1 | `contest-admin` | Running a contest | the contest page: settings, visibility, who may help (permissions), the set-up checklist, several tasks in one contest, duplicating a task | next |
 | O2 | `teams` | Teams and pilots | adding a team, importing a list, pilots registering themselves, aircraft and clubs | planned |
 | O3 | `scheduling` | Scheduling the start list | the scheduling tool: its parameters, running it, adjusting the result, Quick Add for one pilot | planned |
 | O4 | `batch-editing` | Changing many contestants at once | batch update (times, wind, speed), moving the whole field, clearing contestants | planned |
