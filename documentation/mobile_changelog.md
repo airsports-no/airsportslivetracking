@@ -15,6 +15,7 @@ that says what a pilot, an organiser or an admin gets.
 
 ### 2026-12-05
 #### Backend
+- **A failed flight-order e-mail no longer turns the flight order into "failed" (no API change):** the flight order stays `ready` with its download path, and `flight_order_status.reason` (otherwise `null` for `ready`) then says that the e-mail could not be sent, which the Home card may show next to the download.
 - **Booking your own flight checks the task's hours (no API change):** `contestant_self_registration` (the booking page, also in the app's web view) refuses a Starting Point Time outside the task's start and finish time with a 400 whose message names the allowed hours in the contest's time zone; with adaptive start the chosen time is what counts. Organisers adding contestants and the MSFS practice flight are not affected.
 
 ### 2026-11-29

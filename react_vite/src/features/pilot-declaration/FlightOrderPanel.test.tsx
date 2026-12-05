@@ -36,6 +36,12 @@ describe('the flight order panel', () => {
         expect(out).toContain('target="_blank"');
         expect(out).toContain('min-h-11');
     });
+    it('says when the e-mail with a ready flight order could not be sent', () => {
+        const out = html(status('ready', { path: '/display/maplink/abc/', reason: 'The e-mail with the flight order could not be sent. Download it here.' }));
+        expect(out).toContain('Download flight order');
+        expect(out).toContain('could not be sent');
+        expect(html(status('ready', { path: '/display/maplink/abc/' }))).not.toContain('could not be sent');
+    });
     it('opens the flight order where the pilot is inside the app (a web view has no second window)', () => {
         bridge.isEmbeddedInApp.mockReturnValue(true);
         const out = html(status('ready', { path: '/display/maplink/abc/' }));
