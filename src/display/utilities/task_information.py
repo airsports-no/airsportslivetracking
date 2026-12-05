@@ -46,14 +46,30 @@ def _format_float(value: Any, decimals: int = 0) -> str:
         return str(value)
 
 
-def _maximum_phrase(value: Any) -> str:
-    """A scorecard maximum as it reads in a sentence; 0 (or below) means that nothing caps the penalty."""
+def _maximum_is_active(rate: Any, maximum: Any) -> bool:
+    """
+    Whether a scorecard maximum bounds the score, as GateScoreValue.calculate_score and Scorecard.calculate_penalty_zone_score
+    apply it: a positive maximum caps a positive rate (min), a negative maximum floors a negative rate (max, e.g. the bonus
+    points of a poker run), and zero is no maximum. A maximum of the other sign than the rate (including the -1 sentinel)
+    never bites.
+    """
     try:
-        if float(value) <= 0:
-            return "no maximum"
+        return float(rate) * float(maximum) > 0
     except (TypeError, ValueError):
-        pass
-    return f"a maximum of {_format_float(value)} points"
+        return False
+
+
+def _maximum_phrase(rate: Any, maximum: Any) -> str:
+    """The maximum of a per-second penalty as it reads in a sentence."""
+    if not _maximum_is_active(rate, maximum):
+        return "no maximum"
+    return f"a maximum of {_format_float(maximum)} points"
+
+
+def _penalty_zone_cap_sentence(scorecard) -> str:
+    if _maximum_is_active(scorecard.penalty_zone_penalty_per_second, scorecard.penalty_zone_maximum):
+        return f" Each penalty zone is capped at {_format_float(scorecard.penalty_zone_maximum)} points."
+    return " A penalty zone has no maximum penalty."
 
 
 def _number(value: Any) -> str:
@@ -113,7 +129,7 @@ def _catalogue_anr_scoring_lines(navigation_task) -> list[str]:
         lines.append(
             f"Timing penalties at SP and FP apply after ±{_number(scorecard.get_graceperiod_after_for_gate_type('sp'))} "
             f"second(s) with {_number(scorecard.get_penalty_per_second_for_gate_type('sp'))} points per full second, with "
-            f"{_maximum_phrase(scorecard.get_maximum_timing_penalty_for_gate_type('sp'))} per gate."
+            f"{_maximum_phrase(scorecard.get_penalty_per_second_for_gate_type('sp'), scorecard.get_maximum_timing_penalty_for_gate_type('sp'))} per gate."
         )
         lines.append(
             f"SP and FP must be crossed within their {gate_width} NM gate; a crossing beside it counts as not crossed and "
@@ -143,7 +159,7 @@ def _precision_family_overrides(navigation_task) -> list[str]:
             "Timed gates currently score "
             f"{_format_float(scorecard.get_penalty_per_second_for_gate_type('tp'))} point(s) per second "
             f"after {_format_float(scorecard.get_graceperiod_after_for_gate_type('tp'))} s grace, "
-            f"with {_maximum_phrase(scorecard.get_maximum_timing_penalty_for_gate_type('tp'))} and "
+            f"with {_maximum_phrase(scorecard.get_penalty_per_second_for_gate_type('tp'), scorecard.get_maximum_timing_penalty_for_gate_type('tp'))} and "
             f"missed-gate penalty {_format_float(scorecard.get_missed_penalty_for_gate_type('tp'))}."
         )
     except Exception:
@@ -240,7 +256,7 @@ def _legacy_anr_corridor_overrides(navigation_task) -> list[str]:
                 f"{_format_float(scorecard.get_graceperiod_before_for_gate_type(gate_type))} s early or "
                 f"{_format_float(scorecard.get_graceperiod_after_for_gate_type(gate_type))} s late currently gives "
                 f"{_format_float(scorecard.get_penalty_per_second_for_gate_type(gate_type))} point(s) per additional second, "
-                f"with {_maximum_phrase(scorecard.get_maximum_timing_penalty_for_gate_type(gate_type))}."
+                f"with {_maximum_phrase(scorecard.get_penalty_per_second_for_gate_type(gate_type), scorecard.get_maximum_timing_penalty_for_gate_type(gate_type))}."
             )
         except Exception:
             pass
@@ -267,11 +283,7 @@ def _legacy_airsports_family_overrides(navigation_task) -> list[str]:
         f"{_format_float(scorecard.prohibited_zone_penalty)} points; a penalty zone gives "
         f"{_format_float(scorecard.penalty_zone_penalty_per_second)} point(s) per second beyond the first "
         f"{_format_float(scorecard.penalty_zone_grace_time)} s grace."
-        + (
-            f" Each penalty zone is capped at {_format_float(scorecard.penalty_zone_maximum)} points."
-            if getattr(scorecard, "penalty_zone_maximum", 0) > 0
-            else " A penalty zone has no maximum penalty."
-        )
+        + _penalty_zone_cap_sentence(scorecard)
     )
     for gate_type, gate_name in (("tp", "Regular gates"), ("secret", "Secret gates")):
         try:
@@ -279,7 +291,7 @@ def _legacy_airsports_family_overrides(navigation_task) -> list[str]:
                 f"{gate_name} currently score "
                 f"{_format_float(scorecard.get_penalty_per_second_for_gate_type(gate_type))} point(s) per second "
                 f"after {_format_float(scorecard.get_graceperiod_after_for_gate_type(gate_type))} s grace, with "
-                f"{_maximum_phrase(scorecard.get_maximum_timing_penalty_for_gate_type(gate_type))} and missed-gate "
+                f"{_maximum_phrase(scorecard.get_penalty_per_second_for_gate_type(gate_type), scorecard.get_maximum_timing_penalty_for_gate_type(gate_type))} and missed-gate "
                 f"penalty {_format_float(scorecard.get_missed_penalty_for_gate_type(gate_type))}."
             )
         except Exception:
