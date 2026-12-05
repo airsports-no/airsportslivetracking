@@ -16,16 +16,16 @@ const TaskParametersStep: React.FC<TaskParametersStepProps> = ({ taskType, value
     const fields = requiredParameters(taskType);
 
     return (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4">
             {fields.includes('rounded_corners') && (
-                <label className="label cursor-pointer justify-start gap-3">
+                <label className="flex w-full cursor-pointer items-center gap-3">
                     <input
                         type="checkbox"
                         className="checkbox"
                         checked={value.rounded_corners ?? false}
                         onChange={e => onChange({ ...value, rounded_corners: e.target.checked })}
                     />
-                    <span className="label-text">Rounded corners</span>
+                    <span className="text-sm">Rounded corners</span>
                 </label>
             )}
             {fields.includes('rounded_corners') && value.rounded_corners && (
@@ -36,8 +36,8 @@ const TaskParametersStep: React.FC<TaskParametersStepProps> = ({ taskType, value
                 </p>
             )}
             {fields.includes('corridor_width') && (
-                <label className="form-control w-full">
-                    <div className="label"><span className="label-text">Corridor width (NM)</span></div>
+                <label className="flex w-full flex-col gap-1">
+                    <span className="text-sm">Corridor width (NM)</span>
                     <input
                         type="number"
                         step="0.1"

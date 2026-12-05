@@ -4,6 +4,8 @@ export interface RouteData {
     maxObsDist?: number;
     hideLabels?: boolean;
     selectedTaskTemplateId?: string | null;
+    // The task type the guide added to the route's intent (null: none), so a reload knows the types it owns
+    guideChosenIntent?: string | null;
   };
   route: any; // This will contain the GeoJSON FeatureCollection
   name: string;
@@ -40,6 +42,7 @@ export interface SavePayload {
     maxObsDist: number;
     hideLabels: boolean;
     selectedTaskTemplateId?: string | null;
+    guideChosenIntent?: string | null;
   };
   intended_task_types: string[];
 }

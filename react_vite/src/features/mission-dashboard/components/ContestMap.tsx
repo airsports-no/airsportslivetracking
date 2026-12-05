@@ -12,6 +12,9 @@ interface ContestMapProps {
     onInteraction: () => void;
 }
 
+// A share of the window, so that on a short one the list under the tabs keeps room: a third of the height, 200 to 400 px
+const MAP_HEIGHT = 'clamp(200px, 33vh, 400px)';
+
 const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZoom, onInteraction }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const map = useLeafletMap(containerRef, {
@@ -122,7 +125,7 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
     }, [map, containerRef, onBoundsChanged, contests, navigate]);
 
 
-    return <div ref={containerRef} style={{ height: '400px', width: '100%' }} className="rounded-lg" />;
+    return <div ref={containerRef} style={{ height: MAP_HEIGHT, width: '100%' }} className="rounded-lg" />;
 };
 
 export default ContestMap;

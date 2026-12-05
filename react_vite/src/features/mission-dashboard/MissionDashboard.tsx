@@ -16,7 +16,8 @@ import { contestLatLng } from './contestLocation';
 import { Loading } from '../route-editor/components/basicComponents';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { reverse } from '../../urls';
-import { Map as MapIcon } from 'lucide-react';
+import { EyeOff, Map as MapIcon } from 'lucide-react';
+import { readMapShown, writeMapShown } from './mapVisibility';
 import { OpenTodayList } from '../open-today/OpenTodayPage';
 
 // Define NavigationTask interface based on likely API response structure
@@ -64,7 +65,7 @@ const MissionDashboard = () => {
     const [sliderRange, setSliderRange] = useState<[number, number] | null>(null);
     const [currentPage, setCurrentPage] = useState(1);
     const [myContestsPage, setMyContestsPage] = useState(1);
-    const [showMapOnMobile, setShowMapOnMobile] = useState(false);
+    const [mapShown, setMapShown] = useState(readMapShown);
     const location = useLocation();
     const navigate = useNavigate();
     const isMounted = useRef(true);
@@ -457,15 +458,20 @@ const MissionDashboard = () => {
                 <div className="flex justify-between items-center mb-4">
                     <h2 className="text-2xl font-bold">Contest Map</h2>
                     <button 
-                        className="btn btn-sm btn-ghost lg:hidden flex gap-2"
-                        onClick={() => setShowMapOnMobile(!showMapOnMobile)}
+                        className="btn btn-sm btn-ghost flex gap-2"
+                        aria-expanded={mapShown}
+                        onClick={() => {
+                            const next = !mapShown;
+                            setMapShown(next);
+                            writeMapShown(next);
+                        }}
                     >
-                        <MapIcon size={18} />
-                        {showMapOnMobile ? 'Hide Map' : 'Show Map'}
+                        {mapShown ? <EyeOff size={18} /> : <MapIcon size={18} />}
+                        {mapShown ? 'Hide map' : 'Show map'}
                     </button>
                 </div>
                 
-                <div className={`${showMapOnMobile ? 'block' : 'hidden'} lg:block`}>
+                <div className={mapShown ? 'block' : 'hidden'}>
                     <ContestMap 
                         contests={textFilteredContests} 
                         onBoundsChanged={(bounds) => {

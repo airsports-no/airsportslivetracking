@@ -6,6 +6,7 @@ import { deleteNavigationTask, generateTaskImages, refreshEditableRoute, removeA
 import { useToast } from '../../competition-map/hooks/useToast';
 import { useMissionDashboardStore } from '../../mission-dashboard/store';
 import { NavigationTaskDetail } from '../types';
+import { routeReloadErrorMessage } from '../routeReloadMessage';
 import BusyOverlay from '../../../components/common/BusyOverlay';
 import BatchUpdateContestantsModal from './BatchUpdateContestantsModal';
 import ContestantFormModal, { ContestantFormModalHandle } from './ContestantFormModal';
@@ -55,7 +56,7 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
       await removeAllContestants(contestId, navigationTaskId);
       onRefresh();
     } catch (err: any) {
-      window.alert(err.message || 'Failed to remove contestants');
+      showToast(err.message || 'Failed to remove contestants', 'error');
     } finally {
       setRemovingContestants(false);
     }
@@ -73,7 +74,7 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
         showToast('The editable route has no track to load, so the route is as it was.', 'warning');
       }
     } catch (err: any) {
-      window.alert(err.message || 'Failed to reload the route');
+      showToast(routeReloadErrorMessage(err), 'error');
     } finally {
       setReloadingRoute(false);
     }
@@ -91,7 +92,7 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
         showToast('The images are ready and are being downloaded.', 'success', 8000);
       }
     } catch (err: any) {
-      window.alert(err.message || 'Failed to make the images');
+      showToast(err.message || 'Failed to make the images', 'error');
     } finally {
       if (mounted.current) setMakingImages(false);
     }
@@ -110,7 +111,7 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
       if (mounted.current) navigate(generatePath('MISSION_DASHBOARD_DETAIL', { contestId: String(contestId) }));
     } catch (err: any) {
       if (!mounted.current) return;
-      window.alert(err.message || 'Failed to delete navigation task');
+      showToast(err.message || 'Failed to delete navigation task', 'error');
       setDeleting(false);
     }
   };

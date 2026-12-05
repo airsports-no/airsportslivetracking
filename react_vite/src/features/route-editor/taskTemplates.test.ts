@@ -22,7 +22,7 @@ describe('groupTemplates', () => {
   it('groups in the order the groups first appear, keeping the order of the templates', () => {
     const groups = groupTemplates(TASK_TEMPLATES);
     expect(groups.map(([group]) => group)).toEqual(['Legacy', 'CIMA']);
-    expect(groups[0][1].map((template) => template.id)).toEqual(['precision', 'anr', 'airsports_challenge']);
+    expect(groups[0][1].map((template) => template.id)).toEqual(['precision', 'anr', 'airsports_race', 'airsports_challenge', 'poker_run']);
     expect(groups[1][1][0].id).toBe('cima_a1');
   });
 
@@ -35,7 +35,7 @@ describe('getVisibleTaskTemplates', () => {
   it('always includes Legacy templates, even with no groups granted', () => {
     const visible = getVisibleTaskTemplates(undefined);
     const legacyIds = visible.filter((t) => t.group === 'Legacy').map((t) => t.id);
-    expect(legacyIds.sort()).toEqual(['airsports_challenge', 'anr', 'precision']);
+    expect(legacyIds.sort()).toEqual(['airsports_challenge', 'airsports_race', 'anr', 'poker_run', 'precision']);
     // No CIMA templates without any 'cima' or 'cima:<subtype>' grant.
     expect(visible.some((t) => t.group === 'CIMA')).toBe(false);
   });
@@ -140,6 +140,8 @@ describe('taskTemplateIntentKey', () => {
     expect(taskTemplateIntentKey('precision')).toBe('legacy_precision');
     expect(taskTemplateIntentKey('anr')).toBe('legacy_anr_corridor');
     expect(taskTemplateIntentKey('airsports_challenge')).toBe('legacy_airsport_challenge');
+    expect(taskTemplateIntentKey('airsports_race')).toBe('legacy_airsports');
+    expect(taskTemplateIntentKey('poker_run')).toBe('legacy_poker');
     expect(taskTemplateIntentKey('cima_a3')).toBe('contract_navigation_time_controls');
   });
 

@@ -4,7 +4,7 @@ import { fetchContest, fetchMyContestTeams } from './api';
 import { Contest, MyContestTeam } from './types';
 import { Contestant } from '../competition-map/types';
 import ScheduleFlightForm from './components/ScheduleFlightForm';
-import { Loading } from '../route-editor/components/basicComponents';
+import ScheduleFlightSkeleton from './components/ScheduleFlightSkeleton';
 import { generatePath, reverse } from '../../urls';
 import { isEmbeddedInApp } from '../../utils/appBridge';
 import { afterBooked } from '../pilot-declaration/bookingFlow';
@@ -55,7 +55,7 @@ const ScheduleFlightPage = () => {
         loadData();
     }, [contestId, navigationTaskId]);
 
-    if (loading) return <div className="min-h-screen flex items-center justify-center bg-base-200"><Loading /></div>;
+    if (loading) return <ScheduleFlightSkeleton />;
     if (error) return <div className="min-h-screen flex flex-col items-center justify-center bg-base-200 p-4"><div className="alert alert-error max-w-md">{error}</div><button className="btn btn-ghost mt-4" onClick={() => navigate(-1)}>Back</button></div>;
     if (!contest) return <div className="min-h-screen flex items-center justify-center bg-base-200"><div className="alert alert-warning">Contest not found.</div></div>;
 

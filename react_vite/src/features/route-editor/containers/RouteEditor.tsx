@@ -409,7 +409,8 @@ export default function RouteEditor() {
             // What the author chose, as the backend reads it (an old pre-filled intent comes back empty).
             setIntent(intentForLoadedRoute(
               data.intended_task_types,
-              taskTemplateIntentKey(data.settings?.selectedTaskTemplateId),
+              data.settings?.guideChosenIntent,
+              getTaskTemplateById(data.settings?.selectedTaskTemplateId)?.subtype,
             ));
           }
 
@@ -1193,6 +1194,7 @@ export default function RouteEditor() {
       hideLabels,
       selectedTaskTemplateId,
       intendedTaskTypes,
+      guideChosenIntent: intent.guideChosen,
     });
 
     try {
