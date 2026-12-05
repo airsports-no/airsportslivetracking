@@ -23,6 +23,7 @@ import os
 import time
 
 import redis
+from django.db import close_old_connections, connections
 from django.utils import timezone
 
 from display.models.contestant import Contestant
@@ -194,6 +195,43 @@ def _reconcile_once(apps_api, redis_connection: redis.Redis, cache_redis_connect
         _patch_replicas(apps_api, config["deployment"], config["namespace"], target)
 
 
+def _run_iteration(apps_api, redis_connection, cache_redis_connection, config: dict, consecutive_failures: int) -> int:
+    """
+    One poll of run_forever(): reconcile, never raise, return the updated consecutive failure count.
+
+    This loop runs outside the request cycle, so Django's request_started/request_finished signals - which
+    are what apply CONN_MAX_AGE and CONN_HEALTH_CHECKS (close_old_connections) - never fire for it. Without
+    the explicit calls here, a database connection dropped by a MySQL restart/failover or an idle timeout
+    ("2006, Server has gone away") would stay in this process's thread-local connection and fail every poll
+    until the pod restarted (PYTHON-DJANGO-5). Same approach as position_processor_process.clean_db_positions.
+    """
+    try:
+        close_old_connections()
+    except Exception:
+        logger.warning("calculator_pool_scaler: failed to clean up old database connections", exc_info=True)
+    try:
+        _reconcile_once(apps_api, redis_connection, cache_redis_connection, config)
+        return 0
+    except Exception as exc:
+        consecutive_failures += 1
+        # Whatever failed, do not carry a possibly dead database connection into the next poll.
+        try:
+            connections.close_all()
+        except Exception:
+            logger.warning("calculator_pool_scaler: failed to close database connections", exc_info=True)
+        if consecutive_failures >= RECONCILE_FAILURE_ERROR_THRESHOLD:
+            logger.exception(
+                f"calculator_pool_scaler: failed to reconcile replica count "
+                f"({consecutive_failures} consecutive failures)"
+            )
+        else:
+            logger.warning(
+                f"calculator_pool_scaler: transient failure reconciling replica count "
+                f"({consecutive_failures}/{RECONCILE_FAILURE_ERROR_THRESHOLD}): {exc}"
+            )
+        return consecutive_failures
+
+
 def run_forever():
     """
     Entry point for the child process spawned by position_processor.py. Loops
@@ -238,19 +276,7 @@ def run_forever():
     logger.info(f"calculator_pool_scaler: starting with {scaler_config}, polling every {poll_seconds}s")
     consecutive_failures = 0
     while True:
-        try:
-            _reconcile_once(apps_api, redis_connection, cache_redis_connection, scaler_config)
-            consecutive_failures = 0
-        except Exception as exc:
-            consecutive_failures += 1
-            if consecutive_failures >= RECONCILE_FAILURE_ERROR_THRESHOLD:
-                logger.exception(
-                    f"calculator_pool_scaler: failed to reconcile replica count "
-                    f"({consecutive_failures} consecutive failures)"
-                )
-            else:
-                logger.warning(
-                    f"calculator_pool_scaler: transient failure reconciling replica count "
-                    f"({consecutive_failures}/{RECONCILE_FAILURE_ERROR_THRESHOLD}): {exc}"
-                )
+        consecutive_failures = _run_iteration(
+            apps_api, redis_connection, cache_redis_connection, scaler_config, consecutive_failures
+        )
         time.sleep(poll_seconds)
