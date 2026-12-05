@@ -13,7 +13,7 @@
 /* The zones' labels are the gates' labels, with the zone's colour on the edge (see ProhibitedRenderer). */
 .waypoint-label.zone-label-prohibited { border-color: red; }
 .waypoint-label.zone-label-penalty { border-color: orange; }
-.waypoint-label.zone-label-info { border-color: lightblue; }
+.waypoint-label.zone-label-info { border-color: #3b82f6; }
 .waypoint-label.zone-label-duration_landing_area { border-color: #22c55e; }
 
 /* 2.A3's free points before a contestant is selected: lighter than a gate's label, amber on the edge. */
