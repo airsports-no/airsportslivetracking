@@ -1,6 +1,5 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { INFO_ZONE_COLOR, zonePathStyle } from './ProhibitedRenderer';
+import { INFO_ZONE_COLOR, zonePathStyle } from './zoneStyle';
 
 describe('zonePathStyle', () => {
     it('draws an info zone with the route editor blue, a 2 px dashed outline and a visible fill', () => {
