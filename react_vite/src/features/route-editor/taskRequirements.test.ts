@@ -167,6 +167,24 @@ describe('buildWizardChecklist', () => {
     expect(legacy.generic.map((item) => item.key)).toEqual(['unknown_leg', 'dummy_waypoint']);
   });
 
+  it('builds the guide for Air Sports Race and poker run from their registry requirements', () => {
+    const race = checklist('airsports_race', [
+      requirement('route_path', { tool: 'route_waypoint', found: 3, satisfied: true }),
+      requirement('route_waypoint', { tool: 'route_waypoint', found: 3, satisfied: true }),
+      requirement('unknown_leg', { minimum: 0, maximum: 0, found: 0, satisfied: true }),
+    ]);
+    expect(race.confirmed).toBe(true);
+    expect(stepOf(race, 'route_waypoint')).toMatchObject({ required: true, satisfied: true });
+
+    // A poker run needs only the route backbone: the waypoints are the gates where a card is dealt
+    const poker = checklist('poker_run', [
+      requirement('route_path', { tool: 'route_waypoint' }),
+      requirement('route_waypoint', { tool: 'route_waypoint' }),
+    ]);
+    expect(poker.steps.map((state) => state.key)).toEqual(['route_waypoint']);
+    expect(poker.generic).toEqual([]);
+  });
+
   it('marks nothing satisfied while the check is pending or failed, and judges from local counts', () => {
     const requirements = [requirement('duration_landing_area', { tool: 'landing_area', found: 1, satisfied: true })];
     for (const status of ['pending', 'failed'] as const) {
