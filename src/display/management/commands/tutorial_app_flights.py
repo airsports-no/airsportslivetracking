@@ -33,6 +33,10 @@ and the account keeps no right of an organiser in the contest, so that its pages
 manages it, as before). Every run removes the flights in that contest first and moves the window to the clock; with --remove it removes the
 contest and the club pilots. Same marker, so seed_tutorial_data --reset removes it too. Nothing is e-mailed in development: see the notes of the command.
 
+--task-type contract_navigation (with --open-club-flight) makes the club's task a contract navigation task (2.A3, "Saturday morning contract navigation") on a
+route of SP, MP, FP and five free catalogue turn points instead of the precision task: booking it continues to the pilot's declaration page. A run
+with the other value (the default, precision) puts the precision task back.
+
 Example: python manage.py tutorial_app_flights --owner tutorials@demo.invalid --past 1 --ahead-minutes 20
 """
 
@@ -59,6 +63,12 @@ class Command(BaseCommand):
         parser.add_argument("--gpx", metavar="PATH", help="Write the GPX file of the flight that is ahead here.")
         parser.add_argument("--open-club-flight", action="store_true", help="Make (or renew) the club flight open for registration today.")
         parser.add_argument("--as-pilot", action="store_true", help="With --open-club-flight: the account is an ordinary pilot of the public club, not its organiser.")
+        parser.add_argument(
+            "--task-type",
+            choices=tutorial_app_flights.TASK_TYPES,
+            default=tutorial_app_flights.TASK_PRECISION,
+            help="With --open-club-flight: the kind of task the club flies (default precision; contract_navigation is 2.A3, which asks for a declaration).",
+        )
         parser.add_argument("--seed", type=int, default=7)
         parser.add_argument("--remove", action="store_true", help="Only remove what was made earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
@@ -71,7 +81,9 @@ class Command(BaseCommand):
             )
         if options["open_club_flight"]:
             try:
-                club = tutorial_app_flights.open_club_flight(options["owner"], remove_only=options["remove"], as_pilot=options["as_pilot"])
+                club = tutorial_app_flights.open_club_flight(
+                    options["owner"], remove_only=options["remove"], as_pilot=options["as_pilot"], task_type=options["task_type"]
+                )
             except SeedError as error:
                 raise CommandError(str(error)) from error
             if options["json"]:

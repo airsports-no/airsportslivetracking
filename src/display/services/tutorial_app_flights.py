@@ -311,6 +311,18 @@ CLUB_PILOT_NUMBER_BASE = 90  # demo-pilot-<owner id>-9n@demo.invalid, LN-DM<owne
 LAST_CLUB_HOUR = 21  # the window is open until this hour local time, or five hours from now when that is later
 
 
+TASK_PRECISION = "precision"
+TASK_CONTRACT = "contract_navigation"
+TASK_TYPES = (TASK_PRECISION, TASK_CONTRACT)
+
+# The route of the club's contract navigation task (2.A3): SP, MP and FP and five free catalogue turn points around them, the ones of
+# the 2.A3 tutorial, near the demonstration contest's area
+CONTRACT_SP = (60.795, 11.14)
+CONTRACT_MP = (60.835, 11.285)
+CONTRACT_FP = (60.795, 11.43)
+CONTRACT_CATALOGUE = ((60.87, 11.19), (60.765, 11.215), (60.872, 11.36), (60.765, 11.355), (60.805, 11.285))
+
+
 @dataclass
 class ClubFlightResult:
     owner: str
@@ -318,6 +330,7 @@ class ClubFlightResult:
     contest_name: str = ""
     task_id: int = 0
     task_name: str = ""
+    task_type: str = TASK_PRECISION
     window_start: Optional[datetime.datetime] = None
     window_end: Optional[datetime.datetime] = None
     pilots: list[str] = field(default_factory=list)
@@ -328,7 +341,7 @@ class ClubFlightResult:
         return {
             "owner": self.owner,
             "contest": {"id": self.contest_id, "name": self.contest_name},
-            "task": {"id": self.task_id, "name": self.task_name},
+            "task": {"id": self.task_id, "name": self.task_name, "type": self.task_type},
             "window_start": self.window_start.isoformat() if self.window_start else None,
             "window_end": self.window_end.isoformat() if self.window_end else None,
             "pilots": self.pilots,
@@ -337,10 +350,75 @@ class ClubFlightResult:
         }
 
 
-def club_task_name(local: datetime.datetime) -> str:
-    """A club event named by the day it is for: "Sunday morning navigation"."""
+def club_task_name(local: datetime.datetime, task_type: str = TASK_PRECISION) -> str:
+    """A club event named by the day it is for: "Sunday morning navigation" ("Sunday morning contract navigation")."""
     part = "morning" if local.hour < 12 else "afternoon" if local.hour < 17 else "evening"
-    return f"{local:%A} {part} navigation"
+    kind = "contract navigation" if task_type == TASK_CONTRACT else "navigation"
+    return f"{local:%A} {part} {kind}"
+
+
+def _task_is_of_type(task, task_type: str) -> bool:
+    from display.utilities.task_types import CONTRACT_NAVIGATION_TIME_CONTROLS
+
+    return (task.task_subtype == CONTRACT_NAVIGATION_TIME_CONTROLS) == (task_type == TASK_CONTRACT)
+
+
+def _remove_club_task(task) -> None:
+    """A club task with its route, editable route and scorecard copy (the contest and its other content stay)."""
+    from display.services.tutorial_seed import _delete_object_permissions
+
+    route, editable_route = task.route, task.editable_route
+    scorecard = task.scorecard if task.scorecard is not None and task.scorecard.pk != task.original_scorecard_id else None
+    items = [(type(item), item.pk) for item in (route, scorecard, editable_route) if item is not None]
+    task.delete()  # the website's own deletion signals may take the route with it
+    for model, pk in items:
+        for item in model.objects.filter(pk=pk):
+            _delete_object_permissions(item)
+            item.delete()
+
+
+def _make_contract_task(owner, contest, window_start, window_end, task_name: str):
+    """A contract navigation task (2.A3) as the website's task creation makes it: the route SP, MP, FP with free catalogue points, the
+    CIMA scorecard, self management on."""
+    from guardian.shortcuts import assign_perm
+
+    from display.models import EditableRoute, NavigationTask, Scorecard
+    from display.services.route_geojson import contract_route_from_points
+    from display.services.tutorial_seed import TRACKER_START_MINUTES_BEFORE_TAKE_OFF
+    from display.services.capacity_enforcement import assert_can_add_navigation_task
+    from display.utilities.task_types import CIMA_PRECISION_SCORECARD, CONTRACT_NAVIGATION_TIME_CONTROLS
+
+    scorecard = Scorecard.get_originals().filter(shortcut_name=CIMA_PRECISION_SCORECARD).first()
+    if scorecard is None:
+        from display.default_scorecards.create_scorecards import create_scorecards
+
+        create_scorecards()
+        scorecard = Scorecard.get_originals().get(shortcut_name=CIMA_PRECISION_SCORECARD)
+    with transaction.atomic():
+        editable_route = EditableRoute.objects.create(
+            name=f"{contest.name} contract route",
+            route=contract_route_from_points(CONTRACT_SP, CONTRACT_MP, CONTRACT_FP, CONTRACT_CATALOGUE),
+        )
+        for permission in ("change_editableroute", "delete_editableroute", "view_editableroute"):
+            assign_perm(f"display.{permission}", owner, editable_route)
+        assert_can_add_navigation_task(contest, task_subtype=CONTRACT_NAVIGATION_TIME_CONTROLS, user=owner)
+        route = editable_route.create_route(
+            scorecard.calculator, scorecard, None, None, task_subtype=CONTRACT_NAVIGATION_TIME_CONTROLS
+        )
+        for permission in ("view_route", "delete_route", "change_route"):
+            assign_perm(f"display.{permission}", owner, route)
+        return NavigationTask.create(
+            name=task_name,
+            allow_self_management=True,
+            contest=contest,
+            route=route,
+            editable_route=editable_route,
+            original_scorecard=scorecard,
+            task_subtype=CONTRACT_NAVIGATION_TIME_CONTROLS,
+            start_time=window_start - datetime.timedelta(minutes=TRACKER_START_MINUTES_BEFORE_TAKE_OFF),
+            finish_time=window_end,
+            is_public=False,
+        )
 
 
 def remove_unused_club() -> bool:
@@ -392,7 +470,12 @@ def _set_club_viewpoint(contest, task, owner, as_pilot: bool) -> None:
 
 
 def open_club_flight(
-    owner_email: str, *, remove_only: bool = False, now: Optional[datetime.datetime] = None, as_pilot: bool = False
+    owner_email: str,
+    *,
+    remove_only: bool = False,
+    now: Optional[datetime.datetime] = None,
+    as_pilot: bool = False,
+    task_type: str = TASK_PRECISION,
 ) -> ClubFlightResult:
     """
     A small local club ("Starmoen Flying Club") with a flight that is open for registration today, for the app's "Register today"
@@ -403,6 +486,9 @@ def open_club_flight(
     few fictional club pilots have flights ahead. Nothing is registered for the account: it books the flight itself, in the
     app. Running it again makes the window follow the clock and removes every flight in the contest first; with [remove_only]
     the contest and its pilots are removed (as seed_tutorial_data --reset does).
+
+    [task_type] TASK_CONTRACT makes the club's task a contract navigation task (2.A3: the pilot declares the free turn points to fly and the
+    period T after booking) instead of the precision task; the task of the other kind is replaced, so a run always leaves the kind asked for.
     """
     from display.models import Club, ContestTeam, MyUser
     from display.services.tutorial_seed import (
@@ -416,6 +502,8 @@ def open_club_flight(
     )
     from zoneinfo import ZoneInfo
 
+    if task_type not in TASK_TYPES:
+        raise FlightsError(f"The task type must be one of {', '.join(TASK_TYPES)}.")
     owner = MyUser.objects.filter(email__iexact=(owner_email or "").strip()).first()
     if owner is None:
         raise FlightsError(f"There is no user with the e-mail address {owner_email!r}.")
@@ -443,23 +531,31 @@ def open_club_flight(
                 datetime.datetime.combine(local.date(), datetime.time(LAST_CLUB_HOUR), tzinfo=ZoneInfo(TIME_ZONE)),
                 now + datetime.timedelta(hours=5),
             ).astimezone(datetime.timezone.utc)
+            task_name = club_task_name(local, task_type)
             if contest is None:
                 contest = _new_contest(owner, KIND_CLUB, CLUB_CONTEST_NAME, local.date(), 8, LAST_CLUB_HOUR)
-                _make_demo_task(
-                    owner,
-                    contest,
-                    window_start,
-                    window_end,
-                    route_name=f"{contest.name} route",
-                    task_name=club_task_name(local),
-                    allow_self_management=True,
-                )
-            task = contest.navigationtask_set.get()
             result.removed_flights = _remove_club_flights(contest)
+            task = contest.navigationtask_set.first()
+            if task is not None and not _task_is_of_type(task, task_type):
+                _remove_club_task(task)
+                task = None
+            if task is None:
+                if task_type == TASK_CONTRACT:
+                    task = _make_contract_task(owner, contest, window_start, window_end, task_name)
+                else:
+                    task = _make_demo_task(
+                        owner,
+                        contest,
+                        window_start,
+                        window_end,
+                        route_name=f"{contest.name} route",
+                        task_name=task_name,
+                        allow_self_management=True,
+                    )
             contest.start_time = _local_as_utc(local.date(), 8).replace(tzinfo=ZoneInfo(TIME_ZONE))
             contest.finish_time = _local_as_utc(local.date(), LAST_CLUB_HOUR).replace(tzinfo=ZoneInfo(TIME_ZONE))
             contest.save(update_fields=["start_time", "finish_time"])
-            task.name = club_task_name(local)
+            task.name = task_name
             task.start_time, task.finish_time = window_start, window_end
             task.allow_self_management = True
             task.save(update_fields=["name", "start_time", "finish_time", "allow_self_management"])
@@ -497,5 +593,6 @@ def open_club_flight(
                 result.pilots.append(f"{first} {last} {takeoff:%H:%M}Z")
     result.contest_id, result.contest_name = contest.pk, contest.name
     result.task_id, result.task_name = task.pk, task.name
+    result.task_type = task_type
     result.window_start, result.window_end = window_start, window_end
     return result

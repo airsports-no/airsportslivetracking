@@ -38,6 +38,9 @@ is the method and the things the README cannot tell you.
   so the pages have no organiser buttons (`record-app.mjs clip fly-today` does this by default). Narrow the Open for
   Registration list with the full "Starmoen Flying" (real contests also start with "Starmoen"), and hide the dashboard
   map's markers in the hidden part.
+  `--task-type contract_navigation` makes the open task one that needs a DECLARATION: a booking then lands on the
+  declaration page, which is also what the app shows (`record-app.mjs clip declare-today`). A pilot's own booking
+  cannot be flown in the same session (the declaration locks at take-off): close on the flight order and the live map.
 - **A contest of the video's own.** A script can create a contest with the contest form; list its fictional, unique
   name in `cleanUp.contests`. It is deleted before each recording only when the name is exact and the tutorial account
   created it. A new contest has no leftovers from other videos on its pages.
@@ -197,7 +200,8 @@ local site as the tutorial account through the debug switch. The native "Registe
 of the development database, real contests among them: narrow it by typing the seeded club's name, and use only the
 filtered stretch. `clip fly-today` films finding and booking a flight. In a tutorial, a phone clip is played with `showClip(file, { frame: "phone",
 says: [{ at, text }] })`: cut it into `public/media/` with `app/cut-clip.mjs`, and put the lines at moments of the clip. The
-phone fills the frame's height with the spoken line large beside it, so keep those lines short. Film one recording per
+phone fills the frame's height with the spoken line large beside it, so keep those lines short. An aside just before the clip
+must be finished when the clip starts (give it a `pause()` as long as its speech), or every phone line comes late. Film one recording per
 clip (`clip own-flight` is the flight from pre-flight check to stop), so the phone's clock is steady across cuts.
 
 **The catalogue** of videos to make, with their order and status, is `tutorials/CATALOG.md`: update a video's status

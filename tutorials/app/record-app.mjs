@@ -527,6 +527,79 @@ const SCENARIOS = {
       adbTry("shell", "am", "force-stop", PACKAGE);
     },
   },
+  // A pilot books a task that asks for a declaration (the club's contract navigation task, 2.A3) in the app: the native "Register today" list, the
+  // booking page and then the declaration page, both in the app's web view on the local site as the account, and Home. ONE recording
+  // (app-declare.mp4), a new file: app-register.mp4, the source of the sign-up tutorial's clip, is never overwritten.
+  "declare-today": {
+    clips: ["declare"],
+    async run(only) {
+      const clubArguments = ["tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", "--as-pilot", "--task-type", "contract_navigation", "--json"];
+      const club = JSON.parse(manage(...clubArguments).stdout.replace(/^[^{]*/, ""));
+      log(`club flight: ${club.task.name} in ${club.contest.name} (task ${club.task.id})`);
+      seed({ ahead: null, past: 1 });
+      await primeLocation();
+      if (only("declare")) {
+        manage(...clubArguments);
+        await freshApp();
+        await record("app-declare", Number(param("seconds")) || 120, async () => {
+          await sleep(1500);
+          await openList();
+          await sleep(1500);
+          await tapText("Register a flight");
+          await waitFor(/Book start time/, 40);
+          await sleep(3000);
+          swipe(1055, 1700, 1055, 800, 600);
+          await sleep(3500);
+          tapAt(805, 2225, "Book start time");
+          // The declaration page of the booking (the web content's buttons are not in the accessibility tree: by position)
+          await waitFor(/Your period T|Your declaration/, 60);
+          await sleep(4500); // the page stands still: what is missing, until when it can be changed
+          // The declaration page's buttons are not in the accessibility tree: by position (1080x2400, the page scrolled to its top; the
+          // positions follow from the page as the seeded task lays it out, found with shots)
+          tapAt(260, 1599, "Add a point");
+          await sleep(1300);
+          tapAt(385, 1735, "TP 2");
+          await sleep(1300);
+          tapAt(200, 1798, "TP 1");
+          await sleep(1300);
+          swipe(1055, 1700, 1055, 900, 600);
+          await sleep(1300);
+          tapAt(260, 1436, "Add a point");
+          await sleep(1300);
+          tapAt(200, 1436, "TP 3");
+          await sleep(1300);
+          tapAt(200, 1499, "TP 4");
+          await sleep(1300);
+          swipe(1055, 1800, 1055, 900, 600);
+          await sleep(1500);
+          tapAt(300, 1567, "minutes");
+          await sleep(1000);
+          adb("shell", "input", "text", "9");
+          await sleep(900);
+          tapAt(780, 1567, "seconds");
+          await sleep(1000);
+          adb("shell", "input", "text", "0");
+          await sleep(900);
+          back();
+          await sleep(1500);
+          shotTo("declare-before-save");
+          tapAt(540, 1742, "Save declaration");
+          await sleep(25_000); // the flight order is made by the Celery worker: being made, then ready
+          for (let i = 0; i < 3; i++) {
+            swipe(1055, 1900, 1055, 900, 600);
+            await sleep(900);
+          }
+          await sleep(2000);
+          shotTo("declare-ready");
+          tapAt(540, 2098, "Done"); // the page's own button, last on the page once the declaration is complete: the booking ends and the app shows Home
+          await waitFor(/Hello, /, 30);
+          await sleep(3500);
+          shotTo("declare-home");
+        });
+      }
+      adbTry("shell", "am", "force-stop", PACKAGE);
+    },
+  },
   // A pilot's whole flight in the app, in ONE recording (so that the status bar's clock is the same all through): the pre-flight check,
   // the press of the play button, tracking running with the timer counting to the first gate, and stop with its confirmation. The long
   // wait for the server to know the first gate is in the file; app/cuts/own-test-task-app.json cuts it out.

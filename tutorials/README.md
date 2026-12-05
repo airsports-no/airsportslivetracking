@@ -40,6 +40,10 @@ created: the account and its login still work, and the command says so.
 what a pilot sees, `tutorial_app_flights --owner <account> --open-club-flight --as-pilot` (development only) makes "Starmoen Flying Club" public and
 takes the account's rights as organiser of that contest away; the account then books the club's task like any pilot (`scripts/sign-up.ts`; the
 phone recorder, `app/record-app.mjs clip fly-today`, does the same unless given `--organiser`). A run without the flag restores the organiser view.
+`--task-type contract_navigation` makes the club's task a 2.A3 contract navigation task ("Saturday morning contract navigation": SP, MP, FP and five free
+catalogue points TP 1 to TP 5, self-management on) instead of the precision task, so that booking it continues to the pilot's declaration page
+(`scripts/sign-up-declaration.ts`; the recorder's scenario `declare-today` films it in the app as `app-declare.mp4`). A run with the other type (or without the
+option) replaces the task, `--remove` and `seed_tutorial_data --reset` remove it with its route.
 
 The command that gets the session is `TUTORIAL_LOGIN_COMMAND` in `.env` (default
 `docker exec tracker_daphne python manage.py tutorial_account --json`). `npm run login -- --auto` does the login on its

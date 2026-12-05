@@ -1,0 +1,59 @@
+{
+  "source": "out/app/app-declare.mp4",
+  "taps": "out/app/app-declare.taps.json",
+  "out": "public/media/sign-up-declaration-app.mp4",
+  "offset": 1.0,
+  "note": "Seconds of the source (recorded 2026-12-05 as an ordinary pilot of the public club, scenario declare-today of record-app.mjs: the club's task is a 2.A3 contract navigation task). The unfiltered 'Register today' list (real contests of the development database) is on screen from about 5.5 s to 13.5 s: no segment includes it. Taps land 1.0 s after their logged time on the file.",
+  "segments": [
+    {
+      "from": 3.5,
+      "to": 5.4,
+      "label": "Home, tap Register today"
+    },
+    {
+      "from": 14.3,
+      "to": 16.8,
+      "label": "the list narrowed to the club"
+    },
+    {
+      "from": 33.5,
+      "to": 37.0,
+      "label": "Book start time"
+    },
+    {
+      "from": 40.0,
+      "to": 43.5,
+      "label": "the declaration page"
+    },
+    {
+      "from": 45.3,
+      "to": 51.3,
+      "label": "points before MP"
+    },
+    {
+      "from": 52.5,
+      "to": 57.3,
+      "label": "points after MP"
+    },
+    {
+      "from": 59.6,
+      "to": 64.0,
+      "label": "period T"
+    },
+    {
+      "from": 66.0,
+      "to": 67.6,
+      "label": "Save declaration"
+    },
+    {
+      "from": 76.5,
+      "to": 79.5,
+      "label": "the flight order is ready"
+    },
+    {
+      "from": 98.0,
+      "to": 101.4,
+      "label": "Done, Home: declaration complete"
+    }
+  ]
+}

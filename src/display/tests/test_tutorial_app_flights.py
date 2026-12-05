@@ -357,3 +357,112 @@ class TutorialClubFlight(TransactionTestCase):
         self.assertFalse(Club.objects.filter(name=tutorial_seed.CLUB_NAME).exists())
         self.assertFalse(Person.objects.filter(email__startswith=f"demo-pilot-{self.owner.pk}-9").exists())
         self.assertTrue(Person.objects.filter(email=EMAIL).exists())
+
+
+@override_settings(DEBUG=True)
+class TutorialClubContractFlight(TransactionTestCase):
+    """--open-club-flight --task-type contract_navigation: the club's task is a 2.A3 task the pilot books and then declares."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = MyUser.objects.create(email=EMAIL)
+        self.person = Person.objects.create(first_name="Ace", last_name="Demo", email=EMAIL)
+
+    def _book(self, contest, task, *, queued):
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+
+        contest_team = contest.contestteam_set.get(team__crew__member1=self.person)
+        client = APIClient()
+        client.force_authenticate(user=self.owner)
+        start = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)
+        with tutorial_seed.seeding_environment():
+            response = client.put(
+                reverse("navigationtasks-contestant-self-registration", kwargs={"contest_pk": contest.pk, "pk": task.pk}),
+                data={
+                    "starting_point_time": start.isoformat(),
+                    "contest_team": contest_team.pk,
+                    "adaptive_start": False,
+                    "wind_speed": 0,
+                    "wind_direction": 0,
+                    "flight_mode": "real",
+                },
+                format="json",
+            )
+        self.assertEqual(response.status_code, 201, response.content)
+        return client, response.json()["id"]
+
+    def test_refused_outside_development_and_nothing_is_made(self):
+        with override_settings(DEBUG=False):
+            with self.assertRaises(CommandError):
+                run_club_json("--task-type", "contract_navigation")
+        self.assertFalse(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).exists())
+
+    def test_the_task_is_a_public_contract_navigation_task_with_catalogue_points_and_self_management(self):
+        from display.utilities.task_types import CONTRACT_NAVIGATION_TIME_CONTROLS
+
+        made = run_club_json("--as-pilot", "--task-type", "contract_navigation")
+        self.assertEqual(made["task"]["type"], "contract_navigation")
+        contest = Contest.objects.get(pk=made["contest"]["id"])
+        task = contest.navigationtask_set.get()
+        self.assertEqual(task.task_subtype, CONTRACT_NAVIGATION_TIME_CONTROLS)
+        self.assertRegex(task.name, r"^\w+day (morning|afternoon|evening) contract navigation$")
+        self.assertTrue(task.allow_self_management)
+        self.assertTrue(task.is_public)
+        self.assertTrue(contest.is_public)
+        self.assertFalse(self.owner.has_perm("display.change_contest", contest))
+        features = task.editable_route.route["features"]
+        self.assertEqual([f["properties"]["name"] for f in features if f["properties"]["featureType"] == "route_waypoint"], ["SP", "MP", "FP"])
+        self.assertEqual(len([f for f in features if f["properties"]["featureType"] == "catalogue_turnpoint"]), 5)
+        self.assertEqual(task.contestant_set.count(), 3)
+
+    def test_booking_waits_for_the_declaration_and_saving_it_queues_the_flight_order(self):
+        from unittest.mock import patch
+
+        from django.urls import reverse
+
+        made = run_club_json("--as-pilot", "--task-type", "contract_navigation")
+        contest = Contest.objects.get(pk=made["contest"]["id"])
+        task = contest.navigationtask_set.get()
+        with patch("display.tasks.generate_and_maybe_notify_flight_order.apply_async") as queued:
+            client, contestant_id = self._book(contest, task, queued=False)
+            self.assertEqual(queued.call_count, 0)
+            declared = client.put(
+                reverse("declarations-detail", kwargs={"pk": contestant_id}),
+                data={"declaration_payload": {"declared_before_mp": ["TP 1"], "declared_after_mp": ["TP 3"], "declared_t_seconds": 420}},
+                format="json",
+            )
+            self.assertEqual(declared.status_code, 200, declared.content)
+            self.assertEqual(queued.call_count, 1)
+        self.assertEqual(declared.json()["status"]["state"], "complete")
+
+    def test_running_again_keeps_the_task_and_the_other_kind_replaces_it_both_ways(self):
+        first = run_club_json("--task-type", "contract_navigation")
+        second = run_club_json("--task-type", "contract_navigation")
+        self.assertEqual(first["task"]["id"], second["task"]["id"])
+        precision = run_club_json()
+        self.assertEqual(precision["contest"]["id"], first["contest"]["id"])
+        self.assertEqual(precision["task"]["type"], "precision")
+        contest = Contest.objects.get(pk=precision["contest"]["id"])
+        task = contest.navigationtask_set.get()
+        self.assertIsNone(task.task_subtype)
+        self.assertRegex(task.name, r"^\w+day (morning|afternoon|evening) navigation$")
+        self.assertEqual(task.contestant_set.count(), 3)
+        back = run_club_json("--task-type", "contract_navigation")
+        self.assertEqual(Contest.objects.get(pk=back["contest"]["id"]).navigationtask_set.count(), 1)
+        self.assertEqual(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).count(), 1)
+
+    def test_remove_and_the_seed_reset_remove_the_contract_task_and_its_route(self):
+        from display.models import EditableRoute, NavigationTask
+
+        run_club_json("--task-type", "contract_navigation")
+        removed = run_club_json("--task-type", "contract_navigation", "--remove")
+        self.assertTrue(removed["removed"])
+        self.assertFalse(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).exists())
+        self.assertFalse(EditableRoute.objects.filter(name__contains="contract route").exists())
+        self.assertFalse(NavigationTask.objects.filter(name__contains="contract navigation").exists())
+        run_club_json("--task-type", "contract_navigation")
+        tutorial_seed.seed(EMAIL, flights=1, seed=1, reset=True)
+        self.assertFalse(Contest.objects.filter(name=tutorial_seed.CLUB_CONTEST_NAME).exists())
+        self.assertFalse(EditableRoute.objects.filter(name__contains="contract route").exists())
+        self.assertTrue(Person.objects.filter(email=EMAIL).exists())

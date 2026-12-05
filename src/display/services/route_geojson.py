@@ -120,3 +120,33 @@ def precision_route_geojson(
                 }
             )
     return {"type": "FeatureCollection", "features": features}
+
+
+def catalogue_turnpoint_feature(name: str, point: tuple[float, float], score_value: Optional[float] = None) -> dict:
+    """A free catalogue turn point (2.A3, 2.A6, 2.B2), optionally with its score value."""
+    properties = {"id": f"cat-{name}", "name": name, "pointType": "tp", "featureType": "catalogue_turnpoint"}
+    if score_value is not None:
+        properties["scoreValue"] = score_value
+    return {
+        "type": "Feature",
+        "properties": properties,
+        "geometry": {"type": "Point", "coordinates": [point[1], point[0]]},
+    }
+
+
+def contract_route_from_points(
+    sp: tuple[float, float],
+    mp: tuple[float, float],
+    fp: tuple[float, float],
+    catalogue: Sequence[tuple[float, float]],
+    width_m: float = 1852.0,
+) -> dict:
+    """A 2.A3 route as the route editor saves it: SP, MP and FP (lat, lon) and the free catalogue turn points, named TP 1, TP 2 ..
+    in the order given (as the editor names them)."""
+    backbone = [("SP", "sp", sp), ("MP", "tp", mp), ("FP", "fp", fp)]
+    features = [_route_path_feature([point for _, _, point in backbone])]
+    for sequence, (name, point_type, point) in enumerate(backbone):
+        features.append(_route_waypoint_feature(sequence, name, point_type, point, width_m))
+    for number, point in enumerate(catalogue, start=1):
+        features.append(catalogue_turnpoint_feature(f"TP {number}", point))
+    return {"type": "FeatureCollection", "features": features}
