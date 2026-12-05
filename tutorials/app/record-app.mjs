@@ -46,6 +46,7 @@ const PARAMETERS = {
   site: ["http://localhost:8002", "the site, as the host reaches it (the emulator gets it through `adb reverse`)"],
   traccar: ["5055", "Traccar's OsmAnd port on the host (reversed into the emulator)"],
   out: [path.join(repoRoot, "tutorials/out/app"), "where clips, stills and the contact sheet go"],
+  organiser: [false, "fly-today: the account is the club's organiser, as in the first recordings (default: an ordinary pilot of the public club, tutorial_app_flights --as-pilot)"],
   night: ["no", "yes: the phone's dark theme; no: light"],
   clock: ["", "HHMM for the status bar's clock (default: the time of the moment, frozen)"],
   seconds: ["", "length of a clip in seconds (default: the scenario's own)"],
@@ -383,6 +384,14 @@ async function freshApp(waitForText = /Hello, /) {
   while (Date.now() < until) {
     const nodes = screenNodes();
     if (findNode(waitForText, nodes)) break;
+    // A cold emulator can show "System UI isn't responding" over the app: answer Wait (the dialog covers what is tapped under it)
+    const notResponding = findNode(/isn't responding/, nodes);
+    const wait = notResponding && findNode("Wait", nodes);
+    if (wait) {
+      tapAt(wait.cx, wait.cy);
+      await sleep(1500);
+      continue;
+    }
     const skip = findNode("Skip", nodes);
     if (skip) {
       tapAt(skip.cx, skip.cy);
@@ -476,7 +485,8 @@ const SCENARIOS = {
   "fly-today": {
     clips: ["open-today", "register"],
     async run(only) {
-      const club = JSON.parse(manage("tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", "--json").stdout.replace(/^[^{]*/, ""));
+      const clubArguments = ["tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", ...(param("organiser") ? [] : ["--as-pilot"]), "--json"];
+      const club = JSON.parse(manage(...clubArguments).stdout.replace(/^[^{]*/, ""));
       log(`club flight: ${club.task.name} in ${club.contest.name} (task ${club.task.id})`);
       seed({ ahead: null, past: 1 });
       await primeLocation();
@@ -490,7 +500,7 @@ const SCENARIOS = {
       }
       if (only("register")) {
         // Starting again: nothing booked (the first clip books nothing)
-        manage("tutorial_app_flights", "--owner", param("owner"), "--open-club-flight", "--json");
+        manage(...clubArguments);
         await freshApp();
         await record("app-register", Number(param("seconds")) || 75, async () => {
           await sleep(1500);

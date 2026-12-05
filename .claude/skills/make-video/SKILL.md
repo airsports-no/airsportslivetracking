@@ -34,6 +34,10 @@ is the method and the things the README cannot tell you.
   --open-club-flight` makes "Starmoen Flying Club" with a task named for the day, the account's team ready in it and
   three fictional pilots ahead; the account books the flight itself, in the app. Every run renews it to the clock, so
   run it in daytime: the task's name and the times on screen follow the clock.
+  For a video about what a PILOT sees, add `--as-pilot`: the contest is public and the account is not its organiser,
+  so the pages have no organiser buttons (`record-app.mjs clip fly-today` does this by default). Narrow the Open for
+  Registration list with the full "Starmoen Flying" (real contests also start with "Starmoen"), and hide the dashboard
+  map's markers in the hidden part.
 - **A contest of the video's own.** A script can create a contest with the contest form; list its fictional, unique
   name in `cleanUp.contests`. It is deleted before each recording only when the name is exact and the tutorial account
   created it. A new contest has no leftovers from other videos on its pages.

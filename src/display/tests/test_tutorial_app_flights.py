@@ -283,6 +283,52 @@ class TutorialClubFlight(TransactionTestCase):
         self.assertEqual(queued.call_args[0][0][1], EMAIL)
         self.assertTrue(task.contestant_set.filter(team=contest_team.team, self_registered=True).exists())
 
+    def test_as_pilot_the_account_is_an_ordinary_pilot_of_a_public_club_and_can_still_register(self):
+        from unittest.mock import patch
+
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+
+        from display.services.open_registration import open_registration_tasks_today
+
+        made = run_club_json("--as-pilot")
+        contest = Contest.objects.get(pk=made["contest"]["id"])
+        task = contest.navigationtask_set.get()
+        self.assertTrue(contest.is_public)
+        self.assertTrue(task.is_public)
+        self.assertFalse(self.owner.has_perm("display.change_contest", contest))
+        self.assertFalse(self.owner.has_perm("display.delete_contest", contest))
+        # A stranger finds it now, which is how a pilot does
+        now = datetime.datetime.now(datetime.timezone.utc)
+        stranger = MyUser.objects.create(email="stranger@example.invalid")
+        self.assertEqual([item.pk for item in open_registration_tasks_today("Europe/Oslo", now, stranger)], [task.pk])
+        # The account still has its team and still registers through the website's own endpoint
+        contest_team = contest.contestteam_set.get(team__crew__member1=self.person)
+        client = APIClient()
+        client.force_authenticate(user=self.owner)
+        start = now + datetime.timedelta(hours=1)
+        with patch("display.tasks.generate_and_maybe_notify_flight_order.apply_async"):
+            with tutorial_seed.seeding_environment():
+                response = client.put(
+                    reverse("navigationtasks-contestant-self-registration", kwargs={"contest_pk": contest.pk, "pk": task.pk}),
+                    data={
+                        "starting_point_time": start.isoformat(),
+                        "contest_team": contest_team.pk,
+                        "adaptive_start": False,
+                        "wind_speed": 0,
+                        "wind_direction": 0,
+                        "flight_mode": "real",
+                    },
+                    format="json",
+                )
+        self.assertEqual(response.status_code, 201, response.content)
+        # Run again without the flag: the account is the organiser of a private contest again
+        again = run_club_json()
+        contest = Contest.objects.get(pk=again["contest"]["id"])
+        self.assertFalse(contest.is_public)
+        self.assertFalse(contest.navigationtask_set.get().is_public)
+        self.assertTrue(self.owner.has_perm("display.change_contest", contest))
+
     def test_running_again_keeps_one_contest_removes_flights_and_follows_the_clock(self):
         first = run_club_json()
         task = Contestant.objects.filter(navigation_task_id=first["task"]["id"]).first().navigation_task

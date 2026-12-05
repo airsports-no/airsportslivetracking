@@ -36,6 +36,11 @@ shows it instead of the first letter of the e-mail address), and has personal gr
 so. Who it logged in as is kept beside it (`.auth/account.json`), so that scripts can say `account.email` (see "The site's own commands"). A login that still works is never replaced. If Traccar is misconfigured on your machine the profile (Person) cannot be
 created: the account and its login still work, and the command says so.
 
+**The account as an ordinary pilot.** The account owns the seeded contests, so its contest pages show organiser tools. For a video about
+what a pilot sees, `tutorial_app_flights --owner <account> --open-club-flight --as-pilot` (development only) makes "Starmoen Flying Club" public and
+takes the account's rights as organiser of that contest away; the account then books the club's task like any pilot (`scripts/sign-up.ts`; the
+phone recorder, `app/record-app.mjs clip fly-today`, does the same unless given `--organiser`). A run without the flag restores the organiser view.
+
 The command that gets the session is `TUTORIAL_LOGIN_COMMAND` in `.env` (default
 `docker exec tracker_daphne python manage.py tutorial_account --json`). `npm run login -- --auto` does the login on its
 own, without a browser. `TUTORIAL_AUTO_LOGIN=0` switches automatic login off.

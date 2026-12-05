@@ -28,7 +28,9 @@ only a JSON object.
 --open-club-flight does something else: it makes (or renews) the small club contest "Starmoen Flying Club" with a task named for the day ("Sunday
 morning navigation") that is open for registration today, so that the app's "Register today" list has a flight the account can book (the account owns
 the contest, which is enough to register in it, and has its team there with an aeroplane and the club; nothing is booked for it) and a few fictional
-club pilots have flights ahead. Every run removes the flights in that contest first and moves the window to the clock; with --remove it removes the
+club pilots have flights ahead. With --as-pilot the account is an ordinary pilot of that club instead of its organiser: the contest and task are public
+and the account keeps no right of an organiser in the contest, so that its pages show what a pilot sees (without the flag the contest is private and the account
+manages it, as before). Every run removes the flights in that contest first and moves the window to the clock; with --remove it removes the
 contest and the club pilots. Same marker, so seed_tutorial_data --reset removes it too. Nothing is e-mailed in development: see the notes of the command.
 
 Example: python manage.py tutorial_app_flights --owner tutorials@demo.invalid --past 1 --ahead-minutes 20
@@ -56,6 +58,7 @@ class Command(BaseCommand):
         parser.add_argument("--ahead-minutes", type=float, help="One more flight that takes off this many minutes from now.")
         parser.add_argument("--gpx", metavar="PATH", help="Write the GPX file of the flight that is ahead here.")
         parser.add_argument("--open-club-flight", action="store_true", help="Make (or renew) the club flight open for registration today.")
+        parser.add_argument("--as-pilot", action="store_true", help="With --open-club-flight: the account is an ordinary pilot of the public club, not its organiser.")
         parser.add_argument("--seed", type=int, default=7)
         parser.add_argument("--remove", action="store_true", help="Only remove what was made earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
@@ -68,7 +71,7 @@ class Command(BaseCommand):
             )
         if options["open_club_flight"]:
             try:
-                club = tutorial_app_flights.open_club_flight(options["owner"], remove_only=options["remove"])
+                club = tutorial_app_flights.open_club_flight(options["owner"], remove_only=options["remove"], as_pilot=options["as_pilot"])
             except SeedError as error:
                 raise CommandError(str(error)) from error
             if options["json"]:

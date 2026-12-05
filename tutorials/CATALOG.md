@@ -44,8 +44,8 @@ One video per task type, each from an empty map to a flown and scored task, in t
 
 | # | Script | Title | What it shows | Status |
 |---|---|---|---|---|
-| P1 | `sign-up` | Sign up for a flight | finding an open task, registering your team, booking a start time, the flight order, on the website and in the app | next |
-| P2 | `sign-up-declaration` | Sign up and declare your flight | the same for a task that needs a declaration (contract navigation: the points, the order and the time), and what the flight order and the score make of it | planned |
+| P1 | `sign-up` | Sign up for a flight | finding an open task, registering your team, booking a start time, the flight order, on the website and in the app | done |
+| P2 | `sign-up-declaration` | Sign up and declare your flight | the same for a task that needs a declaration (contract navigation: the points, the order and the time), and what the flight order and the score make of it | next |
 
 ## For organisers
 

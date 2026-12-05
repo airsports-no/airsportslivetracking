@@ -1,0 +1,18 @@
+{
+  "source": "out/app/app-register.mp4",
+  "taps": "out/app/app-register.taps.json",
+  "out": "public/media/sign-up-app.mp4",
+  "offset": 1.0,
+  "note": "Seconds of the source (recorded 2026-12-05 as an ordinary pilot of the public club: record-app.mjs clip fly-today). The unfiltered 'Register today' list (real contests of the development database) is on screen from 5.5 s to about 10.8 s: it is covered below the search box until the club's name is typed, and the segments never include the stretch from 5.4 to 8.8. The last cut has 0.35 s more than the scene shows.",
+  "segments": [
+    { "from": 3.5, "to": 5.4, "label": "Home, tap Register today" },
+    { "from": 8.8, "to": 10.8, "label": "the search box (list below it covered)", "mask": { "y": 0.26, "color": "0xf0f4f6" } },
+    { "from": 10.8, "to": 13.2, "label": "typing the club's name: the list narrows to the club" },
+    { "from": 18.8, "to": 20.9, "label": "Register a flight" },
+    { "from": 27.0, "to": 32.5, "label": "the booking page, team filled in" },
+    { "from": 33.3, "to": 38.1, "label": "the rest of the form, Book start time" },
+    { "from": 40.4, "to": 44.2, "label": "Home: flight registered, flight order being made" },
+    { "from": 56.0, "to": 58.8, "label": "the flight order is ready" },
+    { "from": 62.6, "to": 65.4, "label": "Download flight order" }
+  ]
+}

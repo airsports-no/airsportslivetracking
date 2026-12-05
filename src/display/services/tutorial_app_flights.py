@@ -373,7 +373,27 @@ def _remove_club_flights(contest) -> int:
     return removed
 
 
-def open_club_flight(owner_email: str, *, remove_only: bool = False, now: Optional[datetime.datetime] = None) -> ClubFlightResult:
+CLUB_CONTEST_PERMISSIONS = ("delete_contest", "view_contest", "add_contest", "change_contest")
+
+
+def _set_club_viewpoint(contest, task, owner, as_pilot: bool) -> None:
+    """Who the account is in the club contest. Default: its organiser (the contest is private, the account has every right in it, as
+    after the website's contest form). [as_pilot]: an ordinary pilot of a club someone else runs: the contest and its task are public
+    (the way a pilot finds them) and the account has no right of an organiser in the contest, so that its pages show what a pilot sees
+    (no settings, set-up list or permissions). Run every time, so that a flag left out puts the contest back."""
+    from guardian.shortcuts import assign_perm, remove_perm
+
+    for permission in CLUB_CONTEST_PERMISSIONS:
+        (remove_perm if as_pilot else assign_perm)(permission, owner, contest)
+    if as_pilot:
+        task.make_public()  # also makes the contest public
+    elif contest.is_public or task.is_public:
+        contest.make_private()  # also makes its tasks private
+
+
+def open_club_flight(
+    owner_email: str, *, remove_only: bool = False, now: Optional[datetime.datetime] = None, as_pilot: bool = False
+) -> ClubFlightResult:
     """
     A small local club ("Starmoen Flying Club") with a flight that is open for registration today, for the app's "Register today"
     list: a task named for the day ("Sunday morning navigation": precision, on the demonstration route) that allows self
@@ -443,6 +463,7 @@ def open_club_flight(owner_email: str, *, remove_only: bool = False, now: Option
             task.start_time, task.finish_time = window_start, window_end
             task.allow_self_management = True
             task.save(update_fields=["name", "start_time", "finish_time", "allow_self_management"])
+            _set_club_viewpoint(contest, task, owner, as_pilot)
 
             # The account's team in the club contest: its crew, an aeroplane and the club (the booking form needs both)
             club, _ = Club.objects.get_or_create(name=CLUB_NAME, defaults={"country": "NO"})
