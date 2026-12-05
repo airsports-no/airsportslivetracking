@@ -12,6 +12,7 @@ import ContestCard from './components/ContestCard';
 import UpcomingFlights from './components/UpcomingFlights';
 import PastFlights from './components/PastFlights';
 import ContestMap from './components/ContestMap';
+import { contestLatLng } from './contestLocation';
 import { Loading } from '../route-editor/components/basicComponents';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { reverse } from '../../urls';
@@ -398,7 +399,8 @@ const MissionDashboard = () => {
             return textFilteredContests;
         }
         return textFilteredContests.filter(contest => {
-            const boundsMatch = !mapBounds || (contest.latitude != null && contest.longitude != null && mapBounds.contains([contest.latitude, contest.longitude]));
+            const position = contestLatLng(contest);
+            const boundsMatch = !mapBounds || (position != null && mapBounds.contains(position));
             return boundsMatch;
         })
     }, [textFilteredContests, mapBounds, hasUserInteractedWithMap]);

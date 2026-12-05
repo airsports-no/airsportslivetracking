@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { Contest } from '../types';
 import { useNavigate } from 'react-router-dom';
 import useLeafletMap from '../../../hooks/useLeafletMap';
+import { locatedContests } from '../contestLocation';
 
 interface ContestMapProps {
     contests: Contest[];
@@ -32,19 +33,19 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
             }
         });
 
-        const validContests = contests.filter(c => c.latitude != null && c.longitude != null);
+        const validContests = locatedContests(contests);
         
         map.invalidateSize();
 
         if (validContests.length === 1) {
-            map.setView([validContests[0].latitude, validContests[0].longitude], 13);
+            map.setView(validContests[0].position, 13);
         } else if (validContests.length > 1) {
-            const bounds = L.latLngBounds(validContests.map(c => [c.latitude, c.longitude]));
+            const bounds = L.latLngBounds(validContests.map(c => c.position));
             map.fitBounds(bounds, { padding: [50, 50] });
         }
 
-        validContests.forEach(contest => {
-            const marker = L.marker([contest.latitude, contest.longitude]).addTo(map);
+        validContests.forEach(({ contest, position }) => {
+            const marker = L.marker(position).addTo(map);
             marker.bindPopup(`<b>${contest.name}</b>`).on('click', () => {
                 navigate(`/mission-dashboard/${contest.id}`);
             });
@@ -101,11 +102,11 @@ const ContestMap: React.FC<ContestMapProps> = ({ contests, onBoundsChanged, minZ
                     map.invalidateSize();
                     if (wasHidden.current) {
                         wasHidden.current = false;
-                        const validContests = contests.filter(c => c.latitude != null && c.longitude != null);
+                        const validContests = locatedContests(contests);
                         if (validContests.length === 1) {
-                            map.setView([validContests[0].latitude, validContests[0].longitude], 13);
+                            map.setView(validContests[0].position, 13);
                         } else if (validContests.length > 1) {
-                            const bounds = L.latLngBounds(validContests.map(c => [c.latitude, c.longitude]));
+                            const bounds = L.latLngBounds(validContests.map(c => c.position));
                             map.fitBounds(bounds, { padding: [50, 50] });
                         }
                     }
