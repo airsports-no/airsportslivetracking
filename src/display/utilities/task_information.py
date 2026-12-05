@@ -29,7 +29,7 @@ FAMILY_DISPLAY_NAMES = {
     PRECISION: "Precision navigation",
     ANR_CORRIDOR: "ANR corridor",
     AIRSPORTS: "Air Sports Race",
-    AIRSPORT_CHALLENGE: "Air Sport Challenge",
+    AIRSPORT_CHALLENGE: "Air Sports Challenge",
     POKER: "Poker run",
     LANDING: "Landing",
 }
@@ -588,14 +588,18 @@ def build_navigation_task_information(navigation_task) -> dict[str, Any]:
     return info
 
 
+def subtype_repeats_family(info: dict) -> bool:
+    """True when the task type's name says the same as its family's, so showing both adds nothing."""
+    return (info["family_display_name"] or "").strip().lower() == (info["subtype_display_name"] or "").strip().lower()
+
+
 def build_navigation_task_rules_text(navigation_task) -> str:
     """Plain text (paragraphs separated by blank lines) for the flight order, which embeds it as a Typst string."""
     info = build_navigation_task_information(navigation_task)
-    paragraphs = [
-        f"Task family: {info['family_display_name']}",
-        f"Task subtype: {info['subtype_display_name']}",
-        f"Objective: {info['objective']}",
-    ]
+    paragraphs = [f"Task family: {info['family_display_name']}"]
+    if not subtype_repeats_family(info):
+        paragraphs.append(f"Task subtype: {info['subtype_display_name']}")
+    paragraphs.append(f"Objective: {info['objective']}")
     if info["summary"]:
         paragraphs.append("Summary: " + " ".join(info["summary"]))
     if info["scoring"]:

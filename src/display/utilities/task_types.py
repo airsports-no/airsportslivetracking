@@ -45,7 +45,7 @@ FAMILY_CHOICES = (
     (PRECISION, "Precision"),
     (ANR_CORRIDOR, "ANR Corridor"),
     (AIRSPORTS, "Air Sports Race"),
-    (AIRSPORT_CHALLENGE, "Air Sport Challenge"),
+    (AIRSPORT_CHALLENGE, "Air Sports Challenge"),
     (POKER, "Poker run"),
     (LANDING, "Landing"),
 )
@@ -164,7 +164,7 @@ class RuleSet:
     display_name: str
 
 
-RULE_SET_LEGACY = RuleSet("legacy", "Legacy")
+RULE_SET_LEGACY = RuleSet("legacy", "Standard")
 RULE_SET_CIMA_ANNEX_4 = RuleSet("cima_annex_4", "CIMA Annex 4 (tasks 2.A1-2.B3)")
 RULE_SET_ANNEX_9 = RuleSet("annex_9", "Air Sport Race Annex 9")
 RULE_SETS: dict[str, RuleSet] = {r.key: r for r in (RULE_SET_LEGACY, RULE_SET_CIMA_ANNEX_4, RULE_SET_ANNEX_9)}
@@ -493,7 +493,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_PRECISION,
         rule_set=RULE_SET_LEGACY,
-        title="Legacy precision navigation",
+        title="Precision navigation",
         coarse_family=PRECISION,
         calculator_pipeline=PIPELINE_PRECISION,
         default_for_family=True,
@@ -502,7 +502,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_ANR_CORRIDOR,
         rule_set=RULE_SET_LEGACY,
-        title="Legacy ANR corridor",
+        title="ANR corridor",
         coarse_family=ANR_CORRIDOR,
         calculator_pipeline=PIPELINE_ANR_STYLE,
         default_for_family=True,
@@ -511,7 +511,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_AIRSPORTS,
         rule_set=RULE_SET_ANNEX_9,
-        title="Legacy Air Sports Race",
+        title="Air Sports Race",
         coarse_family=AIRSPORTS,
         calculator_pipeline=PIPELINE_ANR_STYLE,
         default_for_family=True,
@@ -521,7 +521,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_AIRSPORT_CHALLENGE,
         rule_set=RULE_SET_ANNEX_9,
-        title="Legacy Air Sport Challenge",
+        title="Air Sports Challenge",
         coarse_family=AIRSPORT_CHALLENGE,
         calculator_pipeline=PIPELINE_ANR_STYLE,
         default_for_family=True,
@@ -531,7 +531,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_POKER,
         rule_set=RULE_SET_LEGACY,
-        title="Legacy poker run",
+        title="Poker run",
         coarse_family=POKER,
         calculator_pipeline=PIPELINE_POKER,
         default_for_family=True,
@@ -540,7 +540,7 @@ _DEFINITIONS = (
     TaskTypeDefinition(
         key=LEGACY_LANDING,
         rule_set=RULE_SET_LEGACY,
-        title="Legacy landing",
+        title="Landing",
         coarse_family=LANDING,
         calculator_pipeline=PIPELINE_LANDING,
         default_for_family=True,

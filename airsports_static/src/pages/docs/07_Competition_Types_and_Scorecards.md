@@ -39,6 +39,12 @@ A modern, spectator-friendly format.
     *   **Backtracking:** Heavy penalties (e.g., 200 points) for flying backwards relative to the leg.
     *   **Prohibited Zones:** Penalties for entering "Danger Zone" polygons drawn on the map.
 
+### Air Sports Race
+A corridor race in which every gate is timed.
+
+*   **Scoring Logic:** Pilots fly a corridor whose width follows the width of each gate along the route, and cross the known and secret gates at their declared times. Prohibited and penalty zones subtract points.
+*   **Scorecard:** Air Sports Race and Air Sports Challenge share the same rules by default (the Annex 9 scorecard, see the [CIMA Task Guide](/docs/11_CIMA_Task_Guide)).
+
 ### Air Sports Challenge
 A hybrid format merging Precision Flying and ANR into a single high-intensity challenge.
 

@@ -210,7 +210,7 @@ A CIMA task is created from the CIMA scorecard for its type, the only one offere
 - **CIMA ANR** (2.A8) has the FAI ANR 2022 values, including its starting and finishing gates: 3 points per second
   after a 2-second grace period, at most 200.
 
-2.B3 Duration is offered the legacy precision scorecards.
+2.B3 Duration is offered the standard precision scorecards.
 
 Scorecard values (for example the circle performance factor, the speed-keeping tolerance and penalty, and the
 turnpoint-hunt target values) are edited in the task's scorecard. Backtracking and other penalties apply as

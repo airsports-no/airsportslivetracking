@@ -51,7 +51,7 @@ class TestNavigationTasksLightSerialiserTaskSubtypeDefinition(TestCase):
         self.assertEqual(definition["coarse_family"], "precision")
         self.assertEqual(definition["coarse_family_label"], "Precision")
         self.assertEqual(definition["key"], "legacy_precision")
-        self.assertEqual(definition["display_name"], "Legacy precision navigation")
+        self.assertEqual(definition["display_name"], "Precision navigation")
 
     def test_task_subtype_definition_reflects_the_scorecards_calculator_family(self):
         NavigationTask.objects.create(

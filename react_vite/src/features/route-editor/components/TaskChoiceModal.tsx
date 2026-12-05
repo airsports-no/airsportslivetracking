@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Wand2, X } from 'lucide-react';
-import { getVisibleTaskTemplates, groupTemplates } from '../taskTemplates';
+import { getVisibleTaskTemplates, groupTemplates, taskGroupLabel } from '../taskTemplates';
 
 interface TaskChoiceModalProps {
   visibleTaskTypeGroups: string[];
@@ -86,7 +86,7 @@ const TaskChoiceModal: React.FC<TaskChoiceModalProps> = ({ visibleTaskTypeGroups
         <div className="mt-3 space-y-4 overflow-y-auto pr-1">
           {grouped.map(([group, templates]) => (
             <div key={group} className="space-y-2">
-              <h3 className="text-xs font-bold uppercase text-gray-500">{group}</h3>
+              <h3 className="text-xs font-bold uppercase text-gray-500">{taskGroupLabel(group)}</h3>
               <div className="grid gap-2 sm:grid-cols-2">
                 {templates.map((template) => (
                   <button

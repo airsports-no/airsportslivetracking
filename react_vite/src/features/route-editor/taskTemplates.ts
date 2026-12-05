@@ -1,5 +1,8 @@
 export type TaskTemplateGroup = 'Legacy' | 'CIMA';
 
+// The group id 'Legacy' is a key (the backend sends it in task_compatibility); users read "Standard".
+export const taskGroupLabel = (group: TaskTemplateGroup): string => (group === 'Legacy' ? 'Standard' : group);
+
 export type TaskTemplateId =
   | 'precision'
   | 'anr'

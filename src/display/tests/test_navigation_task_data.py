@@ -204,7 +204,7 @@ class TestNavigationTaskCreationFlow(TestCase):
         self.assertEqual(detail_payload["task_subtype_definition"]["coarse_family_label"], "Precision")
         self.assertFalse(detail_payload["task_subtype_definition"]["requires_contestant_configuration"])
         self.assertEqual(detail_payload["task_information"]["family_display_name"], "Precision navigation")
-        self.assertEqual(detail_payload["task_information"]["subtype_display_name"], "Legacy precision navigation")
+        self.assertEqual(detail_payload["task_information"]["subtype_display_name"], "Precision navigation")
 
     def test_get_navigation_task_exposes_effective_legacy_anr_subtype_definition(self, *args):
         serialiser = EditableRouteSerialiser(data=self.ROUTE_DATA, context={"request": self.request})
@@ -229,7 +229,7 @@ class TestNavigationTaskCreationFlow(TestCase):
         self.assertEqual(detail_payload["task_subtype_definition"]["coarse_family_label"], "ANR Corridor")
         self.assertFalse(detail_payload["task_subtype_definition"]["requires_contestant_configuration"])
         self.assertEqual(detail_payload["task_information"]["family_display_name"], "ANR corridor")
-        self.assertEqual(detail_payload["task_information"]["subtype_display_name"], "Legacy ANR corridor")
+        self.assertEqual(detail_payload["task_information"]["subtype_display_name"], "ANR corridor")
 
     def test_post_navigation_task_with_unknown_legs_subtype_uses_existing_unknown_leg_primitive(self, *args):
         route_data = deepcopy(self.ROUTE_DATA)

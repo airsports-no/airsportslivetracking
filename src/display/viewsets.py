@@ -259,6 +259,7 @@ from display.services.task_scoring import (
 from display.services.task_templates import (
     no_compatible_task_types_message,
     normalize_task_template_selection,
+    TASK_TEMPLATE_GROUP_LABELS,
     task_template_choices,
 )
 from display.services.token_assignment import assign_token_to_contest, replace_token_for_contest
@@ -999,7 +1000,7 @@ class EditableRouteViewSet(ModelViewSet):
     @action(detail=False, methods=["get"], url_path="task_templates")
     def task_templates(self, request, *args, **kwargs):
         """
-        Grouped (Legacy/CIMA) task-template choices for the task-type picker, filtered by the
+        Grouped (Legacy/CIMA keys, with a `group_label` for display) task-template choices for the task-type picker, filtered by the
         requesting user's own CIMA visibility and, when ?editable_route=<id> is given, further
         hard-filtered to task subtypes that route's authored content actually satisfies (the same
         canonical ruleset task_compatibility above reports on, and the one create() re-checks
@@ -1024,6 +1025,7 @@ class EditableRouteViewSet(ModelViewSet):
         groups = [
             {
                 "group": group,
+                "group_label": TASK_TEMPLATE_GROUP_LABELS.get(group, group),
                 "templates": [{"label": label, **_describe_template(value)} for value, label in choices],
             }
             for group, choices in task_template_choices(request.user, editable_route=editable_route)

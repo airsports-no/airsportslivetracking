@@ -7,7 +7,7 @@ title: "CIMA Task Guide: Routes, Declarations and Scoring"
 
 This guide is for contest organisers who run the microlight tasks of the FAI task catalogue (Sporting Code Section 10, Annex 4, tasks **2.A1** to **2.B3**). It also has a section for the pilots who fly them ([section 4](#4-for-pilots)) and one for the Air Sports Race scorecard of Annex 9 ([section 6](#6-air-sports-race-annex-9)).
 
-> **New to ASLT?** Read [How ASLT Works](/docs/00_How_ASLT_Works) and [Route Creation and Task Configuration](/docs/04_Route_Creation_and_Tasks) first. This guide only covers what is special about the CIMA tasks. The older task types (Precision, ANR, Air Sports Challenge, Poker Run, Landing) are in [Competition Types and Scorecards](/docs/07_Competition_Types_and_Scorecards).
+> **New to ASLT?** Read [How ASLT Works](/docs/00_How_ASLT_Works) and [Route Creation and Task Configuration](/docs/04_Route_Creation_and_Tasks) first. This guide only covers what is special about the CIMA tasks. The standard task types (Precision, ANR, Air Sports Race, Air Sports Challenge, Poker run, Landing) are in [Competition Types and Scorecards](/docs/07_Competition_Types_and_Scorecards).
 
 **In short**
 
@@ -16,7 +16,7 @@ This guide is for contest organisers who run the microlight tasks of the FAI tas
 3. [One section per task](#3-the-tasks-one-by-one): what the pilot does, what the route needs, how it is scored, with an example.
 4. [For pilots](#4-for-pilots): booking, the declaration, the flight order.
 5. [Known limits](#5-known-limits): what the system does not do.
-6. [Air Sports Race and Air Sport Challenge](#6-air-sports-race-annex-9): the Annex 9 scorecard.
+6. [Air Sports Race and Air Sports Challenge](#6-air-sports-race-annex-9): the Annex 9 scorecard.
 
 ---
 
@@ -547,7 +547,7 @@ These are things the system does not detect or does not do. Each one has been ch
 
 ## 6. Air Sports Race (Annex 9)
 
-The **Air Sports Race** family uses the scorecard **Air Sports Race 2025 (Annex 9)**. It is preselected when you create a task of this family. The **Air Sport Challenge** family now does the same with the scorecard **Air Sport Challenge 2025 (Annex 9)**. It has exactly the same rules, and the two families score a flight in the same way. It follows table 6.7.5 of Annex 9. It is **not** a CIMA task. Penalties add up, and the **lowest total wins**. There is no task score, no scaling and no provisional state. The older "Air Sports Race" and "Air Sport Challenge 2023" scorecards stay available. Tasks that were made from them keep them, and you can still choose them when you create a new task.
+The **Air Sports Race** family uses the scorecard **Air Sports Race 2025 (Annex 9)**. It is preselected when you create a task of this family. The **Air Sports Challenge** family now does the same with the scorecard **Air Sports Challenge 2025 (Annex 9)**. It has exactly the same rules, and the two families score a flight in the same way. It follows table 6.7.5 of Annex 9. It is **not** a CIMA task. Penalties add up, and the **lowest total wins**. There is no task score, no scaling and no provisional state. The older "Air Sports Race" and "Air Sports Challenge 2023" scorecards stay available. Tasks that were made from them keep them, and you can still choose them when you create a new task.
 
 | Mistake | Default |
 |---|---|

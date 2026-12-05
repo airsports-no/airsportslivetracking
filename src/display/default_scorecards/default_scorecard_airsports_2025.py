@@ -1,6 +1,6 @@
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import rename_copies, upsert_default_scorecard
 from display.utilities.gate_definitions import (
     DUMMY,
     FINISHPOINT,
@@ -15,7 +15,9 @@ from display.utilities.task_types import AIR_SPORT_CHALLENGE_2025_SCORECARD, AIR
 
 NAME = "Air Sports Race 2025 (Annex 9)"
 SHORTCUT_NAME = "Air Sports Race 2025"
-CHALLENGE_NAME = "Air Sport Challenge 2025 (Annex 9)"
+CHALLENGE_NAME = "Air Sports Challenge 2025 (Annex 9)"
+# The name before 2026-12-05; the shortcut name (the key) did not change.
+OLD_CHALLENGE_NAME = "Air Sport Challenge 2025 (Annex 9)"
 CHALLENGE_SHORTCUT_NAME = AIR_SPORT_CHALLENGE_2025_SCORECARD
 
 GATE_FIELDS = [
@@ -54,10 +56,11 @@ def get_default_scorecard():
 
 def get_airsport_challenge_scorecard():
     """
-    The same Annex 9 rules for the Air Sport Challenge family. A scorecard's calculator is the family of the tasks made
+    The same Annex 9 rules for the Air Sports Challenge family. A scorecard's calculator is the family of the tasks made
     from it, so the family needs a row of its own; the rules are built by the same code and cannot drift apart. The
-    older "Air Sport Challenge 2023" scorecard is kept for the tasks made from it.
+    older "Air Sports Challenge 2023" scorecard is kept for the tasks made from it.
     """
+    rename_copies(OLD_CHALLENGE_NAME, CHALLENGE_NAME)
     return _build_scorecard(AIRSPORT_CHALLENGE, CHALLENGE_NAME, CHALLENGE_SHORTCUT_NAME)
 
 
@@ -109,9 +112,9 @@ def _build_scorecard(family: str, name: str, shortcut_name: str):
         },
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name=name,
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        name,
+        {
             "shortcut_name": shortcut_name,
             "valid_from": datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc),
             # 6.7.4: cumulative penalties, the fewest win

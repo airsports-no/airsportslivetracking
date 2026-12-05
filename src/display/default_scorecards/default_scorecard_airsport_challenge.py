@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import rename_copies, upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     SECRETPOINT,
@@ -15,15 +15,14 @@ from display.utilities.gate_definitions import (
 from display.utilities.task_types import AIRSPORT_CHALLENGE
 
 
+NAME = "Air Sports Challenge 2023"
+# The names before 2026-12-05 (the task type is spelled "Air Sports Challenge"). The shortcut name, the key the tasks
+# and the API refer to the scorecard by, did not change.
+OLD_NAME = "Air Sport Challenge 2023"
+
+
 def get_default_scorecard():
-    # Historical rename step for a genuinely fresh/very old environment that still has the
-    # original name and no canonical row yet. Guarded on the canonical name not already
-    # existing - Scorecard.name is unique, and once the canonical row exists (the normal case
-    # after get_default_scorecard has run at least once) this would otherwise raise
-    # IntegrityError. See migration 0170 for the one-time cleanup of the mismatched-target
-    # duplicate this line used to create on every environment that had already been renamed.
-    if not Scorecard.objects.filter(name="Air Sport Challenge 2023").exists():
-        Scorecard.objects.filter(name="Airsports Challenge 2023").update(name="Air Sport Challenge 2023")
+    rename_copies(OLD_NAME, NAME)
 
     regular_gate = {
         "extended_gate_width": 0,
@@ -127,9 +126,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="Air Sport Challenge 2023",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        NAME,
+        {
             "shortcut_name": "AirSport Challenge",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",

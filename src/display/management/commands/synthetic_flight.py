@@ -18,7 +18,7 @@ HELP = """Make a synthetic flight for a contestant of any navigation task, write
 The flight is chosen from the contestant's task type and is the flight a perfect pilot would fly: every gate at its
 expected time at the contestant's air speed (wind is not taken into account). What is flown depends on the task:
 
-  Gate-timed tasks (precision, ANR, Air Sports Race, Air Sport Challenge, CIMA 2.A1, 2.A2, 2.A4, 2.A5, 2.A8, and a task
+  Gate-timed tasks (precision, ANR, Air Sports Race, Air Sports Challenge, CIMA 2.A1, 2.A2, 2.A4, 2.A5, 2.A8, and a task
     without a task type): every gate of the route at its expected time. 2.A1 and 2.A2 are not scored without the
     times the crew predicted: with none, the scheduled times are declared.
   Contract navigation (2.A3): with no declaration, two or three random catalogue turn points are declared, before and

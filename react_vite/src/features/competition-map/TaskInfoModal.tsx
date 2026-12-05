@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { fetchNavigationTask } from './api';
 import type { NavigationTask } from './types';
 import { Loading } from '../route-editor/components/basicComponents';
+import { subtypeRepeatsFamily, taskInformationHeading } from './taskInformationNames';
 
 interface Props {
     isOpen: boolean;
@@ -52,8 +53,12 @@ const TaskInfoModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 <div className="rounded-lg border border-base-300 bg-base-200 p-4">
                     <div className="text-sm uppercase tracking-wide text-base-content/70">Task family</div>
                     <div className="text-lg font-semibold">{info.family_display_name}</div>
-                    <div className="text-sm uppercase tracking-wide text-base-content/70 mt-3">Task subtype</div>
-                    <div className="text-lg font-semibold">{info.subtype_display_name}</div>
+                    {!subtypeRepeatsFamily(info) && (
+                        <>
+                            <div className="text-sm uppercase tracking-wide text-base-content/70 mt-3">Task subtype</div>
+                            <div className="text-lg font-semibold">{info.subtype_display_name}</div>
+                        </>
+                    )}
                 </div>
                 <div>
                     <h3 className="text-xl font-bold my-2">Objective</h3>
@@ -87,7 +92,7 @@ const TaskInfoModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <h1 className="text-4xl font-bold mb-2">{navTask.name}</h1>
                         <h2 className="text-xl font-bold text-secondary mb-2">{navTask.contest.name}</h2>
                         <p className="text-base-content/70 !mt-0">
-                            {navTask.task_information?.family_display_name} · {navTask.task_information?.subtype_display_name}
+                            {taskInformationHeading(navTask.task_information)}
                         </p>
                         <div className="divider"></div>
                         {renderRules()}

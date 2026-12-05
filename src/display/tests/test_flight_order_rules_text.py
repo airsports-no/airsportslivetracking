@@ -4,6 +4,10 @@ scorecard. A maximum of 0 (or below) in the scorecard means that nothing caps th
 "capped at 0 points"; and the text is plain text (the flight order embeds it as a Typst string), never LaTeX.
 """
 
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
 from display.calculators.tests.test_score_message_kinds import MessageTestCase
 from display.models import Scorecard
 from display.utilities.task_information import build_navigation_task_information, build_navigation_task_rules_text
@@ -55,3 +59,27 @@ class TestFlightOrderRulesText(MessageTestCase):
 
     def test_the_degree_sign_is_written_as_it_is(self):
         self.assertIn("beyond 90° for more than", self.rules())
+
+
+class TestSubtypeLineInRulesText(SimpleTestCase):
+    def _text(self, family, subtype):
+        info = {
+            "family_display_name": family,
+            "subtype_display_name": subtype,
+            "objective": "Go.",
+            "summary": [],
+            "scoring": [],
+            "penalties": [],
+            "overrides": [],
+        }
+        with patch("display.utilities.task_information.build_navigation_task_information", return_value=info):
+            return build_navigation_task_rules_text(None)
+
+    def test_equal_names_give_one_line(self):
+        text = self._text("Poker run", "poker Run ")
+        self.assertIn("Task family: Poker run", text)
+        self.assertNotIn("Task subtype", text)
+
+    def test_different_names_keep_both_lines(self):
+        text = self._text("Precision navigation", "2.A2 Precision navigation")
+        self.assertIn("Task subtype: 2.A2 Precision navigation", text)

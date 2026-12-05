@@ -245,10 +245,10 @@ export const SCALAR_FIELD_META: Record<ScalarFieldName, FieldMeta> = {
         min: 0,
         help: 'Known circuit and unknown legs (Vh): what a hidden gate crossed once, in order and in the right direction is worth (typically 100).',
     },
-    observation_photo_penalty: { label: 'Penalty per missed observation (legacy)', kind: 'number', min: 0 },
+    observation_photo_penalty: { label: 'Penalty per missed observation (standard tasks)', kind: 'number', min: 0 },
     observation_photo_value: { label: 'Points per observation (CIMA)', kind: 'number', min: 0 },
-    observation_photo_full_tolerance_mm: { label: 'Full score within (blank: 1 mm legacy, 2 mm CIMA)', kind: 'number', unit: 'mm', min: 0 },
-    observation_photo_half_tolerance_mm: { label: 'Half score within (blank: none legacy, 5 mm CIMA)', kind: 'number', unit: 'mm', min: 0 },
+    observation_photo_full_tolerance_mm: { label: 'Full score within (blank: 1 mm standard, 2 mm CIMA)', kind: 'number', unit: 'mm', min: 0 },
+    observation_photo_half_tolerance_mm: { label: 'Half score within (blank: none standard, 5 mm CIMA)', kind: 'number', unit: 'mm', min: 0 },
 };
 
 export const GATE_FIELD_ORDER: GateFieldName[] = [
