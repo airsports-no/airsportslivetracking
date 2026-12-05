@@ -1,6 +1,7 @@
 import datetime
 
 from dateutil import parser
+from django.db import transaction
 from django.utils.module_loading import import_string
 from rest_framework import serializers
 
@@ -751,6 +752,20 @@ class ContestantTaskCompiler:
             self._rebaseline_quality()
         self._lock_if_needed(config)
         return config
+
+    def compile_keeping_declaration(self, default_payload: dict | None = None, force: bool = True) -> ContestantTaskConfiguration:
+        """
+        Compile from the declaration already saved for the contestant (read from the database, and possibly partial),
+        or from [default_payload] when there is none. Declared times made relative to the start point are calculated
+        again from the start as it is now. For anything that recompiles an existing contestant without being asked to
+        change the declaration (a read, the scheduler): compile() without a declaration replaces it by an empty one.
+        """
+        # The row stays locked from the read to the save: a declaration written or cleared meanwhile (clear_declaration,
+        # the declaration page) waits for this and is then the latest, instead of being replaced by what was read here.
+        with transaction.atomic():
+            stored = ContestantTaskConfiguration.objects.select_for_update().filter(contestant=self.contestant).first()
+            payload = stored.declaration_payload if stored and stored.declaration_payload else default_payload
+            return self.compile(declaration_payload=payload, force=force)
 
     def _rebaseline_quality(self) -> None:
         """A quality task's starting quality and theoretical maximum come from the declaration (2.A3's subset of
