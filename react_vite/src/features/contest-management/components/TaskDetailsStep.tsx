@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Select from 'react-select';
 import { selectStyles } from '../../../utils/selectStyles';
 import { fetchScorecardChoices } from '../api';
+import { canSubmitTaskDetails, resolveScorecardSelection } from '../navigationTaskFlow';
 import ScoringChoiceNote from './ScoringChoiceNote';
 import HelpIcon from '../../../components/common/HelpIcon';
 import SimulatorPolicyChoice from '../../../components/common/SimulatorPolicyChoice';
@@ -29,6 +30,8 @@ const TaskDetailsStep: React.FC<TaskDetailsStepProps> = ({ taskType, taskSubtype
         register,
         handleSubmit,
         setValue,
+        getValues,
+        clearErrors,
         watch,
         formState: { errors },
     } = useForm<NavigationTaskDetailsInput, unknown, NavigationTaskDetailsFormValues>({
@@ -57,9 +60,10 @@ const TaskDetailsStep: React.FC<TaskDetailsStepProps> = ({ taskType, taskSubtype
                 if (cancelled) return;
                 const options = scorecards.map(scorecard => ({ value: scorecard.shortcut_name, label: scorecard.name }));
                 setScorecardOptions(options);
-                if (!options.some(option => option.value === originalScorecard) && options.length > 0) {
-                    setValue('original_scorecard', options[0].value);
-                }
+                const selection = resolveScorecardSelection(options, getValues('original_scorecard'));
+                if (selection !== getValues('original_scorecard')) setValue('original_scorecard', selection);
+                // A "Choose a scorecard" left over from an earlier press must not stay next to the default
+                if (selection) clearErrors('original_scorecard');
             })
             .catch(err => {
                 if (!cancelled) setScorecardsError((err as Error).message);
@@ -191,8 +195,8 @@ const TaskDetailsStep: React.FC<TaskDetailsStepProps> = ({ taskType, taskSubtype
             </label>
 
             <div className="card-actions justify-end">
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting && <span className="loading loading-spinner"></span>}
+                <button type="submit" className="btn btn-primary" disabled={!canSubmitTaskDetails(submitting, scorecardsLoading)}>
+                    {(submitting || scorecardsLoading) && <span className="loading loading-spinner"></span>}
                     {submitLabel}
                 </button>
             </div>
