@@ -16,6 +16,8 @@ export interface TaskTemplateChoice {
 
 export interface TaskTemplateGroup {
     group: string;
+    // What to show for the group; absent in responses from a backend older than the label.
+    group_label?: string;
     templates: TaskTemplateChoice[];
 }
 

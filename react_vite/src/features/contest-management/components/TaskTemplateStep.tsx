@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import Select from 'react-select';
 import { selectStyles } from '../../../utils/selectStyles';
 import { fetchTaskTemplates } from '../api';
+import { taskGroupHeading } from '../../route-editor/taskTemplates';
 import { TaskTemplateChoice, TaskTemplateGroup } from '../types';
 
 interface TaskTemplateStepProps {
@@ -36,7 +37,7 @@ const TaskTemplateStep: React.FC<TaskTemplateStepProps> = ({ editableRouteId, va
     if (error) return <div className="alert alert-error">{error}</div>;
 
     const options: GroupedOption[] = groups.map(group => ({
-        label: group.group,
+        label: taskGroupHeading(group.group, group.group_label),
         options: group.templates.map(template => ({ value: template.value, label: template.label, template })),
     }));
 

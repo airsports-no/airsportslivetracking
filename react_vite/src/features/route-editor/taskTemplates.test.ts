@@ -1,6 +1,13 @@
-import { getVisibleTaskTemplates, getTaskTemplateById, groupTaskTypesByFamily, groupTemplates, isTaskSubtypeVisible, taskTemplateIntentKey, taskGroupLabel, TASK_TEMPLATES } from './taskTemplates';
+import { getVisibleTaskTemplates, getTaskTemplateById, groupTaskTypesByFamily, groupTemplates, isTaskSubtypeVisible, taskTemplateIntentKey, taskGroupLabel, taskGroupHeading, TASK_TEMPLATES } from './taskTemplates';
 
 describe('task templates', () => {
+  it('heads a group by the API label, else by the label of its key, never the key', () => {
+    expect(taskGroupHeading('Legacy', 'Standard')).toBe('Standard');
+    expect(taskGroupHeading('Legacy')).toBe('Standard');
+    expect(taskGroupHeading('Legacy', null)).toBe('Standard');
+    expect(taskGroupHeading('CIMA')).toBe('CIMA');
+  });
+
   it('never shows the word legacy to a user', () => {
     for (const template of TASK_TEMPLATES) {
       for (const text of [template.label, template.description, taskGroupLabel(template.group)]) {
