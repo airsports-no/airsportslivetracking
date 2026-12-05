@@ -39,6 +39,8 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
     const [data, setData] = useState<PlayingCardsResponse | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // A failed action stays until the next action starts or the modal is opened again: reloading the list does not clear it
+    const [actionError, setActionError] = useState<string | null>(null);
     const [busyCardPk, setBusyCardPk] = useState<number | null>(null);
 
     const waypointNames = contestant.compiled_effective_route_payload?.waypoint_names || [];
@@ -65,6 +67,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
     useImperativeHandle(ref, () => ({
       open: () => {
         dialogRef.current?.showModal();
+        setActionError(null);
         load();
       },
     }));
@@ -72,12 +75,13 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
     const handleRemove = async (cardPk: number) => {
       if (busyCardPk !== null || !window.confirm('Remove this card?')) return;
       setBusyCardPk(cardPk);
+      setActionError(null);
       try {
         await removePlayingCard(contestId, navigationTaskId, contestant.pk, cardPk);
         await load();
         onChanged();
       } catch (err: any) {
-        setError(err.message || 'Failed to remove card');
+        setActionError(err.message || 'Failed to remove card');
       } finally {
         setBusyCardPk(null);
       }
@@ -86,6 +90,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
     const handleAssign = async (event: React.FormEvent) => {
       event.preventDefault();
       setAssigning(true);
+      setActionError(null);
       try {
         await assignPlayingCard(contestId, navigationTaskId, contestant.pk, {
           waypoint_index: Number(waypointIndex),
@@ -94,7 +99,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
         await load();
         onChanged();
       } catch (err: any) {
-        setError(err.message || 'Failed to assign card');
+        setActionError(err.message || 'Failed to assign card');
       } finally {
         setAssigning(false);
       }
@@ -116,6 +121,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
 
           {loading && <p className="py-4 text-sm text-gray-500">Loading...</p>}
           {error && <p role="alert" className="py-4 text-error text-sm">{error}</p>}
+          {actionError && <p role="alert" className="py-4 text-error text-sm">{actionError}</p>}
 
           {data && !loading && (
             <div className="py-2">

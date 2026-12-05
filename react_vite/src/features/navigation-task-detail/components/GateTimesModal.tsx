@@ -31,6 +31,8 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
     const [data, setData] = useState<GateTimesResponse | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // A failed action stays until the next action starts or the modal is opened again: reloading the list does not clear it
+    const [actionError, setActionError] = useState<string | null>(null);
     const [busyEntryPk, setBusyEntryPk] = useState<number | null>(null);
 
     const [category, setCategory] = useState(DEFAULT_CATEGORY);
@@ -57,6 +59,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
     useImperativeHandle(ref, () => ({
       open: () => {
         dialogRef.current?.showModal();
+        setActionError(null);
         load();
       },
     }));
@@ -64,12 +67,13 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
     const handleRemoveEntry = async (entryPk: number) => {
       if (busyEntryPk !== null || !window.confirm('Remove this score log entry?')) return;
       setBusyEntryPk(entryPk);
+      setActionError(null);
       try {
         await removeScoreLogEntry(contestId, navigationTaskId, contestantId, entryPk);
         await load();
         onChanged();
       } catch (err: any) {
-        setError(err.message || 'Failed to remove score log entry');
+        setActionError(err.message || 'Failed to remove score log entry');
       } finally {
         setBusyEntryPk(null);
       }
@@ -81,6 +85,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
       const pointsValue = Number(percentageMode ? percentage : points);
       if (Number.isNaN(pointsValue) || (percentageMode && (pointsValue < 0 || pointsValue > 100))) return;
       setApplyingPenalty(true);
+      setActionError(null);
       try {
         await applyQuarantinePenalty(
           contestId,
@@ -92,7 +97,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
         await load();
         onChanged();
       } catch (err: any) {
-        setError(err.message || 'Failed to apply penalty');
+        setActionError(err.message || 'Failed to apply penalty');
       } finally {
         setApplyingPenalty(false);
       }
@@ -127,6 +132,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
 
           {loading && <p className="py-4 text-sm text-gray-500">Loading...</p>}
           {error && <p role="alert" className="py-4 text-error text-sm">{error}</p>}
+          {actionError && <p role="alert" className="py-4 text-error text-sm">{actionError}</p>}
 
           {data && !loading && (
             <div className="py-2">
