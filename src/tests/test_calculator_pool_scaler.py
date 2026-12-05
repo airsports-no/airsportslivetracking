@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import redis
+from django.db import OperationalError
 
 import calculator_pool_scaler
 from calculator_pool_scaler import _reconcile_once, desired_replicas, wake_pool_if_cold
@@ -219,3 +220,82 @@ class TestReconcileOnceIndependentFloor:
         # target above zero - a bare count_running(scheduled_pks=[]) would always be 0 here.
         mock_patch.assert_called_once()
         assert mock_patch.call_args.args[-1] >= 1
+
+
+class TestRunForeverDatabaseConnections:
+    """
+    PYTHON-DJANGO-5: the loop runs outside the request cycle, so Django never closed a dropped database
+    connection for it and every poll failed on the same dead connection until the pod restarted.
+    """
+
+    class StopLoop(Exception):
+        pass
+
+    def _run(self, iterations):
+        # time.sleep runs once per iteration; the Nth call ends the loop.
+        with patch("calculator_pool_scaler.time.sleep", side_effect=[None] * (iterations - 1) + [self.StopLoop]):
+            with pytest.raises(self.StopLoop):
+                calculator_pool_scaler.run_forever()
+
+    @patch("calculator_pool_scaler.scaling_enabled", return_value=True)
+    @patch("calculator_pool_scaler._build_apps_api", return_value=object())
+    @patch("calculator_pool_scaler.redis.Redis")
+    @patch("calculator_pool_scaler._reconcile_once")
+    @patch("calculator_pool_scaler.connections")
+    @patch("calculator_pool_scaler.close_old_connections")
+    def test_old_connections_are_closed_before_every_reconcile(
+        self, mock_close_old, mock_connections, mock_reconcile, mock_redis, mock_build_api, mock_enabled
+    ):
+        calls = []
+        mock_close_old.side_effect = lambda: calls.append("close_old")
+        mock_reconcile.side_effect = lambda *a, **k: calls.append("reconcile")
+
+        self._run(3)
+
+        assert calls == ["close_old", "reconcile"] * 3
+        mock_connections.close_all.assert_not_called()
+
+    @patch("calculator_pool_scaler.scaling_enabled", return_value=True)
+    @patch("calculator_pool_scaler._build_apps_api", return_value=object())
+    @patch("calculator_pool_scaler.redis.Redis")
+    @patch("calculator_pool_scaler._reconcile_once")
+    @patch("calculator_pool_scaler.connections")
+    @patch("calculator_pool_scaler.close_old_connections")
+    @patch("calculator_pool_scaler.logger")
+    def test_dropped_connection_costs_one_warned_poll_and_the_next_one_succeeds(
+        self, mock_logger, mock_close_old, mock_connections, mock_reconcile, mock_redis, mock_build_api, mock_enabled
+    ):
+        calls = []
+        mock_close_old.side_effect = lambda: calls.append("close_old")
+        mock_connections.close_all.side_effect = lambda: calls.append("close_all")
+        outcomes = [OperationalError(2006, "Server has gone away"), None, None]
+
+        def reconcile(*args, **kwargs):
+            calls.append("reconcile")
+            outcome = outcomes.pop(0)
+            if outcome is not None:
+                raise outcome
+
+        mock_reconcile.side_effect = reconcile
+
+        self._run(3)
+
+        assert calls == ["close_old", "reconcile", "close_all", "close_old", "reconcile", "close_old", "reconcile"]
+        # One failed poll is below RECONCILE_FAILURE_ERROR_THRESHOLD: a warning, no error/Sentry event.
+        assert mock_logger.warning.call_count == 1
+        mock_logger.exception.assert_not_called()
+        mock_logger.error.assert_not_called()
+
+    @patch("calculator_pool_scaler.connections")
+    @patch("calculator_pool_scaler.close_old_connections")
+    @patch("calculator_pool_scaler._reconcile_once", side_effect=OperationalError(2006, "Server has gone away"))
+    def test_iteration_never_raises_even_if_connection_cleanup_itself_fails(
+        self, mock_reconcile, mock_close_old, mock_connections
+    ):
+        mock_close_old.side_effect = RuntimeError("cleanup broke")
+        mock_connections.close_all.side_effect = RuntimeError("close broke")
+
+        failures = calculator_pool_scaler._run_iteration(None, None, None, {}, 0)
+
+        assert failures == 1
+        mock_connections.close_all.assert_called_once()
