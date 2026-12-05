@@ -42,21 +42,30 @@ def _seed_cima_runtime_defaults():
         card.save()
 
 
+# Every builder of a default scorecard, in the order they are refreshed. A builder finds its scorecard by its key (the
+# shortcut name) with upsert_default_scorecard, so a scorecard that happens to have its display name cannot stop the
+# refresh. A new builder is added here (test_default_scorecard_upsert fails when a module has one that is missing).
+DEFAULT_SCORECARD_BUILDERS = (
+    default_scorecard_fai_precision_2020.get_default_scorecard,
+    default_scorecard_fai_precision_2020_without_procedure_turn.get_default_scorecard,
+    default_scorecard_fai_air_rally_2020.get_default_scorecard,
+    default_scorecard_fai_anr_2017.get_default_scorecard,
+    default_scorecard_fai_anr_2022.get_default_scorecard,
+    default_scorecard_nlf_precision_2020.get_default_scorecard,
+    default_scorecard_poker_run.get_default_scorecard,
+    default_scorecard_landing.get_default_scorecard,
+    default_scorecard_airsports.get_default_scorecard,
+    default_scorecard_airsports_2025.get_default_scorecard,
+    default_scorecard_airsports_2025.get_airsport_challenge_scorecard,
+    default_scorecard_airsport_challenge.get_default_scorecard,
+    default_scorecard_nordic_asr.get_default_scorecard,
+    default_scorecard_cima_precision.get_default_scorecard,
+    default_scorecard_cima_anr.get_default_scorecard,
+    default_scorecard_cima_duration.get_default_scorecard,
+)
+
+
 def create_scorecards():
-    default_scorecard_fai_precision_2020.get_default_scorecard()
-    default_scorecard_fai_precision_2020_without_procedure_turn.get_default_scorecard()
-    default_scorecard_fai_air_rally_2020.get_default_scorecard()
-    default_scorecard_fai_anr_2017.get_default_scorecard()
-    default_scorecard_fai_anr_2022.get_default_scorecard()
-    default_scorecard_nlf_precision_2020.get_default_scorecard()
-    default_scorecard_poker_run.get_default_scorecard()
-    default_scorecard_landing.get_default_scorecard()
-    default_scorecard_airsports.get_default_scorecard()
-    default_scorecard_airsports_2025.get_default_scorecard()
-    default_scorecard_airsports_2025.get_airsport_challenge_scorecard()
-    default_scorecard_airsport_challenge.get_default_scorecard()
-    default_scorecard_nordic_asr.get_default_scorecard()
-    default_scorecard_cima_precision.get_default_scorecard()
-    default_scorecard_cima_anr.get_default_scorecard()
-    default_scorecard_cima_duration.get_default_scorecard()
+    for builder in DEFAULT_SCORECARD_BUILDERS:
+        builder()
     _seed_cima_runtime_defaults()

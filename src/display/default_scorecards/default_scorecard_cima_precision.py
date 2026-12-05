@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     TAKEOFF_GATE,
@@ -82,9 +82,9 @@ def get_default_scorecard():
         FINISHPOINT: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="CIMA Precision 2026",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "CIMA Precision 2026",
+        {
             "shortcut_name": "CIMA Precision",
             "valid_from": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
             # CIMA scores are points out of 1000 (P = 1000 * Q / Qmax), so the highest wins

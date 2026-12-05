@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import LANDING_GATE, DUMMY, UNKNOWN_LEG
 from display.utilities.task_types import LANDING
 
@@ -24,9 +24,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="Landing",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "Landing",
+        {
             "shortcut_name": "Landing",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",

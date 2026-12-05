@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     TAKEOFF_GATE,
@@ -98,9 +98,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="FAI Air Rally 2020",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "FAI Air Rally 2020",
+        {
             "shortcut_name": "FAI Air Rally",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",

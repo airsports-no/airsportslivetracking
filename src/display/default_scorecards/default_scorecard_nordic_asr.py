@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     TAKEOFF_GATE,
@@ -97,9 +97,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="Nordic Air Sports Race",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "Nordic Air Sports Race",
+        {
             "shortcut_name": "Nordic Air Sports Race",
             "valid_from": datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",
@@ -135,6 +135,7 @@ def get_default_scorecard():
                 ["Initial score", "initial_score"],
             ],
         },
+        old_names=("nordicasr",),
     )
     # Phase 2e of the scorecard-system review roadmap: gates are built as plain dicts and
     # written straight into config["gates"] - no more per-gate GateScore rows or the

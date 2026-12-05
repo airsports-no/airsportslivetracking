@@ -168,6 +168,7 @@ def get_default_scorecard():
                 ["Initial score", "initial_score"],
             ],
         },
+        old_names=(OLD_NAME, "Airsports Challenge 2023", "AirSport Challenge 2023"),
     )
     # Phase 2e of the scorecard-system review roadmap: gates are built as plain dicts and
     # written straight into config["gates"] - no more per-gate GateScore rows or the

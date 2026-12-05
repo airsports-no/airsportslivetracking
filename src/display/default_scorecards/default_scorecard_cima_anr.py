@@ -2,7 +2,7 @@ import copy
 import datetime
 
 from display.default_scorecards import default_scorecard_fai_anr_2022
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
 from display.utilities.gate_definitions import FINISHPOINT, STARTINGPOINT, TAKEOFF_GATE
 
 # 2.A8 (Annex 4): plus or minus one second at SP and FP is free, then 3 points per full second, at most 200, and 200 for
@@ -32,9 +32,9 @@ def get_default_scorecard():
     one second of grace at SP and FP, 100 points for taking off outside the given time, and no maximum on the points
     lost for backtracking or circling (200 each).
     """
-    scorecard, created = Scorecard.objects.update_or_create(
-        name="CIMA ANR 2026",
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        "CIMA ANR 2026",
+        {
             **default_scorecard_fai_anr_2022.get_scorecard_defaults(),
             "shortcut_name": "CIMA ANR",
             "valid_from": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
