@@ -285,6 +285,11 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   time or a landing outside the area (2.B3), gates left out (poker run). The `deviations` of each contestant in the JSON say what
   was done. The landing task has no errors to choose. Where scores are relative (everything but the precision tasks) the
   best pilot has 1000 and the others follow.
+- **A flight that leaves the corridor.** `--recipe wide` makes the first pilot perfect and every other pilot fly to the side of one gate
+  (`--wide-gate "WP 3"`, the name the route's gate has; `--wide-metres 600`, 700 by default): outside the corridor of an ANR task, or of
+  an Air Sports Race or Challenge task where that gate is narrow, inside it where the gate is wide enough. Without `--wide-gate` the seed
+  chooses one of the gates between the first and the last. `--wide-gate` and `--wide-metres` only apply to the gate-timed task types; the other
+  families give the later pilots their worst error instead.
 
 **Video clips** (`showClip`, a file of `public/media/`: a phone recording cut with `app/cut-clip.mjs`, which can cut several recordings into one file)
 

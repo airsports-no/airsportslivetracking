@@ -103,7 +103,20 @@ FIRST_TAKE_OFF_MINUTES_AFTER_TASK_START = 15
 RECIPE_CLEAN = "clean"
 RECIPE_TYPICAL = "typical"
 RECIPE_MIXED = "mixed"
-RECIPES = (RECIPE_CLEAN, RECIPE_TYPICAL, RECIPE_MIXED)
+# The first pilot flies perfectly and every other pilot flies wide of one gate (a lateral offset, by default 700 m, on a gate of the
+# route chosen by the seed or by `wide_gate`): for a corridor, a flight that leaves it where the corridor is narrow
+RECIPE_WIDE = "wide"
+RECIPES = (RECIPE_CLEAN, RECIPE_TYPICAL, RECIPE_MIXED, RECIPE_WIDE)
+DEFAULT_WIDE_METRES = 700.0
+
+
+def recipe_role(recipe: str, index: int) -> str:
+    """The role the pilot number [index] (from 0) flies under a recipe other than the mixed one."""
+    if recipe == RECIPE_CLEAN:
+        return ROLE_CLEAN
+    if recipe == RECIPE_WIDE:
+        return ROLE_CLEAN if index == 0 else ROLE_WIDE_TURN
+    return ROLE_TYPICAL
 
 PILOT_EMAIL = "tutorial-pilot-{owner}-{task}-{number:02d}@" + EMAIL_DOMAIN
 PILOT_REGISTRATION = "LN-TP{owner}-{task}-{number}"
@@ -383,10 +396,11 @@ def _fly_family(contestant, plan: Plan, seed: int, family: str, clean_seen: int)
     raise SyntheticFlightError(str(last_error))
 
 
-def make_flight(recipe_roles: dict[int, str]):
+def make_flight(recipe_roles: dict[int, str], wide_gate: Optional[str] = None, wide_metres: float = DEFAULT_WIDE_METRES):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
     gates the route has (not the demonstration route's), by the family of the task type (see the module text).
-    [recipe_roles]: the role each contestant number flies."""
+    [recipe_roles]: the role each contestant number flies. [wide_gate]: the gate a wide turn is flown at (the seed chooses one of the
+    gates between the first and the last otherwise), [wide_metres]: how far to the side of it."""
 
     first_clean = min((number for number, role in recipe_roles.items() if role == ROLE_CLEAN), default=None)
 
@@ -401,7 +415,8 @@ def make_flight(recipe_roles: dict[int, str]):
         deviations: list[Deviation] = []
         # SP is not the pilot's to be early at, and the last gate ends the flight: errors go on the gates between
         inner = names[1:-1]
-        if len(names) >= 4:
+        # A gate asked for is flown wide of even on a route with few timed gates (an ANR corridor has only SP and FP)
+        if len(names) >= 4 or (wide_gate and plan.role == ROLE_WIDE_TURN):
             rng = random.Random(seed * 1000 + number)
             deviations = role_deviations(
                 rng,
@@ -409,7 +424,8 @@ def make_flight(recipe_roles: dict[int, str]):
                 clean_seen=clean_seen,
                 timed=names[1:],
                 miss_candidates=inner,
-                wide_candidates=inner,
+                wide_candidates=[wide_gate] if wide_gate else inner,
+                wide_metres=wide_metres,
             )
         # What the route cannot take (a time offset that does not fit between the neighbouring gates, a leg that is too short)
         # costs this pilot the errors, not the whole command: first the same gates a few seconds off, then none
@@ -450,6 +466,8 @@ def fly_existing_contestant(
     seed: int,
     recipe: str,
     now: Optional[datetime.datetime] = None,
+    wide_gate: Optional[str] = None,
+    wide_metres: float = DEFAULT_WIDE_METRES,
 ) -> FlightsResult:
     """A generated, scored flight for the contestant [contestant_id] of [task] at the contestant's own times (see the module text).
     Replaces the contestant's track and score. Raises FlightsError, before anything is changed, when the contestant is not in the
@@ -462,12 +480,12 @@ def fly_existing_contestant(
     result = FlightsResult(owner=owner.email, task=task, recipe=recipe)
     plan = make_plans(1, seed)[0]
     if recipe != RECIPE_MIXED:
-        plan.role = ROLE_CLEAN if recipe == RECIPE_CLEAN else ROLE_TYPICAL
+        plan.role = recipe_role(recipe, 1 if recipe == RECIPE_WIDE else 0)
     plan.air_speed = float(contestant.air_speed)
     plan.seconds_after_first = 0
     plan.deviations = []
     result.flight_day = contestant.takeoff_time.astimezone(ZoneInfo(seed_module.TIME_ZONE)).date()
-    fly = make_flight({contestant.contestant_number: plan.role})
+    fly = make_flight({contestant.contestant_number: plan.role}, wide_gate, wide_metres)
 
     def fly_checked(contestant_to_fly, plan_of_flight, flight_seed):
         flight = fly(contestant_to_fly, plan_of_flight, flight_seed)
@@ -499,6 +517,8 @@ def add_flights(
     remove_only: bool = False,
     spacing: Optional[tuple[int, int]] = None,
     contestant_id: Optional[int] = None,
+    wide_gate: Optional[str] = None,
+    wide_metres: float = DEFAULT_WIDE_METRES,
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
@@ -517,7 +537,9 @@ def add_flights(
     if contestant_id is not None:
         if remove_only or spacing is not None or flights != DEFAULT_FLIGHTS:
             raise FlightsError("--contestant flies that one contestant: it cannot be combined with --flights, --spacing-seconds or --remove.")
-        return fly_existing_contestant(owner, task, contestant_id, seed=seed, recipe=recipe)
+        return fly_existing_contestant(
+            owner, task, contestant_id, seed=seed, recipe=recipe, wide_gate=wide_gate, wide_metres=wide_metres
+        )
     result = FlightsResult(owner=owner.email, task=task, recipe=recipe)
     with seeding_environment():
         orphans = _remove_orphans(owner)
@@ -531,8 +553,8 @@ def add_flights(
             return result
         plans = make_plans(flights, seed, spacing)
         if recipe != RECIPE_MIXED:
-            for plan in plans:
-                plan.role = ROLE_CLEAN if recipe == RECIPE_CLEAN else ROLE_TYPICAL
+            for index, plan in enumerate(plans):
+                plan.role = recipe_role(recipe, index)
         take_off, moved = first_take_off(task, plans)
         result.flight_day = take_off.date()
         if moved:
@@ -555,7 +577,7 @@ def add_flights(
                     first_number=first_number,
                 )
             roles = {contestant.contestant_number: plan.role for contestant, plan, _ in contestants}
-            result.flights, result.scoring_seconds = fly_and_score(contestants, seed, make_flight(roles))
+            result.flights, result.scoring_seconds = fly_and_score(contestants, seed, make_flight(roles, wide_gate, wide_metres))
         except SyntheticFlightError as error:
             remove_flights(owner, task)
             raise FlightsError(f"No flight could be made for the task {task.name!r}: {error}") from error

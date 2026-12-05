@@ -278,6 +278,19 @@ class TutorialFlights(TransactionTestCase):
         self.assertEqual(clean["contestants"][0]["deviations"], [])
         self.assertEqual(own_persons().count(), 1)
 
+    def test_the_wide_recipe_gives_the_first_pilot_a_perfect_flight_and_the_others_a_wide_turn_at_the_gate_asked_for(self):
+        simulated = build_task(precision_route_geojson(legs=LEGS), name="Wide task")
+        self.manage(simulated)
+        flights = run_json(simulated.navigation_task, recipe="wide", wide_gate="TP2", wide_metres=450.0)
+        self.assertEqual(flights["recipe"], "wide")
+        self.assertEqual([item["role"] for item in flights["contestants"]], ["clean", "wide turn"])
+        self.assertEqual(flights["contestants"][0]["deviations"], [])
+        wide = " ".join(flights["contestants"][1]["deviations"])
+        self.assertIn("TP2", wide)
+        self.assertIn("450", wide)
+        for item in flights["contestants"]:
+            self.assertTrue(ContestantTrack.objects.get(contestant_id=item["id"]).calculator_finished)
+
     def test_the_plain_report_says_what_was_made(self):
         simulated = build_task(precision_route_geojson(legs=LEGS), name="Report task")
         self.manage(simulated)

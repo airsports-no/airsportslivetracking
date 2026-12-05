@@ -600,6 +600,7 @@ def role_deviations(
     timed: Sequence[str] = TIMED_GATES,
     miss_candidates: Sequence[str] = HIDDEN_GATE_NAMES + ("TP2", "TP5"),
     wide_candidates: Sequence[str] = ("TP3", "TP4"),
+    wide_metres: float = 700.0,
 ) -> list[Deviation]:
     """The errors of one flight of [role] (the recipe of make_plans), on the gates of [timed] (the names of the gates of the
     route; the defaults are those of the demonstration route). [clean_seen]: how many clean flights came before this one."""
@@ -611,7 +612,7 @@ def role_deviations(
         gate = rng.choice(miss_candidates)
         return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [MissGate(gate)]
     gate = rng.choice(wide_candidates)
-    return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [LateralOffset(gate, 700.0)]
+    return _time_offsets(rng, 2, 2, 5, avoid=(gate,), timed=timed) + [LateralOffset(gate, wide_metres)]
 
 
 def make_plans(

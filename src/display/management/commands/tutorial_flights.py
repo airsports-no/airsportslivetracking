@@ -20,7 +20,9 @@ day before when that is too late for the flights to be over).
 Running it again for the same task replaces the pilots it made for that task and nothing else. --remove only removes them. The
 persons of deleted tasks that it made earlier are removed too. See display/services/tutorial_flights.py for how it recognises its own.
 
-Recipes (--recipe): clean (no errors, or a second or two), typical (timing errors of 3 to 9 seconds at three or four gates),
+Recipes (--recipe): wide (the first pilot is perfect and every other one flies --wide-metres, 700 by default, to the side of one gate,
+--wide-gate or one the seed chooses: for a corridor, a flight that leaves it where it is narrow; gate-timed task types),
+clean (no errors, or a second or two), typical (timing errors of 3 to 9 seconds at three or four gates),
 mixed (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the rest typical).
 --spacing-seconds MIN[-MAX] sets the seconds between take-offs (default 3, 4 or 5 minutes; at least 5: closer and the aircraft lie on
 top of each other on the map). The errors depend on the task type: late or early at gates, a missed gate or a declared point not
@@ -74,6 +76,18 @@ class Command(BaseCommand):
             metavar="ID",
             help="Fly this existing contestant of the task (at its own times, which must be in the past) instead of adding pilots.",
         )
+        parser.add_argument(
+            "--wide-gate",
+            metavar="GATE",
+            help="With --recipe wide: the name of the gate the wide pilots fly to the side of (as the route names it, e.g. 'WP 4'). "
+            "Default: one of the gates between the first and the last, chosen by the seed.",
+        )
+        parser.add_argument(
+            "--wide-metres",
+            type=float,
+            default=tutorial_flights.DEFAULT_WIDE_METRES,
+            help="With --recipe wide: how many metres to the side of the gate (default %(default)s).",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -95,6 +109,8 @@ class Command(BaseCommand):
                 remove_only=options["remove"],
                 spacing=spacing,
                 contestant_id=options["contestant"],
+                wide_gate=options["wide_gate"],
+                wide_metres=options["wide_metres"],
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error

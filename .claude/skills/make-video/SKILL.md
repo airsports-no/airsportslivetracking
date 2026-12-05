@@ -41,6 +41,9 @@ is the method and the things the README cannot tell you.
   (Register my team on the contest, then Quick Add on the task with a start time earlier today), `tutorial_flights
   --owner ... --task ... --contestant <id> --json`, run hidden, gives that entry a generated, scored flight at its own
   times. It refuses a flight that is not over yet.
+- **A flight that leaves the line.** `tutorial_flights --recipe wide --wide-gate "<gate>" --wide-metres N` makes the
+  first pilot perfect and the others fly that far to the side of the gate: it shows a corridor being left, or not left
+  where the gate is wide.
 - **Replay** of flown flights on the live map: the `replay_path` (`?mode=playback&autoplay=true`), with `&speed=12`.
 
 If a contest or an account is missing, run the two commands above (and `tutorial_account`) rather than making data by
@@ -195,6 +198,9 @@ clip (`clip own-flight` is the flight from pre-flight check to stop), so the pho
 when it is delivered. The route list shows every route of the tutorial account, other videos' leftovers too: fill its
 search box in a hidden start. To change one sentence after recording, give the step a `text` in the timing file and
 render with `--no-record`.
+
+Start `npm run review` only after `make` has finished: it reads the render's subtitles, and a review started during
+a render compares against the old text. Do not start a recording close to midnight when the script uses `day(0)`.
 
 **Hide a page load** by highlighting the button in the tied line, then `startHidden()`, the click, a wait for the next
 page, `endHidden()`. A `startHidden()` after the click still shows the white page. Before 08:00, use yesterday for an
