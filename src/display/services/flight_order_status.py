@@ -78,6 +78,13 @@ def read_flight_order_state(contestant_pk: int) -> Optional[dict]:
     return marker if isinstance(marker, dict) else None
 
 
+def clear_mail_not_sent(contestant_pk: int) -> None:
+    """The e-mail with the flight order was sent after all (an organiser sent it again): the pilot's note that it was not goes."""
+    marker = read_flight_order_state(contestant_pk)
+    if marker and marker["state"] == MARKER_DONE and marker.get("reason") == REASON_MAIL_NOT_SENT:
+        record_flight_order_state(contestant_pk, MARKER_DONE)
+
+
 def last_generation_failed(contestant_pk: int) -> bool:
     marker = read_flight_order_state(contestant_pk)
     return bool(marker and marker.get("state") == MARKER_FAILED)
@@ -115,7 +122,8 @@ def flight_order_status(contestant: Contestant, user=None, role_cache: Optional[
     state is one of:
     waiting_for_declaration: the task needs a declaration and it is not complete, the flight order shows the declared route
     being_made: it is queued or being generated
-    ready: [path] is the download page, [created_at] when it was made, [reason] that the e-mail with it could not be sent (else null)
+    ready: [path] is the download page, [created_at] when it was made, [reason] that the e-mail with it could not be sent (else null), [mail_pending] true while the task that made it is
+    still at work (sending the e-mail): the download is offered, and the page asks again until it is false
     failed: [reason] says it in words for the pilot
     not_available: the system does not make it for this flight (an organiser makes those) or it is gone
     A flight order that exists is "ready" whatever else is true: it is the one the organiser made or the last good one, and a
@@ -125,15 +133,21 @@ def flight_order_status(contestant: Contestant, user=None, role_cache: Optional[
         return None
     declaration = declaration_status(contestant, user, role_cache=role_cache)
 
-    def result(state, path=None, created_at=None, reason=None):
-        return {"state": state, "path": path, "created_at": created_at, "reason": reason}
+    def result(state, path=None, created_at=None, reason=None, mail_pending=False):
+        return {"state": state, "path": path, "created_at": created_at, "reason": reason, "mail_pending": mail_pending}
 
     link = _newest_link(contestant)
     if link is not None:
         # A flight order whose e-mail failed is still ready; the marker says so, for the pilot who waits for the e-mail
         marker = read_flight_order_state(contestant.pk) if makes_flight_orders_for_pilot(contestant) else None
         reason = marker.get("reason") if marker and marker["state"] == MARKER_DONE else None
-        return result(READY, f"/display/maplink/{link.pk}/", link.created_at.isoformat(), reason)
+        # The task is still at work (the flight order exists before its e-mail has gone): the page keeps asking until it is done
+        pending = bool(
+            marker
+            and marker["state"] == MARKER_RUNNING
+            and _utcnow() - datetime.datetime.fromisoformat(marker["at"]) <= STALE_AFTER
+        )
+        return result(READY, f"/display/maplink/{link.pk}/", link.created_at.isoformat(), reason, pending)
     if not makes_flight_orders_for_pilot(contestant):
         return result(NOT_AVAILABLE)
     if declaration["need"] != DECLARATION_NOT_NEEDED and _declaration_blocks_flight_order(declaration):

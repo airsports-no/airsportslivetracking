@@ -36,6 +36,11 @@ describe('the flight order panel', () => {
         expect(out).toContain('target="_blank"');
         expect(out).toContain('min-h-11');
     });
+    it('says that the e-mail is being sent while it is, with the download already there', () => {
+        const out = html(status('ready', { path: '/display/maplink/abc/', mail_pending: true }));
+        expect(out).toContain('Download flight order');
+        expect(out).toContain('being sent');
+    });
     it('says when the e-mail with a ready flight order could not be sent', () => {
         const out = html(status('ready', { path: '/display/maplink/abc/', reason: 'The e-mail with the flight order could not be sent. Download it here.' }));
         expect(out).toContain('Download flight order');

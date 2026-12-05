@@ -23,6 +23,8 @@ export interface FlightOrderStatus {
     created_at: string | null;
     /** Only when failed: in words for the pilot */
     reason: string | null;
+    /** True while the e-mail with a ready flight order is still being sent: the download is offered, keep asking */
+    mail_pending?: boolean;
 }
 
 /** What to ask for; names only. Which keys are present says what is asked (see ContestantTaskCompilerStrategy.declaration_form). */

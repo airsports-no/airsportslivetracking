@@ -48,6 +48,7 @@ const FlightOrderPanel: React.FC<FlightOrderPanelProps> = ({ status, compact = f
                     <CheckCircle2 size={18} className="text-success shrink-0" aria-hidden="true" />
                     <span>Your flight order is ready{made ? ` (made ${made})` : ''}.</span>
                 </p>
+                {status.mail_pending && !status.reason && <p className="text-sm opacity-80 mt-1">The e-mail with it is being sent.</p>}
                 {status.reason && <p className="text-sm opacity-80 mt-1">{status.reason}</p>}
                 <a
                     href={status.path}

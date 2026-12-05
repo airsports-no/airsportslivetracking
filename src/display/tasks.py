@@ -454,6 +454,9 @@ def notify_flight_order(contestant_pk: int, email: str, first_name: str):
                     f"No flight order has been generated yet for contestant {contestant_pk}"
                 )
             mail_link.send_email(email, first_name)
+            from display.services.flight_order_status import clear_mail_not_sent
+
+            clear_mail_not_sent(contestant_pk)
         except Exception as e:
             append_cache_dict(
                 f"transmit_failed_flight_orders_map_{contestant.navigation_task.pk}", contestant.pk, str(e)

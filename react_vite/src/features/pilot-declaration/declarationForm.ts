@@ -284,4 +284,4 @@ export const hadDeclaration = (status: Pick<DeclarationStatus, 'need' | 'state'>
 export const needsDeclarationStep = (need: DeclarationNeed | undefined | null): boolean => need === 'required' || need === 'optional';
 
 /** Whether the page asks the server again: only while the flight order is being made */
-export const shouldPoll = (status: FlightOrderStatus | null | undefined): boolean => status?.state === 'being_made';
+export const shouldPoll = (status: FlightOrderStatus | null | undefined): boolean => status?.state === 'being_made' || (status?.state === 'ready' && status.mail_pending === true);

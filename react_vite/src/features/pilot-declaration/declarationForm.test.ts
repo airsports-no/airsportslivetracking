@@ -221,6 +221,12 @@ describe('polling', () => {
         for (const state of ['ready', 'failed', 'waiting_for_declaration', 'not_available']) expect(shouldPoll(status(state))).toBe(false);
         expect(shouldPoll(null)).toBe(false);
     });
+    it('goes on while the e-mail of a ready flight order is being sent', () => {
+        const ready = { state: 'ready' as const, path: '/display/maplink/1/', created_at: null, reason: null };
+        expect(shouldPoll({ ...ready, mail_pending: true })).toBe(true);
+        expect(shouldPoll({ ...ready, mail_pending: false })).toBe(false);
+        expect(shouldPoll(ready)).toBe(false);
+    });
 });
 
 describe('a flight that had a declaration', () => {
