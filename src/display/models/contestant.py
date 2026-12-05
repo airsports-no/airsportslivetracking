@@ -43,7 +43,7 @@ from display.utilities.simulator_policy import (
     policy_allows,
 )
 from display.utilities.track_merger import merge_tracks
-from display.utilities.task_information import build_navigation_task_rules_latex
+from display.utilities.task_information import build_navigation_task_rules_text
 from display.utilities.tracking_definitions import (
     TRACKING_PILOT_AND_COPILOT,
     TRACKING_DEVICES,
@@ -453,7 +453,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         Returns a long formatted string that describes the rules for this specific contestant in the navigation task.
         :return:
         """
-        return build_navigation_task_rules_latex(self.navigation_task)
+        return build_navigation_task_rules_text(self.navigation_task)
 
     def __str__(self):
         return "{} - {}".format(self.contestant_number, self.team)

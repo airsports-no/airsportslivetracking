@@ -576,24 +576,8 @@ def build_navigation_task_information(navigation_task) -> dict[str, Any]:
     return info
 
 
-def _escape_latex(text: str) -> str:
-    replacements = {
-        "\\": r"\textbackslash{}",
-        "&": r"\&",
-        "%": r"\%",
-        "$": r"\$",
-        "#": r"\#",
-        "_": r"\_",
-        "{": r"\{",
-        "}": r"\}",
-        "~": r"\textasciitilde{}",
-        "^": r"\textasciicircum{}",
-        "°": r"$^{\circ}$",
-    }
-    return "".join(replacements.get(char, char) for char in text)
-
-
-def build_navigation_task_rules_latex(navigation_task) -> str:
+def build_navigation_task_rules_text(navigation_task) -> str:
+    """Plain text (paragraphs separated by blank lines) for the flight order, which embeds it as a Typst string."""
     info = build_navigation_task_information(navigation_task)
     paragraphs = [
         f"Task family: {info['family_display_name']}",
@@ -608,4 +592,4 @@ def build_navigation_task_rules_latex(navigation_task) -> str:
         paragraphs.append("Penalties: " + " ".join(info["penalties"]))
     if info["overrides"]:
         paragraphs.append("Current task-specific values: " + " ".join(info["overrides"]))
-    return "\n\n".join(_escape_latex(paragraph) for paragraph in paragraphs)
+    return "\n\n".join(paragraphs)
