@@ -752,6 +752,17 @@ class ContestantTaskCompiler:
         self._lock_if_needed(config)
         return config
 
+    def compile_keeping_declaration(self, default_payload: dict | None = None, force: bool = True) -> ContestantTaskConfiguration:
+        """
+        Compile from the declaration already saved for the contestant (read from the database, and possibly partial),
+        or from [default_payload] when there is none. Declared times made relative to the start point are calculated
+        again from the start as it is now. For anything that recompiles an existing contestant without being asked to
+        change the declaration (a read, the scheduler): compile() without a declaration replaces it by an empty one.
+        """
+        stored = ContestantTaskConfiguration.objects.filter(contestant=self.contestant).first()
+        payload = stored.declaration_payload if stored and stored.declaration_payload else default_payload
+        return self.compile(declaration_payload=payload, force=force)
+
     def _rebaseline_quality(self) -> None:
         """A quality task's starting quality and theoretical maximum come from the declaration (2.A3's subset of
         points, 2.A6's targets), and were built once at the start of the flight: build them again from this one."""

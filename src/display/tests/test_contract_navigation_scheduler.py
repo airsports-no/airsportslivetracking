@@ -12,6 +12,7 @@ from display.default_scorecards.create_scorecards import create_scorecards
 from display.models import (
     Aeroplane,
     Contest,
+    ContestantTaskConfiguration,
     ContestTeam,
     Contestant,
     Crew,
@@ -21,6 +22,7 @@ from display.models import (
     Scorecard,
     Team,
 )
+from display.services.contestant_task_compiler import ContestantTaskCompiler
 from display.utilities.task_types import CONTRACT_NAVIGATION_TIME_CONTROLS
 from utilities.mock_utilities import TraccarMock
 
@@ -160,6 +162,49 @@ class TestContractNavigationScheduler(TestCase):
             existing.contestanttaskconfiguration.declaration_payload,
             {"declared_sequence": ["B", "MP", "D", "FP"], "declared_t_seconds": 600},
         )
+
+    @patch("display.contestant_scheduling.schedule_contestants.calculate_and_get_relative_gate_times")
+    @patch("display.contestant_scheduling.schedule_contestants.Solver")
+    def test_rescheduling_keeps_the_saved_partial_declaration_of_a_contestant(self, mock_solver, mock_gate_times, *_args):
+        first_takeoff_time = datetime.datetime(2026, 8, 1, 10, 0, tzinfo=datetime.timezone.utc)
+        existing = Contestant.objects.create(
+            navigation_task=self.navigation_task,
+            team=self.contest_team.team,
+            contestant_number=1,
+            takeoff_time=first_takeoff_time + datetime.timedelta(minutes=1),
+            tracker_start_time=first_takeoff_time - datetime.timedelta(minutes=9),
+            finished_by_time=first_takeoff_time + datetime.timedelta(hours=1),
+            air_speed=70,
+            minutes_to_starting_point=5,
+            wind_speed=0,
+            wind_direction=0,
+        )
+        # Partial: the period T is missing, so the declaration is not valid and the contestant is not locked
+        declaration = {"declared_sequence": ["MP", "FP"]}
+        ContestantTaskCompiler(existing).compile(declaration_payload=declaration, force=True)
+        self.assertFalse(existing.contestanttaskconfiguration.is_valid)
+        mock_gate_times.return_value = [("SP", datetime.timedelta()), ("FP", datetime.timedelta(minutes=30))]
+        mock_solver.return_value.optimisation_messages = []
+        mock_solver.return_value.schedule_teams.return_value = [
+            SimpleNamespace(pk=self.contest_team.pk, start_time=first_takeoff_time, flight_time=30, frozen=False)
+        ]
+
+        success, _messages = schedule_and_create_contestants(
+            navigation_task=self.navigation_task,
+            contest_teams_pks=[self.contest_team.pk],
+            first_takeoff_time=first_takeoff_time,
+            tracker_leadtime_minutes=15,
+            aircraft_switch_time_minutes=30,
+            tracker_switch_time=15,
+            minimum_start_interval=5,
+            minimum_finish_interval=2,
+            crew_switch_time=15,
+            optimise=False,
+        )
+
+        self.assertTrue(success)
+        configuration = ContestantTaskConfiguration.objects.get(contestant__navigation_task=self.navigation_task)
+        self.assertEqual(declaration, configuration.declaration_payload)
 
     def test_build_default_declaration_payload_always_returns_empty(self, *_args):
         # Scheduler-created contestants requiring a contract-navigation declaration start

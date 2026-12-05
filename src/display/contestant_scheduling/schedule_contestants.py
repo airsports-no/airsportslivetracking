@@ -108,9 +108,8 @@ def schedule_and_create_contestants_landing_task(
             contestant.finished_by_time = navigation_task.finish_time
             contestant.tracker_start_time = navigation_task.start_time
             contestant.save()
-            ContestantTaskCompiler(contestant).compile(
-                declaration_payload=_build_default_declaration_payload(navigation_task),
-                force=True,
+            ContestantTaskCompiler(contestant).compile_keeping_declaration(
+                _build_default_declaration_payload(navigation_task)
             )
         except ObjectDoesNotExist:
             while next_number in used_numbers:
@@ -396,9 +395,8 @@ def schedule_and_create_contestants_navigation_tasks(
                         contestant.tracker_start_time = tracking_start_time
                         contestant.contestant_number = _next_free_temp_number()  # Temporary large number
                         contestant.save()
-                        ContestantTaskCompiler(contestant).compile(
-                            declaration_payload=_build_default_declaration_payload(navigation_task),
-                            force=True,
+                        ContestantTaskCompiler(contestant).compile_keeping_declaration(
+                            _build_default_declaration_payload(navigation_task)
                         )
                         contestant.reset_gate_times()
                         optimisation_messages.extend(contestant.get_overlap_warnings())

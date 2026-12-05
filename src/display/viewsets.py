@@ -57,7 +57,6 @@ from display.models import (
     Contest,
     ContestAnnouncement,
     Contestant,
-    ContestantTaskConfiguration,
     ContestSummary,
     ContestTeam,
     EditableRoute,
@@ -3343,16 +3342,10 @@ def score_data_version(contestant) -> str:
 
 
 def _compile_keeping_declaration(contestant: Contestant):
-    """
-    Compile the contestant's task configuration for a read: from the declaration already saved, which may be partial. A
-    compile without one replaces the saved declaration by an empty one.
-    """
+    """Compile the contestant's task configuration for a read, from the declaration already saved (which may be partial)."""
     from display.services.contestant_task_compiler import ContestantTaskCompiler
 
-    stored = ContestantTaskConfiguration.objects.filter(contestant=contestant).first()
-    return ContestantTaskCompiler(contestant).compile(
-        declaration_payload=(stored.declaration_payload if stored else None), force=True
-    )
+    return ContestantTaskCompiler(contestant).compile_keeping_declaration()
 
 
 def generate_score_data(contestant_pk):
