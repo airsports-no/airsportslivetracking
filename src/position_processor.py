@@ -85,6 +85,9 @@ def check_connection():
     Used in the main process
     """
     last_debug = cache.get(LAST_DEBUG_KEY)
+    # Checked first on every tick so a dead child is logged (once) whatever else is wrong; a dead
+    # initial_processor is exactly what makes the heartbeat below go stale.
+    children_ok = child_supervision.children_healthy()
     if (
         (disconnected_time and time.time() - disconnected_time > 300)
         or not last_debug
@@ -100,8 +103,8 @@ def check_connection():
         elif time.time() - last_debug > 300:
             logger.error(f"Last debug time is {time.time()-last_debug} seconds old, setting liveness to false")
         probes.liveness(False)
-    elif not child_supervision.children_healthy():
-        # Logged once by children_healthy(). Stays failing on every tick, so the file is never rewritten.
+    elif not children_ok:
+        # Stays failing on every tick, so the liveness file is never rewritten.
         probes.liveness(False)
     else:
         probes.liveness(True)

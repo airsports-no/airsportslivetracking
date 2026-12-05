@@ -94,3 +94,28 @@ def test_disabled_scaler_exits_at_once_so_it_must_not_be_registered(monkeypatch)
     assert s.run_forever() is None
     assert "calculator_pool_scaler" not in cs.children
     assert cs.children_healthy()
+
+
+@patch("position_processor.threading.Timer")
+@patch("position_processor.probes")
+@patch("position_processor.cache")
+def test_dead_child_is_logged_once_even_when_heartbeat_is_stale(cache, probes, timer, caplog):
+    cache.get.return_value = time.time() - 1000  # stale heartbeat
+    cs.children["initial_processor"] = fake(False, 1)
+    with caplog.at_level(logging.ERROR):
+        position_processor.check_connection()
+        position_processor.check_connection()
+    assert [c.args for c in probes.liveness.call_args_list] == [(False,), (False,)]
+    deaths = [r for r in caplog.records if "initial_processor" in r.getMessage()]
+    assert len(deaths) == 1
+
+
+@patch("position_processor.threading.Timer")
+@patch("position_processor.probes")
+@patch("position_processor.cache")
+def test_stale_heartbeat_alone_behaves_as_before(cache, probes, timer, caplog):
+    cache.get.return_value = time.time() - 1000
+    with caplog.at_level(logging.ERROR):
+        position_processor.check_connection()
+    probes.liveness.assert_called_once_with(False)
+    assert not [r for r in caplog.records if "has died" in r.getMessage()]
