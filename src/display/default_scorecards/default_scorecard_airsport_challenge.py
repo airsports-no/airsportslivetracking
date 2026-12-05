@@ -1,7 +1,7 @@
 #
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import rename_copies, upsert_default_scorecard
 from display.utilities.gate_definitions import (
     TURNPOINT,
     SECRETPOINT,
@@ -21,30 +21,8 @@ NAME = "Air Sports Challenge 2023"
 OLD_NAME = "Air Sport Challenge 2023"
 
 
-def rename_scorecards(old_name: str, new_name: str) -> None:
-    """
-    The original scorecard and the per-task copies ("<name>_<postfix>") that still carry exactly the old default name
-    get the new one; customised names are left alone. A name that is taken already is not overwritten (the names are
-    unique).
-    """
-    if not Scorecard.objects.filter(name=new_name).exists():
-        Scorecard.objects.filter(name=old_name).update(name=new_name)
-    for card in Scorecard.objects.filter(original=False, name__startswith=old_name + "_"):
-        renamed = new_name + card.name[len(old_name) :]
-        if not Scorecard.objects.filter(name=renamed).exists():
-            Scorecard.objects.filter(pk=card.pk).update(name=renamed)
-
-
 def get_default_scorecard():
-    rename_scorecards(OLD_NAME, NAME)
-    # Historical rename step for a genuinely fresh/very old environment that still has the
-    # original name and no canonical row yet. Guarded on the canonical name not already
-    # existing - Scorecard.name is unique, and once the canonical row exists (the normal case
-    # after get_default_scorecard has run at least once) this would otherwise raise
-    # IntegrityError. See migration 0170 for the one-time cleanup of the mismatched-target
-    # duplicate this line used to create on every environment that had already been renamed.
-    if not Scorecard.objects.filter(name=NAME).exists():
-        Scorecard.objects.filter(name="Airsports Challenge 2023").update(name=NAME)
+    rename_copies(OLD_NAME, NAME)
 
     regular_gate = {
         "extended_gate_width": 0,
@@ -148,9 +126,9 @@ def get_default_scorecard():
         UNKNOWN_LEG: dict(regular_gate),
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name=NAME,
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        NAME,
+        {
             "shortcut_name": "AirSport Challenge",
             "valid_from": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             "score_sorting_direction": "asc",

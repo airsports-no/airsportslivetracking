@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { fetchNavigationTask } from './api';
 import type { NavigationTask } from './types';
 import { Loading } from '../route-editor/components/basicComponents';
-import { subtypeRepeatsFamily } from './taskInformationNames';
+import { subtypeRepeatsFamily, taskInformationHeading } from './taskInformationNames';
 
 interface Props {
     isOpen: boolean;
@@ -92,9 +92,7 @@ const TaskInfoModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <h1 className="text-4xl font-bold mb-2">{navTask.name}</h1>
                         <h2 className="text-xl font-bold text-secondary mb-2">{navTask.contest.name}</h2>
                         <p className="text-base-content/70 !mt-0">
-                            {navTask.task_information && subtypeRepeatsFamily(navTask.task_information)
-                                ? navTask.task_information.family_display_name
-                                : `${navTask.task_information?.family_display_name} · ${navTask.task_information?.subtype_display_name}`}
+                            {taskInformationHeading(navTask.task_information)}
                         </p>
                         <div className="divider"></div>
                         {renderRules()}

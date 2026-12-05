@@ -335,7 +335,7 @@ class TestRegistryHoldsPreviousContents(SimpleTestCase):
 
     def test_no_user_facing_task_type_name_says_legacy(self):
         """The original task types are ordinary ones; their keys say "legacy", the names a user reads must not."""
-        from display.services.task_templates import task_template_choices
+        from display.services.task_templates import TASK_TEMPLATE_GROUP_LABELS, task_template_choices
 
         for key, definition in TASK_TYPE_REGISTRY.items():
             self.assertNotIn("legacy", definition.display_name.lower(), key)
@@ -345,7 +345,7 @@ class TestRegistryHoldsPreviousContents(SimpleTestCase):
         for _key, label in FAMILY_CHOICES:
             self.assertNotIn("legacy", label.lower())
         for group, choices in task_template_choices():
-            self.assertNotIn("legacy", group.lower())
+            self.assertNotIn("legacy", TASK_TEMPLATE_GROUP_LABELS[group].lower())
             for _value, label in choices:
                 self.assertNotIn("legacy", label.lower())
         # A standard task type stays distinguishable from its CIMA namesake by the catalogue number.

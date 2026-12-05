@@ -345,7 +345,7 @@ class TestRouteCompatibilityRuleset(TestCase):
 class TestTaskTemplateChoicesRouteFiltering(TestCase):
     def test_no_route_leaves_choices_unfiltered(self):
         choices = _task_template_choices(user=None, editable_route=None)
-        legacy_keys = dict(dict(choices).get("Standard", ()))
+        legacy_keys = dict(dict(choices).get("Legacy", ()))
         self.assertIn(PRECISION, legacy_keys)
         self.assertIn(ANR_CORRIDOR, legacy_keys)
 
@@ -355,7 +355,7 @@ class TestTaskTemplateChoicesRouteFiltering(TestCase):
             route={"type": "FeatureCollection", "features": [TRACK_FEATURE, waypoint_feature("dummy")]},
         )
         choices = _task_template_choices(user=None, editable_route=route)
-        legacy_keys = dict(dict(choices).get("Standard", ()))
+        legacy_keys = dict(dict(choices).get("Legacy", ()))
         self.assertIn(PRECISION, legacy_keys)
         self.assertNotIn(ANR_CORRIDOR, legacy_keys)
 
@@ -363,7 +363,7 @@ class TestTaskTemplateChoicesRouteFiltering(TestCase):
         route = EditableRoute.objects.create(name="Empty", route={"type": "FeatureCollection", "features": []})
         choices = _task_template_choices(user=None, editable_route=route)
         groups = dict(choices)
-        self.assertNotIn("Standard", groups)
+        self.assertNotIn("Legacy", groups)
 
 
 class TestNoCompatibleTaskTypesMessage(TestCase):

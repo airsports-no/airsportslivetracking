@@ -1,6 +1,6 @@
 import datetime
 
-from display.models import Scorecard
+from display.default_scorecards.scorecard_upsert import rename_copies, upsert_default_scorecard
 from display.utilities.gate_definitions import (
     DUMMY,
     FINISHPOINT,
@@ -60,9 +60,7 @@ def get_airsport_challenge_scorecard():
     from it, so the family needs a row of its own; the rules are built by the same code and cannot drift apart. The
     older "Air Sports Challenge 2023" scorecard is kept for the tasks made from it.
     """
-    from display.default_scorecards.default_scorecard_airsport_challenge import rename_scorecards
-
-    rename_scorecards(OLD_CHALLENGE_NAME, CHALLENGE_NAME)
+    rename_copies(OLD_CHALLENGE_NAME, CHALLENGE_NAME)
     return _build_scorecard(AIRSPORT_CHALLENGE, CHALLENGE_NAME, CHALLENGE_SHORTCUT_NAME)
 
 
@@ -114,9 +112,9 @@ def _build_scorecard(family: str, name: str, shortcut_name: str):
         },
     }
 
-    scorecard, created = Scorecard.objects.update_or_create(
-        name=name,
-        defaults={
+    scorecard, created = upsert_default_scorecard(
+        name,
+        {
             "shortcut_name": shortcut_name,
             "valid_from": datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc),
             # 6.7.4: cumulative penalties, the fewest win

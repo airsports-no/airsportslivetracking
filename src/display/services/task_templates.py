@@ -24,9 +24,13 @@ from display.utilities.task_types import (
 )
 
 
+# The group keys are identifiers (the API sends them); users read these labels.
+TASK_TEMPLATE_GROUP_LABELS = {"Legacy": "Standard", "CIMA": "CIMA"}
+
+
 def task_template_choices(user=None, editable_route=None):
     """
-    Build the grouped (Standard/CIMA) task_template choices for the task-type picker.
+    Build the grouped (Legacy/CIMA, keys; see TASK_TEMPLATE_GROUP_LABELS for what a user reads) task_template choices for the task-type picker.
 
     When `editable_route` is given, choices are additionally hard-filtered to task subtypes the
     route's authored content actually satisfies (display.services.route_compatibility) - this is
@@ -34,11 +38,11 @@ def task_template_choices(user=None, editable_route=None):
     top of it.
     """
     compatible = set(get_compatible_task_subtypes(editable_route)) if editable_route is not None else None
-    grouped = {"Standard": [], "CIMA": []}
+    grouped = {"Legacy": [], "CIMA": []}
     for key, label in FAMILY_CHOICES:
         if compatible is not None and default_task_type_key_for_family(key) not in compatible:
             continue
-        grouped["Standard"].append((key, label))
+        grouped["Legacy"].append((key, label))
     for definition in TASK_TYPE_REGISTRY.values():
         if definition.is_legacy:
             continue
