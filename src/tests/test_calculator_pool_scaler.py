@@ -1,8 +1,9 @@
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
 import redis
-from django.db import OperationalError
+from django.db import OperationalError, connections
 
 import calculator_pool_scaler
 from calculator_pool_scaler import _reconcile_once, desired_replicas, wake_pool_if_cold
@@ -120,6 +121,13 @@ class TestRunForeverStartup:
 
     def setup_method(self):
         calculator_pool_scaler._apps_api = None
+
+    @pytest.fixture(autouse=True)
+    def _no_real_database_cleanup(self):
+        # These tests have no database access; the loop's real connection clean-up would raise (and log a
+        # warning) whenever an earlier test left a connection open, making the warning counts order-dependent.
+        with patch("calculator_pool_scaler.close_old_connections"), patch("calculator_pool_scaler.connections"):
+            yield
 
     @patch("calculator_pool_scaler.scaling_enabled", return_value=True)
     @patch("calculator_pool_scaler._build_apps_api")
@@ -299,3 +307,107 @@ class TestRunForeverDatabaseConnections:
 
         assert failures == 1
         mock_connections.close_all.assert_called_once()
+
+
+@pytest.mark.django_db
+class TestRunIterationRecoversFromARealDeadConnection:
+    """
+    Unlike TestRunForeverDatabaseConnections, nothing about the database is mocked here: the DB-API connection
+    behind Django's wrapper is really closed (as a MySQL restart or idle timeout does), and the real
+    close_old_connections / connections.close_all and the real ORM query in _scheduled_contestant_pks are used.
+    Only Kubernetes and Redis are replaced.
+
+    The scenario runs in a worker thread, whose Django connection is its own (connections are thread-local) and
+    sits outside the test's wrapping transaction. That keeps this a plain (rolled-back) test instead of a
+    TransactionTestCase: a TransactionTestCase truncates every table afterwards, including the rows data
+    migrations created, and serialized_rollback only restores them at the start of the next serialized test.
+    """
+
+    CONFIG = {
+        "deployment": "live-calculator",
+        "namespace": "default",
+        "slots_per_pod": 12,
+        "max_replicas": 4,
+        "prewarm_minutes": 15,
+    }
+
+    def _in_thread(self, scenario):
+        outcome = {}
+
+        def target():
+            try:
+                connections["default"].ensure_connection()
+                with (
+                    patch("calculator_pool_scaler.count_all_running", return_value=0),
+                    patch("calculator_pool_scaler._queued_count", return_value=0),
+                    patch("calculator_pool_scaler._current_replicas", return_value=0),
+                    patch("calculator_pool_scaler._patch_replicas"),
+                ):
+                    outcome["result"] = scenario()
+            except BaseException as exc:  # reported in the main thread
+                outcome["error"] = exc
+            finally:
+                try:
+                    connections.close_all()
+                except Exception:
+                    pass
+                connections["default"].connection = None
+
+        thread = threading.Thread(target=target)
+        thread.start()
+        thread.join()
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["result"]
+
+    @staticmethod
+    def _kill_connection():
+        """Close the socket behind Django's back; the wrapper still believes it is open."""
+        dead = connections["default"].connection
+        dead.close()
+        return dead
+
+    def _iterate(self, failures=0):
+        return calculator_pool_scaler._run_iteration(object(), object(), object(), self.CONFIG, failures)
+
+    def test_real_cleanup_replaces_the_dead_connection_and_the_poll_succeeds(self):
+        def scenario():
+            dead = self._kill_connection()
+            with pytest.raises(Exception):
+                calculator_pool_scaler._scheduled_contestant_pks(15)  # the connection really is dead
+            failures = self._iterate()
+            return failures, connections["default"].connection is not None, connections["default"].connection is dead
+
+        failures, has_connection, is_same = self._in_thread(scenario)
+        assert failures == 0  # the health check in close_old_connections discards it: no failed poll at all
+        assert has_connection
+        assert not is_same
+
+    def test_a_failed_poll_closes_the_connection_so_the_next_poll_succeeds(self):
+        # Even when close_old_connections does not notice (a no-op here), the failure path alone recovers.
+        def scenario():
+            dead = self._kill_connection()
+            with patch("calculator_pool_scaler.close_old_connections"):
+                first = self._iterate()
+                second = self._iterate(first)
+            return first, second, connections["default"].connection is dead
+
+        first, second, is_same = self._in_thread(scenario)
+        assert first == 1
+        assert second == 0
+        assert not is_same
+
+    def test_without_the_cleanup_the_same_sequence_keeps_failing(self):
+        def scenario():
+            self._kill_connection()
+            failures = 0
+            with (
+                patch("calculator_pool_scaler.close_old_connections"),
+                patch.object(calculator_pool_scaler.connections, "close_all"),
+            ):
+                for _ in range(4):
+                    failures = self._iterate(failures)
+            return failures
+
+        assert self._in_thread(scenario) == 4  # the bug: every poll fails on the same dead connection
+
