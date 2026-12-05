@@ -6,6 +6,8 @@ default is found by its key, the shortcut name, and a display name that another 
 import importlib
 import pkgutil
 
+from unittest import mock
+
 from django.core.management import call_command
 from django.test import TestCase
 
@@ -238,3 +240,49 @@ class TestAdoptionOfAScorecardWithAnOldName(TestCase):
                 stranger.refresh_from_db()
                 self.assertEqual("admin-made", stranger.shortcut_name)
                 self.assertEqual(1, Scorecard.objects.filter(shortcut_name=key).count())
+
+
+class TestOverlappingRefreshes(TestCase):
+    def test_a_default_created_between_the_lookup_and_the_insert_is_updated_not_raised_over(self):
+        from display.default_scorecards import scorecard_upsert
+        from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
+
+        existing = Scorecard.objects.create(name="Raced default", shortcut_name="raced-key", backtracking_penalty=1)
+        real = scorecard_upsert._find_by_key
+        calls = []
+
+        def first_lookup_misses(shortcut_name):
+            calls.append(shortcut_name)
+            return None if len(calls) == 1 else real(shortcut_name)
+
+        with mock.patch.object(scorecard_upsert, "_find_by_key", side_effect=first_lookup_misses):
+            card, created = upsert_default_scorecard(
+                "Raced default", {"shortcut_name": "raced-key", "backtracking_penalty": 7}
+            )
+
+        self.assertFalse(created)
+        self.assertEqual(existing.pk, card.pk)
+        self.assertEqual(1, Scorecard.objects.filter(shortcut_name="raced-key").count())
+        self.assertEqual(7, Scorecard.objects.get(pk=existing.pk).backtracking_penalty)
+
+    def test_a_candidate_that_gained_a_key_before_it_was_locked_is_not_adopted(self):
+        from display.default_scorecards import scorecard_upsert
+        from display.default_scorecards.scorecard_upsert import upsert_default_scorecard
+
+        legacy = Scorecard.objects.create(name="Old default name")
+        real = scorecard_upsert._find_adoption_candidate
+
+        def candidate_then_edit(old_names):
+            found = real(old_names)
+            Scorecard.objects.filter(pk=found.pk).update(shortcut_name="admin-made")
+            return found
+
+        with mock.patch.object(scorecard_upsert, "_find_adoption_candidate", side_effect=candidate_then_edit):
+            card, created = upsert_default_scorecard(
+                "New default name", {"shortcut_name": "adopt-key"}, old_names=("Old default name",)
+            )
+
+        self.assertTrue(created)
+        self.assertNotEqual(legacy.pk, card.pk)
+        legacy.refresh_from_db()
+        self.assertEqual(("Old default name", "admin-made"), (legacy.name, legacy.shortcut_name))

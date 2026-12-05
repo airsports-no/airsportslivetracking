@@ -24,17 +24,20 @@ def upsert_default_scorecard(name: str, defaults: dict, old_names: tuple[str, ..
     logged and the default is created as usual.
     """
     shortcut_name = defaults["shortcut_name"]
-    card = Scorecard.objects.filter(shortcut_name=shortcut_name).first()
+    card = _find_by_key(shortcut_name)
     if card is None and old_names:
-        candidate = (
-            Scorecard.objects.filter(original=True, name__in=old_names, shortcut_name__in=UNSET_SHORTCUT_NAMES)
-            .order_by("pk")
-            .first()
-        )
+        candidate = _find_adoption_candidate(old_names)
         if candidate is not None:
             try:
                 with transaction.atomic():
-                    return _update(candidate, name, defaults), False
+                    # Locked and checked again, so a change made since the lookup is not overwritten by a stale copy
+                    locked = (
+                        Scorecard.objects.select_for_update()
+                        .filter(pk=candidate.pk, original=True, shortcut_name__in=UNSET_SHORTCUT_NAMES)
+                        .first()
+                    )
+                    if locked is not None:
+                        return _update(locked, name, defaults), False
             except IntegrityError:
                 logger.warning(
                     "Scorecard %s (%r) could not be adopted as the default %r (key %r)",
@@ -43,12 +46,29 @@ def upsert_default_scorecard(name: str, defaults: dict, old_names: tuple[str, ..
                     name,
                     shortcut_name,
                 )
-    if card is None:
-        chosen = name
-        suffix = 0
+    if card is not None:
+        return _update(card, name, defaults), False
+    chosen = name
+    suffix = 0
+    while True:
         while Scorecard.objects.filter(name=chosen).exists():
             suffix += 1
             chosen = f"{name} (default{'' if suffix == 1 else f' {suffix}'})"
+        try:
+            # Its own savepoint: a conflict must not break an enclosing transaction
+            with transaction.atomic():
+                created = Scorecard.objects.create(name=chosen, **defaults)
+        except IntegrityError:
+            # Either a refresh running at the same time created the default (the key is taken now), or the name was
+            # taken since it was checked: update the one that exists, or try the next name.
+            card = _find_by_key(shortcut_name)
+            if card is not None:
+                return _update(card, name, defaults), False
+            suffix += 1
+            chosen = f"{name} (default{'' if suffix == 1 else f' {suffix}'})"
+            if suffix > 50:
+                raise
+            continue
         if chosen != name:
             logger.warning(
                 "Default scorecard %r (key %r) is created as %r because another scorecard already has the name",
@@ -56,8 +76,19 @@ def upsert_default_scorecard(name: str, defaults: dict, old_names: tuple[str, ..
                 shortcut_name,
                 chosen,
             )
-        return Scorecard.objects.create(name=chosen, **defaults), True
-    return _update(card, name, defaults), False
+        return created, True
+
+
+def _find_by_key(shortcut_name: str):
+    return Scorecard.objects.filter(shortcut_name=shortcut_name).first()
+
+
+def _find_adoption_candidate(old_names: tuple[str, ...]):
+    return (
+        Scorecard.objects.filter(original=True, name__in=old_names, shortcut_name__in=UNSET_SHORTCUT_NAMES)
+        .order_by("pk")
+        .first()
+    )
 
 
 def _update(card: Scorecard, name: str, defaults: dict) -> Scorecard:
