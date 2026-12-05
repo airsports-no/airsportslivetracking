@@ -172,6 +172,16 @@ describe('buildRouteEditorSavePayload', () => {
     });
   });
 
+  it('saves which type the guide chose in the settings, null included, and nothing when not given', () => {
+    const base = {
+      routeName: 'R', routePoints: [sp, tp, fp], standalonePoints: [], gates: [], observationMarkers: [], polygons: [],
+      showCorridor: false, maxObsDist: 500, hideLabels: false, selectedTaskTemplateId: 'precision', intendedTaskTypes: ['legacy_precision'],
+    };
+    expect(buildRouteEditorSavePayload({ ...base, guideChosenIntent: 'legacy_precision' }).settings.guideChosenIntent).toBe('legacy_precision');
+    expect(buildRouteEditorSavePayload({ ...base, guideChosenIntent: null }).settings.guideChosenIntent).toBeNull();
+    expect(buildRouteEditorSavePayload(base).settings).not.toHaveProperty('guideChosenIntent');
+  });
+
   it('builds the route_path LineString from route points only, in order', () => {
     const payload = basePayload();
     const routePath = payload.route.features.find((f: any) => f.properties.featureType === 'route_path');

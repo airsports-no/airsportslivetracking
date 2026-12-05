@@ -3,6 +3,7 @@ import L from 'leaflet';
 import type { NavigationTask, ProhibitedZone } from '../../types';
 import './WaypointLabel.css';
 import { textLabel } from './textLabel';
+import { zonePathStyle } from './zoneStyle';
 
 interface Props {
   map: L.Map | null;
@@ -10,16 +11,7 @@ interface Props {
 }
 
 function drawProhibitedZone(map: L.Map, zone: ProhibitedZone): L.Polygon {
-  let color = 'red';
-  if (zone.type === 'penalty') color = 'orange';
-  else if (zone.type === 'info') color = 'lightblue';
-  else if (zone.type === 'gate') color = 'blue';
-  // Matches the route editor's duration_landing_area colour (#22c55e) - this
-  // is an allowed landing area, not a prohibited/penalty zone, so it should
-  // not default to the alarming red used for unrecognised zone types.
-  else if (zone.type === 'duration_landing_area') color = '#22c55e';
-
-  const p = L.polygon(zone.path.map((c: [number, number]) => [c[1], c[0]]), { color, weight: 1 }).addTo(map);
+  const p = L.polygon(zone.path.map((c: [number, number]) => [c[1], c[0]]), zonePathStyle(zone.type)).addTo(map);
 
   const options: L.TooltipOptions = {
     permanent: true,

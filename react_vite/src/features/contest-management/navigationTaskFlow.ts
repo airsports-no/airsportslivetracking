@@ -40,6 +40,19 @@ export function withParameterDefaults(taskType: string, parameters: NavigationTa
     return parameters;
 }
 
+// The scorecard the form holds once the choices for the task type are loaded: what it already holds when that is still on offer,
+// otherwise the first choice (the default shown in the select), or '' when there are none. What is shown is then what is submitted.
+export function resolveScorecardSelection(options: Array<{ value: string }>, current: string): string {
+    if (options.some(option => option.value === current)) return current;
+    return options.length > 0 ? options[0].value : '';
+}
+
+// The details form can be submitted only once the scorecards have loaded: until then the select shows a placeholder and the form
+// still holds no scorecard, so a press would fail with "Choose a scorecard" although the default appears a moment later.
+export function canSubmitTaskDetails(submitting: boolean, scorecardsLoading: boolean): boolean {
+    return !submitting && !scorecardsLoading;
+}
+
 // Which step comes after the current one, given what's already been picked. `entry.kind ===
 // 'route'` skips the route-selection step (the route is already fixed by the entry context) -
 // this is what lets NavigationTaskCreationFlow serve both NewNavigationTaskWizard's replacement

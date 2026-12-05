@@ -9,6 +9,7 @@ import PersonPicker from '../../../components/common/PersonPicker';
 import { PersonOption, personOptionFromPerson } from '../../../components/common/personOption';
 import ConceptHint from '../../../components/common/ConceptHint';
 import HelpIcon from '../../../components/common/HelpIcon';
+import { ScheduleFlightSkeletonCard } from './ScheduleFlightSkeleton';
 import { embedClient, FlightMode, impliedFlightMode, policyAcceptsMode } from '../../../utils/simulatorPolicy';
 
 const formatInTimeZone = (date: Date, timeZone: string) => {
@@ -256,7 +257,9 @@ const ScheduleFlightForm: React.FC<ScheduleFlightFormProps> = ({ contest, naviga
     // The task being booked (the contest may have been loaded without its tasks, then the title names the contest only)
     const navigationTask = contest.navigationtask_set?.find((task) => task.pk === navigationTaskId);
 
-    if (loadingPrefillData) return <div className="w-full text-center py-4"><span className="loading loading-spinner"></span> Loading registration data...</div>;
+    if (loadingPrefillData) {
+        return <ScheduleFlightSkeletonCard title={`Book start time for ${navigationTask ? `${navigationTask.name} in ${contest.name}` : contest.name}`} />;
+    }
 
     return (
         <div className="card bg-base-100 shadow-xl max-w-2xl mx-auto">
