@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import ObservationThumbnail from './ObservationThumbnail';
 import { RoutePoint } from '../../../types';
@@ -14,9 +14,14 @@ interface EditPointViewProps {
 const EditPointView: React.FC<EditPointViewProps> = ({ point, updatePoint, deletePoint, moveOrder, onClose }) => {
   const [widthInput, setWidthInput] = useState(point ? (point.width / 1852).toFixed(2) : "0.00");
 
-  useEffect(() => {
-    if (point) setWidthInput((point.width / 1852).toFixed(2));
-  }, [point?.id]);
+  // The field is text so that typing ("1.", "") is not rewritten; it follows the route's width whenever that is
+  // changed from elsewhere (another point, the Gate widths tool, undo), but not while it already says that width.
+  const shown = point ? `${point.id}:${point.width}` : null;
+  const [shownFor, setShownFor] = useState(shown);
+  if (shown !== shownFor) {
+    setShownFor(shown);
+    if (point && Math.round(parseFloat(widthInput) * 1852) !== point.width) setWidthInput((point.width / 1852).toFixed(2));
+  }
 
   if (!point) return null;
 

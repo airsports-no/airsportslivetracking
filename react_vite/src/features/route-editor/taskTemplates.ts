@@ -89,6 +89,13 @@ export const groupTemplates = (templates: TaskTemplate[]): Array<[TaskTemplateGr
 export const getTaskTemplateById = (id: string | null | undefined): TaskTemplate | undefined =>
   TASK_TEMPLATES.find((template) => template.id === id);
 
+// The task type key a template stands for in a route's intent ("Made for"): the CIMA subtype, or for a legacy
+// template (which has no subtype) its registry key. Undefined when no template is chosen.
+export const taskTemplateIntentKey = (id: string | null | undefined): string | undefined => {
+  const template = getTaskTemplateById(id);
+  return template ? (template.subtype ?? template.backendKey) : undefined;
+};
+
 // Human-readable labels for the coarse task-type families (display.utilities.
 // navigation_task_type_definitions's PRECISION/ANR_CORRIDOR/AIRSPORTS/AIRSPORT_CHALLENGE/
 // POKER/LANDING string values) - matching the labels already established in the Django model's
