@@ -187,6 +187,9 @@ def schedule_and_create_contestants_navigation_tasks(
         return True, []
 
     mutable_contestants = list(mutable_contestants)
+    # Locked before this run. Compiling a re-timed contestant that keeps a valid declaration locks it, which must not
+    # make it keep the temporary number it gets below.
+    locked_before_run = set(navigation_task.contestant_set.filter(schedule_locked=True).values_list("pk", flat=True))
     # Teams to be scheduled are the selected teams.
     # Some of these teams might already have a LOCKED contestant in the future window (though user shouldn't select them if they want new schedule, or maybe the system should handle it).
     # If a team has a locked contestant, we probably shouldn't schedule another one for it in the same window?
@@ -446,7 +449,7 @@ def schedule_and_create_contestants_navigation_tasks(
             # number, raising IntegrityError on the (navigation_task, contestant_number)
             # unique constraint.
             calculator_started = hasattr(c, "contestanttrack") and c.contestanttrack.calculator_started
-            return c.schedule_locked or c.finished_by_time < first_takeoff_time or calculator_started
+            return c.pk in locked_before_run or c.finished_by_time < first_takeoff_time or calculator_started
 
         # Identify locked numbers
         locked_numbers = set()

@@ -16,6 +16,7 @@ from display.models import (
     ContestTeam,
     Contestant,
     Crew,
+    EditableRoute,
     NavigationTask,
     Person,
     Route,
@@ -205,6 +206,73 @@ class TestContractNavigationScheduler(TestCase):
         self.assertTrue(success)
         configuration = ContestantTaskConfiguration.objects.get(contestant__navigation_task=self.navigation_task)
         self.assertEqual(declaration, configuration.declaration_payload)
+
+    @patch("display.contestant_scheduling.schedule_contestants.calculate_and_get_relative_gate_times")
+    @patch("display.contestant_scheduling.schedule_contestants.Solver")
+    def test_an_unlocked_contestant_with_a_complete_declaration_gets_its_starting_order_number(
+        self, mock_solver, mock_gate_times, *_args
+    ):
+        first_takeoff_time = datetime.datetime(2026, 8, 1, 10, 0, tzinfo=datetime.timezone.utc)
+        existing = Contestant.objects.create(
+            navigation_task=self.navigation_task,
+            team=self.contest_team.team,
+            contestant_number=7,
+            takeoff_time=first_takeoff_time + datetime.timedelta(minutes=1),
+            tracker_start_time=first_takeoff_time - datetime.timedelta(minutes=9),
+            finished_by_time=first_takeoff_time + datetime.timedelta(hours=1),
+            air_speed=70,
+            minutes_to_starting_point=5,
+            wind_speed=0,
+            wind_direction=0,
+        )
+        self.navigation_task.editable_route = EditableRoute.objects.create(
+            name="Declaration primitives",
+            route={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "properties": {"featureType": "route_path"}, "geometry": {"type": "LineString", "coordinates": [[11.0, 60.0], [11.1, 60.1]]}},
+                    *[
+                        {
+                            "type": "Feature",
+                            "properties": {"id": f"wp-{name}", "name": name, "pointType": point_type, "featureType": "route_waypoint", "width": 1852, "isTiming": True, "isPassing": True, "sequence": sequence},
+                            "geometry": {"type": "Point", "coordinates": coordinates},
+                        }
+                        for sequence, (name, point_type, coordinates) in enumerate(
+                            [("SP", "sp", [11.0, 60.0]), ("MP", "tp", [11.05, 60.05]), ("FP", "fp", [11.1, 60.1])]
+                        )
+                    ],
+                    {"type": "Feature", "properties": {"id": "cat-1", "name": "A", "pointType": "tp", "featureType": "catalogue_turnpoint"}, "geometry": {"type": "Point", "coordinates": [11.2, 60.2]}},
+                ],
+            },
+        )
+        self.navigation_task.save(update_fields=["editable_route"])
+        declaration = {"declared_sequence": ["MP", "FP"], "declared_t_seconds": 600}
+        ContestantTaskCompiler(existing).compile(declaration_payload=declaration, force=True)
+        # The organiser has unlocked it again (clear_declaration does, or the toggle) while the declaration stays
+        Contestant.objects.filter(pk=existing.pk).update(schedule_locked=False)
+        self.assertTrue(ContestantTaskConfiguration.objects.get(contestant=existing).is_valid, ContestantTaskConfiguration.objects.get(contestant=existing).validation_errors)
+        mock_gate_times.return_value = [("SP", datetime.timedelta()), ("FP", datetime.timedelta(minutes=30))]
+        mock_solver.return_value.optimisation_messages = []
+        mock_solver.return_value.schedule_teams.return_value = [
+            SimpleNamespace(pk=self.contest_team.pk, start_time=first_takeoff_time, flight_time=30, frozen=False)
+        ]
+
+        schedule_and_create_contestants(
+            navigation_task=self.navigation_task,
+            contest_teams_pks=[self.contest_team.pk],
+            first_takeoff_time=first_takeoff_time,
+            tracker_leadtime_minutes=15,
+            aircraft_switch_time_minutes=30,
+            tracker_switch_time=15,
+            minimum_start_interval=5,
+            minimum_finish_interval=2,
+            crew_switch_time=15,
+            optimise=False,
+        )
+
+        contestant = self.navigation_task.contestant_set.get()
+        self.assertEqual(1, contestant.contestant_number)
+        self.assertEqual(declaration, contestant.contestanttaskconfiguration.declaration_payload)
 
     def test_build_default_declaration_payload_always_returns_empty(self, *_args):
         # Scheduler-created contestants requiring a contract-navigation declaration start
