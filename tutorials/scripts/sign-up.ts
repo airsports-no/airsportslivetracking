@@ -9,6 +9,9 @@ const AIRSPEED = "90";
 const WIND_SPEED = "10";
 const WIND_DIRECTION = "270";
 const APP_CLIP = "sign-up-app.mp4";
+// The e-mail with the flight order cannot be sent from the local site, and the page then says so under "Your flight order is ready": in
+// production it is sent, so that one line is not drawn (the panel's note, a paragraph beside the status line)
+const NO_MAIL_NOTE = { content: '[data-testid="flight-order-ready"] > p.opacity-80 { display: none !important; }' };
 
 export default defineTutorial({
   title: "Sign up for a flight",
@@ -56,8 +59,8 @@ export default defineTutorial({
     await page.goto("/?tab=openRegistration");
     await page.getByRole("searchbox", { name: "Search contest or task name" }).fill(CLUB_SEARCH);
     await page.getByRole("link", { name: "Register a flight" }).waitFor();
-    // The dashboard's world map marks every public contest of the development database: the markers are not drawn
-    await page.addStyleTag({ content: ".leaflet-marker-pane, .leaflet-shadow-pane { display: none !important; }" });
+    // The dashboard's world map marks every public contest of the development database: the map is switched off (the dashboard remembers it)
+    await page.getByRole("button", { name: "Hide map" }).click();
     await page.waitForTimeout(800);
     await endHidden();
 
@@ -123,7 +126,7 @@ export default defineTutorial({
     await narrate("{The starting point time} is when you plan to cross the start gate, in the contest's local time. It is filled in an hour from now.", async () => {
       await highlight(page.locator("input[type=datetime-local]"), { durationMs: 4500 });
     });
-    await say("Choose a time inside the hours the list showed.", { aside: true });
+    await say("Choose a time inside the hours the list showed: a time outside them is refused.", { aside: true });
     await narrate("Enter {the forecast wind}: its speed in knots, and the direction it blows from in degrees.", async () => {
       await page.getByRole("spinbutton").nth(1).fill(WIND_SPEED);
       await page.getByRole("spinbutton").nth(2).fill(WIND_DIRECTION);
@@ -156,6 +159,7 @@ export default defineTutorial({
     });
     await startHidden();
     await page.getByRole("link", { name: "My flights" }).click();
+    await page.addStyleTag(NO_MAIL_NOTE);
     await page.getByRole("button", { name: "Cancel flight" }).waitFor();
     await page.getByRole("tab", { name: "My Upcoming Flights" }).scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollBy(0, 330));
@@ -195,16 +199,18 @@ export default defineTutorial({
     // scenario fly-today as an ordinary pilot of the public club)
     await chapter("The same in the app");
     await say("The phone app does the same, and it is the quicker way when you are at the airfield.", { aside: true });
+    // The clip's lines start when this aside has been spoken: the pause is as long as the speech still to come
+    await pause(1800);
     await showClip(APP_CLIP, {
       frame: "phone",
       says: [
         { at: 0.1, text: "Tap Register today." },
-        { at: 2.0, text: "Search for your club." },
-        { at: 6.4, text: "Tap Register a flight." },
-        { at: 8.5, text: "The booking page opens with your team filled in." },
-        { at: 14.0, text: "Set the time and the wind, then tap Book start time." },
-        { at: 18.8, text: "Home shows your flight, and the flight order is being made." },
-        { at: 22.6, text: "When it is ready, you can download it here." },
+        { at: 2.5, text: "Search for your club." },
+        { at: 8.5, text: "Tap Register a flight." },
+        { at: 10.8, text: "The booking page opens with your team filled in." },
+        { at: 15.9, text: "Set the time and the wind, then tap Book start time." },
+        { at: 19.8, text: "Home shows your flight, and the order is being made." },
+        { at: 23.6, text: "When it is ready, download it here." },
       ],
     });
     await say(

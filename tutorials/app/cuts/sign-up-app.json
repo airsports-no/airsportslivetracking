@@ -3,16 +3,56 @@
   "taps": "out/app/app-register.taps.json",
   "out": "public/media/sign-up-app.mp4",
   "offset": 1.0,
-  "note": "Seconds of the source (recorded 2026-12-05 as an ordinary pilot of the public club: record-app.mjs clip fly-today). The unfiltered 'Register today' list (real contests of the development database) is on screen from 5.5 s to about 10.8 s: it is covered below the search box until the club's name is typed, and the segments never include the stretch from 5.4 to 8.8. The last cut has 0.35 s more than the scene shows.",
+  "note": "Seconds of the source (recorded 2026-12-05 18:10, phone clock 18:10, as an ordinary pilot of the public club: record-app.mjs clip register; the task is 'Saturday evening navigation', 'Precision navigation'; an earlier recording at 16:56 said 'afternoon' and was replaced so that the website part of the video and the phone agree). The unfiltered 'Register today' list (real contests of the development database) is on screen from 5.5 s to 11.5 s: the search-box segment covers everything below it (y 0.26) and the typing segment starts at 12.0 s, when the keyboard covers the lower half. The app's web view is white from 22.5 s to 28.0 s and shows a flash of Home without the flight at 41 to 42.5 s: both are cut out. The booking page's own loading placeholder is on file from 28.0 s. The ready card of the native Home has no e-mail note. Taps land 1.0 s after their logged time on the file.",
   "segments": [
-    { "from": 3.5, "to": 5.4, "label": "Home, tap Register today" },
-    { "from": 8.8, "to": 10.8, "label": "the search box (list below it covered)", "mask": { "y": 0.26, "color": "0xf0f4f6" } },
-    { "from": 10.8, "to": 13.2, "label": "typing the club's name: the list narrows to the club" },
-    { "from": 18.8, "to": 20.9, "label": "Register a flight" },
-    { "from": 27.0, "to": 32.5, "label": "the booking page, team filled in" },
-    { "from": 33.3, "to": 38.1, "label": "the rest of the form, Book start time" },
-    { "from": 40.4, "to": 44.2, "label": "Home: flight registered, flight order being made" },
-    { "from": 56.0, "to": 58.8, "label": "the flight order is ready" },
-    { "from": 62.6, "to": 65.4, "label": "Download flight order" }
+    {
+      "from": 3.5,
+      "to": 5.4,
+      "label": "Home, tap Register today"
+    },
+    {
+      "from": 7.9,
+      "to": 11.4,
+      "label": "the search box (list below it covered)",
+      "mask": {
+        "y": 0.26,
+        "color": "0xf0f4f6"
+      }
+    },
+    {
+      "from": 12.0,
+      "to": 15.0,
+      "label": "typing the club's name: the list narrows to the club"
+    },
+    {
+      "from": 20.4,
+      "to": 22.0,
+      "label": "Register a flight"
+    },
+    {
+      "from": 28.1,
+      "to": 33.5,
+      "label": "the booking page loads, team filled in"
+    },
+    {
+      "from": 36.0,
+      "to": 39.7,
+      "label": "the rest of the form, Book start time"
+    },
+    {
+      "from": 43.0,
+      "to": 47.0,
+      "label": "Home: flight registered, flight order being made"
+    },
+    {
+      "from": 59.4,
+      "to": 64.7,
+      "label": "the flight order is ready"
+    },
+    {
+      "from": 65.2,
+      "to": 67.8,
+      "label": "Download flight order"
+    }
   ]
 }

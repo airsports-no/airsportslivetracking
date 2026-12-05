@@ -44,12 +44,14 @@ export default defineTutorial({
     const club = await backend("tutorial_app_flights", ["--owner", account.email, "--open-club-flight", "--as-pilot", "--task-type", "contract_navigation", "--json"]);
     const contestId: number = club.contest.id;
     const taskId: number = club.task.id;
-    // The dashboard's world map marks every public contest of the development database: the markers are never drawn
-    const noMarkers = { content: ".leaflet-marker-pane, .leaflet-shadow-pane { display: none !important; }" };
+    // The e-mail with the flight order cannot be sent from the local site, and the page then says so under "Your flight order is ready": in
+    // production it is sent, so that one line is not drawn (the panel's note, a paragraph beside the status line). Added after each page load.
+    const noMailNote = { content: '[data-testid="flight-order-ready"] > p.opacity-80 { display: none !important; }' };
     await page.goto("/?tab=openRegistration");
     await page.getByRole("searchbox", { name: "Search contest or task name" }).fill(CLUB_SEARCH);
     await page.getByRole("link", { name: "Register a flight" }).waitFor();
-    await page.addStyleTag(noMarkers);
+    // The dashboard's world map marks every public contest of the development database: the map is switched off (the dashboard remembers it)
+    await page.getByRole("button", { name: "Hide map" }).click();
     await page.waitForTimeout(800);
     await endHidden();
 
@@ -64,8 +66,8 @@ export default defineTutorial({
     // ── Phase: Book the flight ──
     await chapter("Book the flight");
     await say("Signing up is the same as in the last video, Sign up for a flight, so here it goes quickly.", { aside: true });
-    await narrate("Under {Open for Registration}, the card says which kind of task it is.", async () => {
-      await highlight(page.getByText("Saturday morning contract navigation"), { durationMs: 3500 });
+    await narrate("Under {Open for Registration}, the name of the task says which kind of task it is.", async () => {
+      await highlight(page.getByText(/ contract navigation$/), { durationMs: 3500 });
     });
     await narrate("Press {Register a flight}.", async () => {
       await highlight(page.getByRole("link", { name: "Register a flight" }), { durationMs: 1800 });
@@ -136,24 +138,29 @@ export default defineTutorial({
     });
     await startHidden();
     await page.getByRole("link", { name: "My flights" }).click();
-    await page.addStyleTag(noMarkers);
+    await page.addStyleTag(noMailNote);
     await page.getByRole("button", { name: "Cancel flight" }).waitFor();
     await page.getByTestId("flight-declaration-summary").scrollIntoViewIfNeeded();
     await page.waitForTimeout(800);
     await endHidden();
-    await narrate("The card shows {what is still needed}, and a button opens the declaration. Press {it}.", async () => {
+    await narrate("The card says the declaration is {saved, but not finished}, and a button opens it. Press {it}.", async () => {
       await highlight(page.getByTestId("declaration-label"), { durationMs: 2500 });
       await highlight(page.getByRole("link", { name: /declaration$/ }), { durationMs: 1800 });
     });
     await startHidden();
     await page.getByRole("link", { name: /declaration$/ }).click();
     await page.getByRole("heading", { name: "Your period T" }).waitFor();
+    await page.addStyleTag(noMailNote);
     await page.waitForTimeout(800);
     await endHidden();
     const pick = async (name: string) => lanes.getByRole("group", { name: /^Points to add/ }).getByRole("button", { name, exact: true }).click();
-    await narrate("Press {Add a point} in the first lane, and tap {TP 2}, then {TP 1}. The order is the order you will fly them in.", async () => {
+    await narrate("Press {Add a point} in the first lane.", async () => {
       await lanes.getByRole("button", { name: "Add a point" }).first().click();
+    });
+    await narrate("Tap {TP 2}.", async () => {
       await pick("TP 2");
+    });
+    await narrate("And then {TP 1}. The order is the order you will fly them in.", async () => {
       await pick("TP 1");
     });
     await narrate("After the middle point, {add a point} again.", async () => {
@@ -198,19 +205,17 @@ export default defineTutorial({
       await page.getByRole("button", { name: "Take TP 4 out" }).click();
       await page.getByRole("button", { name: /Save declaration/ }).click();
     });
-    await say("The flight order is made again from the new declaration, and the old one is removed. If the page still shows the old one, open it again, and always print the newest.", { aside: true });
-    // The page keeps showing the old order as ready (a link that no longer exists) after a second save: open the page again, hidden, until
-    // the new order is there (a finding: out/findings/declaration-stale-flight-order.png)
+    await say("The flight order is made again from the new declaration, and the old one is removed. Always print the newest.", { aside: true });
+    // The page shows the new order by itself: "being made", then the new link
     await startHidden();
-    for (let attempt = 0; attempt < 30; attempt++) {
-      await page.waitForTimeout(3000);
-      await page.reload();
-      const link = page.getByRole("link", { name: "Download flight order" });
-      if (await link.waitFor({ timeout: 5000 }).then(() => true, () => false)) {
-        if ((await link.getAttribute("href")) !== firstOrder) break;
-      }
-    }
-    await page.getByTestId("flight-order-ready").waitFor();
+    await page.waitForFunction(
+      (old) => {
+        const link = document.querySelector('[data-testid="flight-order-ready"] a');
+        return link !== null && link.getAttribute("href") !== old;
+      },
+      firstOrder,
+      { timeout: 120_000 },
+    );
     await endHidden();
     await say(
       "After take-off, or once the live calculator has started, you can only read your declaration. A change then has to go through the organiser.",
@@ -252,24 +257,27 @@ export default defineTutorial({
     await say("Your declared route replaces the free points, with the time you should be at each.", {
       aside: true,
     });
-    await pause(5000);
+    // The clip's lines come after this aside has been spoken: the pause is as long as the speech
+    await pause(6500);
 
     // ── Phase: The same in the app ──
     // A phone recording (public/media/sign-up-declaration-app.mp4, cut with app/cut-clip.mjs from app/cuts/sign-up-declaration-app.json, one
     // recording of the scenario declare-today as an ordinary pilot of the public club)
     await chapter("The same in the app");
-        await showClip(APP_CLIP, {
+    await showClip(APP_CLIP, {
       frame: "phone",
       says: [
         { at: 0.1, text: "The app does the same: tap Register today." },
-        { at: 4.5, text: "Set the time, then book." },
-        { at: 8.0, text: "The declaration opens straight away." },
-        { at: 11.5, text: "Tap Add a point, then your points." },
-        { at: 18.0, text: "Then the points after the middle point." },
-        { at: 22.3, text: "Enter your period T." },
-        { at: 26.4, text: "Save the declaration." },
-        { at: 28.4, text: "Your flight order is ready." },
-        { at: 31.0, text: "Tap Done: the declaration is complete." },
+        { at: 4.8, text: "Search for your club." },
+        { at: 8.3, text: "The booking page opens with your team filled in." },
+        { at: 12.0, text: "Set the time, then book." },
+        { at: 14.6, text: "The declaration opens straight away." },
+        { at: 19.8, text: "Tap Add a point, then your points." },
+        { at: 24.8, text: "Do the same on the other side of the middle point." },
+        { at: 30.9, text: "Enter your period T." },
+        { at: 36.4, text: "Save the declaration." },
+        { at: 41.0, text: "Your flight order is ready." },
+        { at: 43.6, text: "Declaration complete." },
       ],
     });
     await say("That is how you sign up for a task with a declaration. The next video is for organisers: running a contest.", { aside: true });

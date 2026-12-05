@@ -154,8 +154,30 @@ async function tapText(label, { optional = false, seconds = 15 } = {}) {
   tapAt(node.cx, node.cy, typeof label === "string" ? label : String(label));
   return true;
 }
+// The primary button of the web content (the indigo "Save declaration", rgb 66,42,213) found on a screenshot: its centre, or null. A swipe's fling
+// differs from run to run, so nothing below a swipe is aimed at by a fixed position; the fields above the button are placed from it.
+function findIndigoButton() {
+  const png = spawnSync(ADB, ["-s", SERIAL, "exec-out", "screencap", "-p"], { env, maxBuffer: 64 * 1024 * 1024 }).stdout;
+  const raw = spawnSync("ffmpeg", ["-v", "error", "-f", "image2pipe", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { input: png, maxBuffer: 64 * 1024 * 1024 }).stdout;
+  const near = (y, x) => {
+    const i = (y * SCREEN.width + x) * 3;
+    return Math.abs(raw[i] - 66) < 24 && Math.abs(raw[i + 1] - 42) < 24 && Math.abs(raw[i + 2] - 213) < 24;
+  };
+  let first = -1;
+  let last = -1;
+  for (let y = 300; y < SCREEN.height - 60; y++) {
+    if (near(y, 100) && near(y, 250) && near(y, 1000)) {
+      if (first < 0) first = y;
+      last = y;
+    } else if (first >= 0) break;
+  }
+  return first < 0 ? null : { cy: Math.round((first + last) / 2), height: last - first };
+}
 const swipe = (x1, y1, x2, y2, ms = 450) => adb("shell", "input", "swipe", String(x1), String(y1), String(x2), String(y2), String(ms));
 const back = () => adb("shell", "input", "keyevent", "KEYCODE_BACK");
+// Back closes the keyboard only when it is up: with none, it leaves the page (2026-12-05: the keyboard of the declaration's number fields was
+// sometimes already gone)
+const keyboardShown = () => /mInputShown=true/.test(spawnSync(ADB, ["-s", SERIAL, "shell", "dumpsys", "input_method"], { env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).stdout ?? "");
 function shotTo(name) {
   mkdirSync(path.join(OUT, "shots"), { recursive: true });
   const file = path.join(OUT, "shots", `${name}.png`);
@@ -556,34 +578,41 @@ const SCENARIOS = {
           await sleep(4500); // the page stands still: what is missing, until when it can be changed
           // The declaration page's buttons are not in the accessibility tree: by position (1080x2400, the page scrolled to its top; the
           // positions follow from the page as the seeded task lays it out, found with shots)
+          // The lane after the middle point first, at the top of the page: a swipe's fling varies from run to run, so nothing is aimed at after one
+          // (the page scrolled to its top: positions from shots, 2026-12-05). The lane before the middle point keeps its place above it.
+          tapAt(260, 2013, "Add a point");
+          await sleep(1300);
+          tapAt(570, 2150, "TP 3"); // the list offers TP 1 to TP 5: TP 3 is the third button
+          await sleep(1300);
+          tapAt(570, 2213, "TP 4"); // TP 3 has left the list: TP 4 is the third button again, one row lower
+          await sleep(1300);
           tapAt(260, 1599, "Add a point");
           await sleep(1300);
           tapAt(385, 1735, "TP 2");
           await sleep(1300);
           tapAt(200, 1798, "TP 1");
           await sleep(1300);
-          swipe(1055, 1700, 1055, 900, 600);
-          await sleep(1300);
-          tapAt(260, 1436, "Add a point");
-          await sleep(1300);
-          tapAt(200, 1436, "TP 3");
-          await sleep(1300);
-          tapAt(200, 1499, "TP 4");
+          // Down to the foot of the page in two swipes (the page ends there, so the fields lie at the same place whatever the fling did)
+          swipe(1055, 1800, 1055, 900, 600);
           await sleep(1300);
           swipe(1055, 1800, 1055, 900, 600);
           await sleep(1500);
-          tapAt(300, 1567, "minutes");
+          const save = findIndigoButton();
+          if (!save) die("the declaration's Save button is not on the screen (see shots)");
+          tapAt(300, save.cy - 225, "minutes"); // the fields lie 225 px above the button
           await sleep(1000);
           adb("shell", "input", "text", "9");
           await sleep(900);
-          tapAt(780, 1567, "seconds");
-          await sleep(1000);
+          adb("shell", "input", "keyevent", "KEYCODE_TAB"); // on to the seconds: the keyboard has scrolled the page, so its place is not aimed at
+          await sleep(900);
           adb("shell", "input", "text", "0");
           await sleep(900);
-          back();
+          if (keyboardShown()) back();
           await sleep(1500);
           shotTo("declare-before-save");
-          tapAt(540, 1742, "Save declaration");
+          const saveNow = findIndigoButton();
+          if (!saveNow) die("the declaration's Save button is not on the screen (see shots)");
+          tapAt(540, saveNow.cy, "Save declaration");
           await sleep(25_000); // the flight order is made by the Celery worker: being made, then ready
           for (let i = 0; i < 3; i++) {
             swipe(1055, 1900, 1055, 900, 600);

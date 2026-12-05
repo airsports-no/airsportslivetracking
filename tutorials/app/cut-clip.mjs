@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Cuts a phone recording (record-app.mjs) down to the stretches that tell a story: hard cuts, 30 fps, no sound, optionally with a
-// part of the picture covered (a list that must not be on screen), and writes the pilot's taps (<clip>.taps.json) mapped to the
+// part of the picture covered (`mask` below a line, `bands` for strips) (a list that must not be on screen), and writes the pilot's taps (<clip>.taps.json) mapped to the
 // cut's own time, for the `taps` option of an ad's video scene (a ring at each tap).
 //
 //   node app/cut-clip.mjs app/cuts/fly-today-register.json
@@ -34,7 +34,11 @@ const chains = [];
 let start = 0;
 const out = { taps: [], segments: [] };
 spec.segments.forEach((segment, index) => {
-  const mask = segment.mask ? `,drawbox=x=0:y=ih*${segment.mask.y}:w=iw:h=ih*${1 - segment.mask.y}:color=${segment.mask.color}:t=fill` : "";
+  // `mask` covers everything below y; `bands` ([{ y, h, color }], fractions of the height) cover a horizontal strip each (a line of text that
+  // must not be on screen, such as the local site's "the e-mail could not be sent")
+  const mask =
+    (segment.mask ? `,drawbox=x=0:y=ih*${segment.mask.y}:w=iw:h=ih*${1 - segment.mask.y}:color=${segment.mask.color}:t=fill` : "") +
+    (segment.bands ?? []).map((band) => `,drawbox=x=0:y=ih*${band.y}:w=iw:h=ih*${band.h}:color=${band.color}:t=fill`).join("");
   const input = index;
   chains.push(`[${input}:v]trim=start=${segment.from}:end=${segment.to},setpts=PTS-STARTPTS${mask},fps=30[v${index}]`);
   const length = segment.to - segment.from;

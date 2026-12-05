@@ -149,7 +149,7 @@ export default defineTutorial({
       await search();
       await page.getByRole("button", { name: "Create task" }).click();
       await page.getByRole("combobox", { name: "Task type Choose a task type" }).click();
-      await page.getByRole("option", { name: "Air Sports Race", exact: true }).click();
+      await page.locator(".my-react-select__option").getByText("Air Sports Race", { exact: true }).click();
       await page.getByRole("combobox", { name: /Contest/ }).click();
       await page.keyboard.insertText(CONTEST);
       await page.getByRole("option", { name: CONTEST }).click();
@@ -381,14 +381,14 @@ export default defineTutorial({
     await page.locator(".leaflet-container").waitFor();
     await page.waitForTimeout(2500);
     await endHidden();
-    const glider = page.locator('path[stroke="lightblue"]').first();
+    const glider = page.locator('path[stroke="#3b82f6"][stroke-dasharray]').first();
     await narrate("The first pilot flew straight through the glider site, so its {other penalties} are zero.", async () => {
       await highlight(page.getByText("Other penalties"), { durationMs: 3500 });
     });
     await narrate("An information zone costs nothing, and the log does not mention it. {Zoom in} to see the track inside it.", async () => {
       const box = (await glider.boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, -240);
+      await page.mouse.wheel(0, -720);
     });
     await pause(3000);
 
@@ -399,9 +399,9 @@ export default defineTutorial({
     await endHidden();
     await chapter("What the pilot sees");
     await narrate("The {rules} on the flight order say what the zones cost in this task.", async () => {
-      await zoomPdf(1, { y: 0.58, height: 0.3, x: 0.02, width: 0.76 });
+      await zoomPdf(1, { y: 0.54, height: 0.3, x: 0.04, width: 0.92 });
     });
-    await say("A prohibited zone is a one-off penalty, and a penalty zone costs points for each second after the grace time.", { aside: true });
+    await say("A prohibited zone is a one-off penalty, and a penalty zone costs points for each second after the grace time, with no upper limit in this task.", { aside: true });
     await startHidden();
     await showPdf(fo, { pages: [4], width: "page" });
     await endHidden();
