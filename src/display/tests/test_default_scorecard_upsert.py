@@ -175,3 +175,66 @@ class TestEveryDefaultScorecardIsRefreshedByItsKey(TestCase):
                 call_command("createdefaultscores")
                 self.assertEqual(name, Scorecard.objects.get(shortcut_name=key).name)
         self.assertEqual(len(self.defaults), Scorecard.objects.count())
+
+
+class TestAdoptionOfAScorecardWithAnOldName(TestCase):
+    """The rename-by-name steps the builders had: an original with an old name and no key becomes the default."""
+
+    CASES = [
+        # builder module, key, old name, new name
+        ("default_scorecard_airsports", "Air Sports Race", "Airsports", "Air Sports Race"),
+        ("default_scorecard_poker_run", "Pilot Poker Run", "Poker run", "Pilot Poker Run"),
+        ("default_scorecard_nordic_asr", "Nordic Air Sports Race", "nordicasr", "Nordic Air Sports Race"),
+        ("default_scorecard_airsport_challenge", "AirSport Challenge", "Airsports Challenge 2023", NAME),
+        ("default_scorecard_airsport_challenge", "AirSport Challenge", "AirSport Challenge 2023", NAME),
+        ("default_scorecard_airsport_challenge", "AirSport Challenge", OLD_NAME, NAME),
+    ]
+
+    def _builder(self, module):
+        return importlib.import_module(f"display.default_scorecards.{module}").get_default_scorecard
+
+    def test_an_original_with_the_old_name_and_no_key_is_adopted(self):
+        for module, key, old, new in self.CASES:
+            with self.subTest(module=module, old=old):
+                _clean_database()
+                legacy = Scorecard.objects.create(name=old)  # the model's default key
+                self._builder(module)()
+                self.assertEqual(1, Scorecard.objects.count())
+                legacy.refresh_from_db()
+                self.assertEqual((key, new), (legacy.shortcut_name, legacy.name))
+                self._builder(module)()
+                self.assertEqual(1, Scorecard.objects.count())
+
+    def test_adoption_keeps_the_old_name_when_the_new_one_is_taken(self):
+        for module, key, old, new in self.CASES:
+            with self.subTest(module=module, old=old):
+                _clean_database()
+                legacy = Scorecard.objects.create(name=old)
+                stranger = Scorecard.objects.create(name=new, shortcut_name="admin-made")
+                before = Scorecard.objects.filter(pk=stranger.pk).values().get()
+                self._builder(module)()
+                legacy.refresh_from_db()
+                self.assertEqual((key, old), (legacy.shortcut_name, legacy.name))
+                self.assertEqual(before, Scorecard.objects.filter(pk=stranger.pk).values().get())
+                self.assertEqual(2, Scorecard.objects.count())
+
+    def test_an_old_named_scorecard_is_left_alone_when_the_key_exists(self):
+        for module, key, old, new in self.CASES:
+            with self.subTest(module=module, old=old):
+                _clean_database()
+                self._builder(module)()
+                stranger = Scorecard.objects.create(name=old, shortcut_name="admin-made")
+                before = Scorecard.objects.filter(pk=stranger.pk).values().get()
+                self._builder(module)()
+                self.assertEqual(before, Scorecard.objects.filter(pk=stranger.pk).values().get())
+                self.assertEqual(1, Scorecard.objects.filter(shortcut_name=key).count())
+
+    def test_an_old_named_scorecard_with_another_key_is_not_adopted(self):
+        for module, key, old, new in self.CASES:
+            with self.subTest(module=module, old=old):
+                _clean_database()
+                stranger = Scorecard.objects.create(name=old, shortcut_name="admin-made")
+                self._builder(module)()
+                stranger.refresh_from_db()
+                self.assertEqual("admin-made", stranger.shortcut_name)
+                self.assertEqual(1, Scorecard.objects.filter(shortcut_name=key).count())
