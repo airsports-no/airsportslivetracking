@@ -2,7 +2,9 @@ import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from display.contestant_scheduling.schedule_contestants import (
     _build_default_declaration_payload,
@@ -273,6 +275,39 @@ class TestContractNavigationScheduler(TestCase):
         contestant = self.navigation_task.contestant_set.get()
         self.assertEqual(1, contestant.contestant_number)
         self.assertEqual(declaration, contestant.contestanttaskconfiguration.declaration_payload)
+
+    def test_compiling_from_the_saved_declaration_holds_the_configuration_row_until_it_has_saved(self, *_args):
+        # A declaration cleared or changed in another request between the read and the save would be written over with
+        # what was read. The row is therefore locked in the same transaction as the compile; another connection's write
+        # waits for it, which a single-connection test cannot show, so this shows that the lock is taken and held.
+        contestant = Contestant.objects.create(
+            navigation_task=self.navigation_task,
+            team=self.contest_team.team,
+            contestant_number=1,
+            takeoff_time=datetime.datetime(2026, 8, 1, 10, 0, tzinfo=datetime.timezone.utc),
+            tracker_start_time=datetime.datetime(2026, 8, 1, 9, 45, tzinfo=datetime.timezone.utc),
+            finished_by_time=datetime.datetime(2026, 8, 1, 11, 0, tzinfo=datetime.timezone.utc),
+            air_speed=70,
+            minutes_to_starting_point=5,
+            wind_speed=0,
+            wind_direction=0,
+        )
+        compiler = ContestantTaskCompiler(contestant)
+        compiler.compile(declaration_payload={"declared_sequence": ["MP", "FP"]}, force=True)
+        seen = {}
+        real_compile = ContestantTaskCompiler.compile
+
+        def compile_and_look(this, declaration_payload=None, force=False):
+            seen["atomic"] = connection.in_atomic_block
+            seen["payload"] = declaration_payload
+            seen["queries"] = [q["sql"] for q in connection.queries_log]
+            return real_compile(this, declaration_payload=declaration_payload, force=force)
+
+        with CaptureQueriesContext(connection), patch.object(ContestantTaskCompiler, "compile", compile_and_look):
+            compiler.compile_keeping_declaration()
+        self.assertTrue(seen["atomic"])
+        self.assertEqual({"declared_sequence": ["MP", "FP"]}, seen["payload"])
+        self.assertTrue(any("for update" in sql.lower() and "contestanttaskconfiguration" in sql for sql in seen["queries"]))
 
     def test_build_default_declaration_payload_always_returns_empty(self, *_args):
         # Scheduler-created contestants requiring a contract-navigation declaration start
