@@ -69,7 +69,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
         await load();
         onChanged();
       } catch (err: any) {
-        window.alert(err.message || 'Failed to remove score log entry');
+        setError(err.message || 'Failed to remove score log entry');
       } finally {
         setBusyEntryPk(null);
       }
@@ -92,7 +92,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
         await load();
         onChanged();
       } catch (err: any) {
-        window.alert(err.message || 'Failed to apply penalty');
+        setError(err.message || 'Failed to apply penalty');
       } finally {
         setApplyingPenalty(false);
       }
@@ -126,7 +126,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
           <h3 className="font-bold text-lg">Gate times &amp; penalties - contestant #{contestantNumber}</h3>
 
           {loading && <p className="py-4 text-sm text-gray-500">Loading...</p>}
-          {error && <p className="py-4 text-error text-sm">{error}</p>}
+          {error && <p role="alert" className="py-4 text-error text-sm">{error}</p>}
 
           {data && !loading && (
             <div className="py-2">

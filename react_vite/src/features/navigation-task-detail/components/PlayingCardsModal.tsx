@@ -77,7 +77,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
         await load();
         onChanged();
       } catch (err: any) {
-        window.alert(err.message || 'Failed to remove card');
+        setError(err.message || 'Failed to remove card');
       } finally {
         setBusyCardPk(null);
       }
@@ -94,7 +94,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
         await load();
         onChanged();
       } catch (err: any) {
-        window.alert(err.message || 'Failed to assign card');
+        setError(err.message || 'Failed to assign card');
       } finally {
         setAssigning(false);
       }
@@ -115,7 +115,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
           <h3 className="font-bold text-lg">Playing cards - contestant #{contestant.contestant_number}</h3>
 
           {loading && <p className="py-4 text-sm text-gray-500">Loading...</p>}
-          {error && <p className="py-4 text-error text-sm">{error}</p>}
+          {error && <p role="alert" className="py-4 text-error text-sm">{error}</p>}
 
           {data && !loading && (
             <div className="py-2">
