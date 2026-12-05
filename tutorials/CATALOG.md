@@ -18,7 +18,7 @@ Status: **done** (final render exists), **next** (being made), **planned**. Leng
 |---|---|---|---|---|---|
 | R1 | `route-editor-basics` | The route editor | everyone who draws a route | the tools one by one: the guide, placing, moving and deleting points, curves, gate widths and types, take-off and landing gates, undo, the map selector, validation, save, the route list | done |
 | R2 | `one-route-four-tasks` | One route, four tasks | organisers | one saved route used for precision, ANR, Air Sports Race and Air Sport Challenge; what each scores; how the gate widths set the corridor width for the race and the challenge, shown by changing widths and seeing the corridor on the live map | done |
-| R3 | `zones` | Penalty and prohibited zones | organisers | drawing prohibited, penalty and information zones; what each costs; ideas that make a task more interesting (a penalty shortcut, a zone that forces a choice, a no-fly area on the direct line), each flown and scored | next |
+| R3 | `zones` | Penalty and prohibited zones | organisers | drawing prohibited, penalty and information zones; what each costs; ideas that make a task more interesting (a penalty shortcut, a zone that forces a choice, a no-fly area on the direct line), each flown and scored | done |
 | R4 | `route-precision` | A precision route | organisers | start and finish, turning points, secret gates, procedure turns, a flown task | planned |
 | R5 | `route-anr` | An ANR corridor route | organisers | the corridor, its width, the gates, a flown task | planned |
 | R6 | `route-poker-run` | A poker run | organisers | the waypoints, the cards, a flown task | planned |
@@ -44,7 +44,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 
 | # | Script | Title | What it shows | Status |
 |---|---|---|---|---|
-| P1 | `sign-up` | Sign up for a flight | finding an open task, registering your team, booking a start time, the flight order, on the website and in the app | planned |
+| P1 | `sign-up` | Sign up for a flight | finding an open task, registering your team, booking a start time, the flight order, on the website and in the app | next |
 | P2 | `sign-up-declaration` | Sign up and declare your flight | the same for a task that needs a declaration (contract navigation: the points, the order and the time), and what the flight order and the score make of it | planned |
 
 ## For organisers

@@ -291,6 +291,43 @@ class TutorialFlights(TransactionTestCase):
         for item in flights["contestants"]:
             self.assertTrue(ContestantTrack.objects.get(contestant_id=item["id"]).calculator_finished)
 
+    def test_the_paths_recipe_gives_each_later_pilot_the_offsets_asked_for_and_nothing_else(self):
+        simulated = build_task(precision_route_geojson(legs=LEGS), name="Paths task")
+        self.manage(simulated)
+        flights = run_json(
+            simulated.navigation_task, flights=3, recipe="paths", paths="TP1:600,TP2:600;TP2:-450"
+        )
+        self.assertEqual(flights["recipe"], "paths")
+        self.assertEqual([item["role"] for item in flights["contestants"]], ["clean", "wide turn", "wide turn"])
+        self.assertEqual(flights["contestants"][0]["deviations"], [])
+        self.assertEqual(len(flights["contestants"][1]["deviations"]), 2)  # the two offsets and no timing error
+        first = " ".join(flights["contestants"][1]["deviations"])
+        self.assertIn("TP1", first)
+        self.assertIn("TP2", first)
+        self.assertIn("600", first)
+        second = flights["contestants"][2]["deviations"]
+        self.assertEqual(len(second), 1)
+        self.assertIn("TP2", second[0])
+        self.assertIn("-450", second[0])
+        for item in flights["contestants"]:
+            self.assertTrue(ContestantTrack.objects.get(contestant_id=item["id"]).calculator_finished)
+
+    def test_the_paths_recipe_and_the_paths_option_need_each_other_and_a_gate_of_the_route(self):
+        simulated = build_task(precision_route_geojson(legs=LEGS), name="Bad paths task")
+        self.manage(simulated)
+        task = simulated.navigation_task
+        before = own_persons().count()
+        for options in (
+            {"recipe": "paths"},
+            {"recipe": "wide", "paths": "TP2:300"},
+            {"recipe": "paths", "paths": "TP2"},
+            {"recipe": "paths", "paths": "TP2:far"},
+            {"recipe": "paths", "paths": "Nowhere:300"},
+        ):
+            with self.assertRaises(CommandError, msg=str(options)):
+                run_json(task, **options)
+        self.assertEqual(own_persons().count(), before)
+
     def test_the_plain_report_says_what_was_made(self):
         simulated = build_task(precision_route_geojson(legs=LEGS), name="Report task")
         self.manage(simulated)

@@ -44,6 +44,8 @@ is the method and the things the README cannot tell you.
 - **A flight that leaves the line.** `tutorial_flights --recipe wide --wide-gate "<gate>" --wide-metres N` makes the
   first pilot perfect and the others fly that far to the side of the gate: it shows a corridor being left, or not left
   where the gate is wide.
+  `--recipe paths --paths "WP 2:700;WP 3:-700"` gives each later pilot its own list of sideways offsets at gates, for
+  flights through zones: pull a pilot's track and test it against the zone before you draw the zone in the video.
 - **Replay** of flown flights on the live map: the `replay_path` (`?mode=playback&autoplay=true`), with `&speed=12`.
 
 If a contest or an account is missing, run the two commands above (and `tutorial_account`) rather than making data by
@@ -201,6 +203,10 @@ render with `--no-record`.
 
 Start `npm run review` only after `make` has finished: it reads the render's subtitles, and a review started during
 a render compares against the old text. Do not start a recording close to midnight when the script uses `day(0)`.
+
+A task keeps the route it was made with, and Reload route is refused once it has contestants: plan one task per set
+of route changes. On the live map, click a pilot's log line to jump to that moment, zoom once, then press Play. Do not
+say a line about a PDF page over the whole page: zoom to the part first, or the caption covers it.
 
 **Hide a page load** by highlighting the button in the tied line, then `startHidden()`, the click, a wait for the next
 page, `endHidden()`. A `startHidden()` after the click still shows the white page. Before 08:00, use yesterday for an

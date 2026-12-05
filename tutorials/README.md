@@ -290,6 +290,12 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   an Air Sports Race or Challenge task where that gate is narrow, inside it where the gate is wide enough. Without `--wide-gate` the seed
   chooses one of the gates between the first and the last. `--wide-gate` and `--wide-metres` only apply to the gate-timed task types; the other
   families give the later pilots their worst error instead.
+- **A flight through, beside or round a zone.** `--recipe paths --paths "WP 2:700;WP 3:-700;WP 4:-900"` makes the first pilot perfect and
+  gives every later pilot one path (the paths in turn when there are more pilots): lateral offsets at gates, `<gate>:<metres>`, joined by `,`
+  inside a path and by `;` between pilots, positive to the right of the gate. No other error is added. The generator moves the gate, and the
+  point flown on past a sharp turn, perpendicular to the incoming leg and flies straight lines between the moved points, so check where a path
+  really goes (pull the track from `ContestantReceivedPosition`) before drawing a zone for it; `scripts/zones.ts` and the zones section of
+  `.claude/skills/make-video/references/site-recipes.md` have the paths and the zones that fit. Only gate-timed task types.
 
 **Video clips** (`showClip`, a file of `public/media/`: a phone recording cut with `app/cut-clip.mjs`, which can cut several recordings into one file)
 

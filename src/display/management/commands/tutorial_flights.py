@@ -23,7 +23,9 @@ persons of deleted tasks that it made earlier are removed too. See display/servi
 Recipes (--recipe): wide (the first pilot is perfect and every other one flies --wide-metres, 700 by default, to the side of one gate,
 --wide-gate or one the seed chooses: for a corridor, a flight that leaves it where it is narrow; gate-timed task types),
 clean (no errors, or a second or two), typical (timing errors of 3 to 9 seconds at three or four gates),
-mixed (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the rest typical).
+mixed (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the rest typical),
+paths (the first pilot is perfect, every later pilot flies the path of --paths: lateral offsets at gates, for a flight through, beside or
+round a zone; no other error).
 --spacing-seconds MIN[-MAX] sets the seconds between take-offs (default 3, 4 or 5 minutes; at least 5: closer and the aircraft lie on
 top of each other on the map). The errors depend on the task type: late or early at gates, a missed gate or a declared point not
 flown (gate-timed, contract and hunts), a circle's radius or centre, a short flight or a landing outside the area (duration), gates
@@ -88,6 +90,14 @@ class Command(BaseCommand):
             default=tutorial_flights.DEFAULT_WIDE_METRES,
             help="With --recipe wide: how many metres to the side of the gate (default %(default)s).",
         )
+        parser.add_argument(
+            "--paths",
+            metavar="PATHS",
+            help="With --recipe paths: what each pilot after the first flies, as lateral offsets at gates: pilots separated by ';', the "
+            "offsets of one pilot by ',', each '<gate>:<metres>' with the metres to the right of the gate (negative: to the left), "
+            "e.g. 'WP 2:700,WP 3:700;WP 2:-700,WP 3:-700;WP 4:800'. The first pilot is perfect, the others have no other error. "
+            "For flights that pass through a zone, beside it, or round it.",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -111,6 +121,7 @@ class Command(BaseCommand):
                 contestant_id=options["contestant"],
                 wide_gate=options["wide_gate"],
                 wide_metres=options["wide_metres"],
+                paths=tutorial_flights.parse_paths(options["paths"]),
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error
