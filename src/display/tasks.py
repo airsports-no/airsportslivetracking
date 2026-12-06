@@ -227,6 +227,16 @@ def check_smtp_credits_task():
 
 
 @app.task
+def register_pending_person_devices():
+    """Register in Traccar the devices of the people (and the hardware trackers) whose registration failed because
+    Traccar was unreachable or refused us at the time. Bounded per run, and cheap when nothing is pending."""
+    from display.services.person_devices import ensure_upcoming_tracker_devices, register_pending_people
+
+    register_pending_people()
+    ensure_upcoming_tracker_devices()
+
+
+@app.task
 def send_pilot_push_notifications():
     from display.services.push_notifications import (
         notify_not_tracking,

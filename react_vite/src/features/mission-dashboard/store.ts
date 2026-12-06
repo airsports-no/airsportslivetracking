@@ -23,6 +23,7 @@ interface MissionDashboardState {
     fetchMyPreviousFlights: (force?: boolean) => Promise<void>;
     fetchMyContestTeams: (force?: boolean) => Promise<void>;
     fetchContestResults: (contestId: number, force?: boolean) => Promise<void>;
+    refreshContestAfterSettingsSaved: (contestId: number) => Promise<void>;
     fetchClubs: () => Promise<void>;
     fetchManagedClubs: (force?: boolean) => Promise<void>;
     fetchAircrafts: () => Promise<void>;
@@ -121,6 +122,12 @@ export const useMissionDashboardStore = create<MissionDashboardState>((set, get)
                 [contestId]: results,
             }
         }));
+    },
+    // Saving the contest settings can change what the page shows: the totals (overall result
+    // type, auto-sum), the heading, dates, time zone, visibility. Reload both the contest and the
+    // leaderboard results the contest page keeps in the store.
+    refreshContestAfterSettingsSaved: async (contestId) => {
+        await Promise.all([get().fetchContest(contestId, true), get().fetchContestResults(contestId, true)]);
     },
     fetchClubs: async () => {
         const clubs = await api.fetchClubs();

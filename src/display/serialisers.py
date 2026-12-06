@@ -220,8 +220,8 @@ class PersonSerialiser(CountryFieldMixin, serializers.ModelSerializer):
 
     class Meta:
         model = Person
-        fields = "__all__"
-        # exclude = ("phone",)
+        # traccar_devices_registered is an internal mark: it is not part of any API response
+        exclude = ("traccar_devices_registered",)
 
 
 class OwnPersonSerialiser(PersonSerialiser):
@@ -250,7 +250,7 @@ class PersonSerialiserExcludingTracking(CountryFieldMixin, serializers.ModelSeri
 
     class Meta:
         model = Person
-        exclude = ("app_tracking_id", "simulator_tracking_id")
+        exclude = ("app_tracking_id", "simulator_tracking_id", "traccar_devices_registered")
         # Person.email is unique at the model level, which makes ModelSerializer auto-attach a
         # UniqueValidator to it. This serializer is only ever used nested and unbound (no
         # instance) inside CrewSerialiser, whose create() calls Person.get_or_create() to reuse an
@@ -955,6 +955,7 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
     latitude = serializers.SerializerMethodField("get_latitude")
     longitude = serializers.SerializerMethodField("get_longitude")
     is_editor = serializers.SerializerMethodField("get_is_editor")
+    can_delete = serializers.SerializerMethodField("get_can_delete")
     contestteam_set = ContestTeamSerialiser(read_only=True, many=True)
     has_open_tasks = serializers.SerializerMethodField()
     has_flown_contestants = serializers.SerializerMethodField()
@@ -971,6 +972,10 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
 
     def get_is_editor(self, contest) -> bool:
         return contest.id in self.context.get("editable_contest_ids", set())
+
+    def get_can_delete(self, contest) -> bool:
+        """Whether the requester has the "manage & delete" level on the contest (not counting superusers)."""
+        return contest.id in self.context.get("deletable_contest_ids", set())
 
     @staticmethod
     def _has_location(contest) -> bool:

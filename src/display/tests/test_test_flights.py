@@ -1147,8 +1147,12 @@ TRACCAR_DOWN = Exception("Failed authenticating session: Invalid credentials")
 class _DownTraccar:
     """A Traccar whose every call fails with the error of a refused login (the client authenticates on first use)."""
 
+    def __init__(self):
+        self.calls = []  # (method, args) of every attempt
+
     def __getattr__(self, name):
         def fail(*args, **kwargs):
+            self.calls.append((name, args))
             raise TRACCAR_DOWN
 
         return fail
@@ -1159,8 +1163,9 @@ class TraccarDown(Scoring):
     organiser's contest exists before Traccar goes away."""
 
     def go_down(self):
+        self.down = _DownTraccar()
         for target in TRACCAR_TARGETS:
-            patcher = patch(target, return_value=_DownTraccar())
+            patcher = patch(target, return_value=self.down)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -1193,16 +1198,30 @@ class TraccarDownTest(TraccarDown, TransactionTestCase):
         delete.assert_called()
         self.assertFalse(contestants_of_test_flights(task).exists())
 
-    def test_a_real_contestant_and_person_still_register_in_traccar(self):
-        # The change is for test flights only: for everybody else a Traccar that fails still fails the save
+    def test_a_real_person_and_contestant_still_attempt_traccar_but_are_saved_during_an_outage(self):
+        # Unlike a test flight's pilot, a real person and a real hardware-tracker contestant still go to Traccar; with
+        # it down they are saved anyway, the attempt is made, and the person is marked for a later registration.
         task = build_precision()
         self.go_down()
-        with self.assertRaises(Exception) as raised:
-            Person.objects.create(first_name="Real", last_name="Pilot", email="real.pilot@example.com")
-        self.assertIn("Failed authenticating session", str(raised.exception))
+        person = Person.objects.create(first_name="Real", last_name="Pilot", email="real.pilot@example.com")
+        self.assertFalse(person.traccar_devices_registered)
+        attempted = [args[1] for name, args in self.down.calls if name == "get_or_create_device"]
+        self.assertIn(person.app_tracking_id, attempted)
+        self.down.calls.clear()
         real = Contestant.objects.get(pk=task.contestant.pk)
-        with self.assertRaises(Exception):
-            real.save()
+        real.tracking_service = "traccar"
+        real.tracking_device = "device"
+        real.tracker_device_id = "real-hardware-1"
+        real.save()
+        self.assertEqual(Contestant.objects.get(pk=real.pk).tracker_device_id, "real-hardware-1")
+        attempted = [args[1] for name, args in self.down.calls if name == "get_or_create_device"]
+        self.assertIn("real-hardware-1", attempted)
+
+    def test_a_test_flight_person_makes_no_call_to_traccar_and_keeps_the_mark(self):
+        self.go_down()
+        person = Person.objects.create(first_name="Test", last_name="Pilot", email="someone@test-flight.invalid")
+        self.assertTrue(person.traccar_devices_registered)
+        self.assertEqual(self.down.calls, [])
 
     def test_a_failed_import_is_told_from_a_queued_one(self):
         task = build_precision()

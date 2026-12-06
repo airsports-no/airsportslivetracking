@@ -34,7 +34,7 @@ To ensure a reliable track, contestants **must** configure their devices:
 Many organizations prefer the reliability of dedicated aviation hardware. ASLT has a native integration for **Flymaster** devices.
 
 ### Using a Flymaster Tracker
-1.  **Configure the Team:** In the ASLT Team Manager, change the **Tracker Service** to **"Flymaster"**.
+1.  **Configure the Team:** In the ASLT Team Manager, change the **Tracking service** to **"Flymaster"**.
 2.  **Tracking ID:** Enter the device's hardware ID.
 3.  **Data Ingestion:** ASLT can receive Flymaster data via a direct HTTP POST integration (`/display/flymaster/`).
 4.  **Buffering Support:** Flymaster devices are excellent because they have robust internal memory and long battery life. Even if the entire flight is outside cellular coverage, the data can be uploaded post-flight to the ASLT server for scoring.

@@ -19,7 +19,7 @@ import PublicityIcon from './components/PublicityIcon';
 import { HelpCircle } from 'lucide-react'; // Import HelpCircle
 import { reverse, generatePath } from '../../urls';
 import { useMissionDashboardStore } from './store';
-import { canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
+import { canDeleteContest, canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
 import { fetchNavigationTask } from '../competition-map/api';
 import { formatDateInterval } from '../../utils';
 import NavigationTaskCreationFlow from '../contest-management/components/NavigationTaskCreationFlow';
@@ -63,6 +63,7 @@ const ContestDashboard = () => {
         fetchMyFutureFlights,
         fetchMyPreviousFlights,
         fetchContestResults,
+        refreshContestAfterSettingsSaved,
         fetchMyContestTeams,
         fetchOngoingNavigation,
         withdraw,
@@ -382,7 +383,7 @@ const ContestDashboard = () => {
                         contestId={contest.id}
                         editingContestTeam={editingContestTeam === 'new' ? undefined : editingContestTeam}
                         onCancel={() => setEditingContestTeam(null)}
-                        onSaved={async () => {
+                        onSaved={async savedTeam => {
                             // A full reload, not an optimistic local merge: an edit doesn't just
                             // replace the edited row's own ContestTeam (new id, old one deleted -
                             // see Contest.replace_team) - if the edited pilot/aeroplane/club
@@ -395,6 +396,10 @@ const ContestDashboard = () => {
                             // it reads from is actually fresh.
                             await refreshTeams();
                             setEditingContestTeam(null);
+                            // Non-blocking: the team is registered, only the tracking set-up is pending. Shown once the
+                            // dialog is closed and the list is fresh, so it is neither hidden behind the dialog nor
+                            // expired (5 s) while the list was reloading.
+                            if (savedTeam.tracking_notice) setToastMessage([savedTeam.tracking_notice]);
                             // The organizer may have just registered themselves (as pilot or
                             // copilot) via this admin flow - without this, the visitor-facing
                             // Register team button (driven by myContestTeams) would keep showing
@@ -413,7 +418,7 @@ const ContestDashboard = () => {
                             contestId={contest.id}
                             onCancel={() => setShowImportTeams(false)}
                             onImported={() => {
-                                setShowImportTeams(false);
+                                // The panel stays open to show the result; it closes itself via onCancel.
                                 refreshTeams();
                             }}
                         />
@@ -435,7 +440,7 @@ const ContestDashboard = () => {
                                 <ContestSettingsForm
                                     contest={contest}
                                     onSaved={() => {
-                                        fetchContest(contest.id, true);
+                                        refreshContestAfterSettingsSaved(contest.id).catch(() => {});
                                         setShowSettingsModal(false);
                                     }}
                                 />
@@ -816,6 +821,8 @@ const ContestDashboard = () => {
                                         teams={teams}
                                         onEdit={contestTeam => setEditingContestTeam(contestTeam)}
                                         onRemoved={contestTeamId => setTeams(prev => prev.filter(item => item.id !== contestTeamId))}
+                                        canRemove={canDeleteContest(contest)}
+                                        onRemoveFailed={message => setToastMessage([message])}
                                     />
                                 )}
                             </div>
@@ -841,19 +848,18 @@ const ContestDashboard = () => {
                                 <span className="text-xs opacity-70">{accessSourceLabel(contest.access_status?.source_type)}</span>
                             </div>
                             <div className="bg-base-100 rounded-lg p-3 text-sm">
-                                <div className="opacity-70">Competing pilots</div>
-                                <div className="font-semibold">
-                                    {contest.access_status?.contestants_used} /{' '}
-                                    {contest.access_status?.contestant_limit == null ? 'Unlimited' : contest.access_status.contestant_limit}
-                                </div>
-                                <div className="opacity-70 mt-2">Navigation tasks</div>
-                                <div className="font-semibold">
-                                    {contest.access_status?.tasks_used} /{' '}
-                                    {contest.access_status?.task_limit == null ? 'Unlimited' : contest.access_status.task_limit}
-                                </div>
-                                <p className="text-xs opacity-70 mt-2">
-                                    Counts include pilots and tasks that have already started, even if you later remove them.
-                                </p>
+                                {contest.access_status?.contestants_used != null && (
+                                    <>
+                                        <div className="opacity-70">Competing pilots</div>
+                                        <div className="font-semibold">
+                                            {contest.access_status.contestants_used} /{' '}
+                                            {contest.access_status.contestant_limit == null ? 'Unlimited' : contest.access_status.contestant_limit}
+                                        </div>
+                                        <p className="text-xs opacity-70 mt-2">
+                                            Counts include pilots that have already started, even if you later remove them.
+                                        </p>
+                                    </>
+                                )}
                             </div>
                         </div>
                     </div>
