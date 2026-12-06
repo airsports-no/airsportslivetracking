@@ -221,6 +221,12 @@ is fine. Check a PDF that looks wrong with `gs -sDEVICE=png16m` before reporting
 A long organiser video's first cut ran well over length: budget about 30 percent less narration than the storyboard
 suggests.
 
+People, aircraft and clubs that a video makes through the team form outlive the contest: remove them at the start
+of the script with `backend("tutorial_remove_people", ...)` (see the README). A list of aircraft, clubs, contests or
+people shows real entries when opened: `focus()` the field and `keyboard.insertText()` the whole value instead. A
+`narrate()` block needs a real step (a click, a fill, a highlight). Creating a NEW person in the team form fails on a
+machine whose Traccar rejects the login: find existing fictional people instead.
+
 **Hide a page load** by highlighting the button in the tied line, then `startHidden()`, the click, a wait for the next
 page, `endHidden()`. A `startHidden()` after the click still shows the white page. Before 08:00, use yesterday for an
 entry whose generated flight must already be over. A phone clip must show where the pilot taps: the recorder logs every tap

@@ -260,6 +260,18 @@ await say("An unknown leg is always one straight leg.", { aside: true });   // a
 | `flightOrder(taskId, contestantId, { saveTo, regenerate, timeoutMs })` | asks the site to generate the flight order of one contestant of a task the script has made (unless it is complete already; `regenerate: true` makes it again), waits for the worker (10 to 20 s: put it between `startHidden()` and `endHidden()`) and returns the path `showPdf` takes. It stops the script with the site's message when the generation fails, and after three minutes (`timeoutMs`) when it never finishes, usually because no Celery worker is running. `saveTo: "out/findings/fo.pdf"` also saves the PDF there (relative to `tutorials/`), to run `npm run pdf-grid` on it. It really runs in `check` too |
 | `account.email`, `account.displayName` | the account the tool is logged in as, so no script types an e-mail address: `["--owner", account.email]`. The automatic login saves it beside the session (`.auth/account.json`); after a login by hand set `TUTORIAL_ACCOUNT_EMAIL` in `.env` |
 
+**Aircraft, clubs and people made through the team form.** Deleting a contest (`cleanUp.contests`) removes its teams, but not the
+people, aeroplanes and clubs the team form created or reused, so they would pile up in the development database. A script that
+uses the form removes its own at the start (in the hidden part, before it makes them again):
+`await backend("tutorial_remove_people", ["--aeroplane", "LN-ZQ1", "--club", "Lakeside Loop Flyers"])`, and `["--email", "<name>@demo.invalid"]`
+for a person it made with "New" (the address must end in `@demo.invalid`, or nothing is removed). Development only (it refuses unless `DEBUG`).
+It removes exactly what is named, and only when nothing uses it any more: a person without an account whose team is in no contest and on no
+task (the team and crew go with them), a team on a named aeroplane that is in no contest and on no task (and its crew when no other team has
+it), then the aeroplane and the club when no team has them. Anything still in use is kept and listed (`Kept:`, or `kept` with `--json`). See
+`display/management/commands/tutorial_remove_people.py`, tested in `display/tests/test_tutorial_remove_people.py`. Note that on a development
+machine where Traccar rejects the application's login, "New" in the team form answers "Internal Server Error" (a new person registers a
+Traccar device): such a video finds people that already exist instead.
+
 For a task the tutorial has just made, `tutorial_flights` adds fictional pilots with generated, scored flights, so the live map
 has something to show:
 

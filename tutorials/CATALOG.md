@@ -52,8 +52,8 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | # | Script | Title | What it shows | Status |
 |---|---|---|---|---|
 | O1 | `contest-admin` | Running a contest | the contest page: settings, visibility, who may help (permissions), the set-up checklist, several tasks in one contest, duplicating a task | done |
-| O2 | `teams` | Teams and pilots | adding a team, importing a list, pilots registering themselves, aircraft and clubs | next |
-| O3 | `scheduling` | Scheduling the start list | the scheduling tool: its parameters, running it, adjusting the result, Quick Add for one pilot | planned |
+| O2 | `teams` | Teams and pilots | adding a team, importing a list, pilots registering themselves, aircraft and clubs | done |
+| O3 | `scheduling` | Scheduling the start list | the scheduling tool: its parameters, running it, adjusting the result, Quick Add for one pilot | next |
 | O4 | `batch-editing` | Changing many contestants at once | batch update (times, wind, speed), moving the whole field, clearing contestants | planned |
 | O5 | `flight-orders` | Flight orders | the configuration, maps and photos, generating for everyone, what the pilot receives | planned |
 | O6 | `scorecards` | Scorecards | what a scorecard is, changing values for one task, what a change does to scores already given | planned |
