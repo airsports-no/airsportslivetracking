@@ -109,14 +109,15 @@ def create_self_managed_contestant(
         after_the_starting_line = (
             flight_duration - datetime.timedelta(minutes=navigation_task.minutes_to_starting_point)
             if flight_duration is not None
-            else datetime.timedelta(0)
+            # A route without timed gates: no route, but the landing allowance after the starting line is still needed
+            else datetime.timedelta(minutes=navigation_task.minutes_to_landing)
         )
         final_time = starting_point_time + datetime.timedelta(hours=1) + after_the_starting_line
     elif flight_duration is not None:
         final_time = takeoff_time + flight_duration
     else:
-        # A route without any timed gates (e.g. only dummy waypoints)
-        final_time = starting_point_time
+        # A route without any timed gates (e.g. only dummy waypoints): the landing allowance after the starting point
+        final_time = starting_point_time + datetime.timedelta(minutes=navigation_task.minutes_to_landing)
     logger.debug(f"Final time is {final_time}")
     logger.debug(f"Take-off time is {contestant.takeoff_time}")
     # flight_duration already includes the task's minutes to landing, so the landing is not added again here

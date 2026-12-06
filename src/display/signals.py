@@ -476,8 +476,12 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     previous.emailmaplink_set.all().delete()
     # Gate times planned for the old take-off follow the flight when only the take-off time moved; any other change
     # (speed, wind, starting point) makes them wrong, and they are worked out again.
-    shifted = None
+    # Times the caller has put on the flight in this save (the contestant form and the API submit gate_times, which sets
+    # predefined_gate_times before the save) are what was asked for and are kept. Only times that are the ones stored, that
+    # nobody submitted, follow the take-off or are worked out again.
     stored = previous.predefined_gate_times
+    submitted = instance.predefined_gate_times != stored
+    shifted = None
     plan_fields = ("air_speed", "wind_speed", "wind_direction", "minutes_to_starting_point", "adaptive_start")
     if stored and all(getattr(previous, name) == getattr(instance, name) for name in plan_fields):
         try:
@@ -485,7 +489,8 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
             shifted = {gate: moment + shift for gate, moment in stored.items()}
         except (TypeError, AttributeError):
             shifted = None
-    instance.predefined_gate_times = shifted
+    if not submitted:
+        instance.predefined_gate_times = shifted
     if instance.takeoff_time.replace(microsecond=0) != previous.takeoff_time.replace(microsecond=0):
         instance._takeoff_time_notice = (previous.takeoff_time, had_flight_order or previous.self_registered)
 

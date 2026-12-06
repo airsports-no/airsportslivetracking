@@ -66,8 +66,16 @@ def flight_order_fields_changed(previous: Contestant, current: Contestant) -> bo
     )
 
 
-def sent_key(contestant_pk: int, new_takeoff: datetime.datetime) -> str:
-    return f"takeoff_time_message:{contestant_pk}:{new_takeoff.astimezone(datetime.timezone.utc).isoformat()}"
+def sent_key(contestant_pk: int, old_takeoff: datetime.datetime, new_takeoff: datetime.datetime) -> str:
+    """
+    The change itself: from which time to which. A retry of one change (the same pair) is the same key, a later change is
+    another, also one that goes back to a time the flight had before (A to B, B to C, C to B).
+    """
+
+    def utc(moment: datetime.datetime) -> str:
+        return moment.astimezone(datetime.timezone.utc).isoformat()
+
+    return f"takeoff_time_message:{contestant_pk}:{utc(old_takeoff)}:{utc(new_takeoff)}"
 
 
 def queue_change_message(instance: Contestant, previous_takeoff: datetime.datetime, pilot_could_know: bool) -> None:
@@ -119,10 +127,6 @@ def send_change_message(
     pilot = contestant.team.crew.member1
     if pilot is None:
         return False
-    # cache.add is atomic: two tasks for the same flight and the same new time send one message
-    if not cache.add(sent_key(contestant.pk, contestant.takeoff_time), True, SENT_MEMORY_SECONDS):
-        return False
-
     task = contestant.navigation_task
     contest = task.contest
     link = task.tracking_link
@@ -131,12 +135,18 @@ def send_change_message(
         from display.models import EmailMapLink
         from display.tasks import generate_and_maybe_notify_flight_order
 
-        # Generates it here (the task is called as a function) without e-mailing it: this message carries the link.
-        generate_and_maybe_notify_flight_order(contestant.pk, pilot.email, pilot.first_name, False)
+        # Whether the flight order is made does not depend on whether the message was sent before: when the one there was has
+        # been deleted (the time changed again) a new one is made, and when it exists (a retry) it is used as it is.
+        # Generated here (the task is called as a function) without e-mailing it: this message carries the link.
+        if not EmailMapLink.objects.filter(contestant=contestant).exists():
+            generate_and_maybe_notify_flight_order(contestant.pk, pilot.email, pilot.first_name, False)
         flight_order = EmailMapLink.objects.filter(contestant=contestant).order_by("-created_at").first()
         if flight_order is not None:
             link = flight_order.get_absolute_url()
             has_new_order = True
+    # cache.add is atomic: two tasks for the same change of the same flight send one message
+    if not cache.add(sent_key(contestant.pk, old_takeoff, contestant.takeoff_time), True, SENT_MEMORY_SECONDS):
+        return False
 
     old_text, new_text = _local(contestant, old_takeoff), _local(contestant, contestant.takeoff_time)
     sent = False

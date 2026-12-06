@@ -170,7 +170,7 @@ class TestTheMessage(NoticeBase):
         with patch(QUEUE):
             self.move(self.flight, minutes(25))
         self.flight.refresh_from_db()
-        self.keys.append(notices.sent_key(self.flight.pk, self.flight.takeoff_time))
+        self.keys.append(notices.sent_key(self.flight.pk, self.old, self.flight.takeoff_time))
         cache.delete(self.keys[-1])
         # a flight order was made for the new time
         self.link = EmailMapLink.objects.create(contestant=self.flight, orders=b"y")
@@ -197,7 +197,7 @@ class TestTheMessage(NoticeBase):
         self.assertIn(self.contest.name, message.body)
         self.assertIn(self.navigation_task.name, message.body)
         self.assertIn(self.link.get_absolute_url(), message.body)
-        generate.assert_called_once()
+        generate.assert_not_called()  # the flight order of the new time exists, and is the one linked
         # The product's branded template, as the flight order e-mail: header, signature and footer, and an HTML part
         html, mimetype = message.alternatives[0]
         self.assertEqual("text/html", mimetype)
@@ -236,3 +236,42 @@ class TestTheMessage(NoticeBase):
             sent = notices.send_change_message(self.flight, self.old, True, now=self.flight.finished_by_time + minutes(1))
         self.assertFalse(sent)
         send_mail_mock.assert_not_called()
+
+
+class TestALaterChangeBackToAnEarlierTime(NoticeBase):
+    def test_a_to_b_to_c_to_b_tells_the_pilot_each_time_and_makes_the_flight_order_again(self, *_args):
+        flight = self.make_known_flight()
+        a = flight.takeoff_time
+        b, c = a + minutes(25), a + minutes(55)
+        sent = []
+        for old, new in ((a, b), (b, c), (c, b)):
+            type(flight).objects.filter(pk=flight.pk).update(takeoff_time=new)
+            flight.refresh_from_db()
+            self.keys.append(notices.sent_key(flight.pk, old, new))
+            cache.delete(self.keys[-1])
+            # The flight order of the earlier time is gone: the change deleted it
+            EmailMapLink.objects.filter(contestant=flight).delete()
+            with patch("display.tasks.generate_and_maybe_notify_flight_order") as generate, patch(
+                "display.services.push_notifications.send_to_person", return_value=1
+            ):
+                sent.append(notices.send_change_message(flight, old, True, now=FIRST))
+            generate.assert_called_once()
+        self.assertEqual([True, True, True], sent)
+        self.assertEqual(3, len(mail.outbox))
+
+    def test_a_retry_of_the_same_change_is_one_message_and_makes_no_second_flight_order(self, *_args):
+        flight = self.make_known_flight()
+        old = flight.takeoff_time
+        type(flight).objects.filter(pk=flight.pk).update(takeoff_time=old + minutes(25))
+        flight.refresh_from_db()
+        self.keys.append(notices.sent_key(flight.pk, old, flight.takeoff_time))
+        cache.delete(self.keys[-1])
+        EmailMapLink.objects.filter(contestant=flight).delete()
+        with patch("display.tasks.generate_and_maybe_notify_flight_order") as generate, patch(
+            "display.services.push_notifications.send_to_person", return_value=1
+        ):
+            first = notices.send_change_message(flight, old, True, now=FIRST)
+            EmailMapLink.objects.create(contestant=flight, orders=b"z")  # what the first call made
+            second = notices.send_change_message(flight, old, True, now=FIRST)
+        self.assertEqual((True, False), (first, second))
+        generate.assert_called_once()
