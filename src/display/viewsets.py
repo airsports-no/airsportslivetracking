@@ -1911,13 +1911,17 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Mode
         """
         Copy every ContestTeam registered in `source_contest` (or only `team_ids`, if given) into
         this contest. Port of the legacy import_contest_team_from_contest view (views.py), but
-        unlike that view (and this action's own first version - a raw row copy with no dedup, no
-        capacity check, and no atomicity across rows), every imported team goes through
-        commit_team_registration - the same capacity/duplicate/cross-team invariants and contest
-        row lock display.register_team enforces - and the whole import is one transaction, so a
-        rejection partway through leaves none of it committed rather than a partial import.
+        unlike that view every imported team goes through commit_team_registration - the same
+        capacity/duplicate/cross-team invariants and contest row lock display.register_team
+        enforces - and the whole import is one transaction, so a capacity rejection leaves none of
+        it committed rather than a partial import.
+
+        Teams that are already registered here are skipped, and so are teams with a pilot who is
+        already in another team of this contest (a pilot can be in only one team per contest);
+        both are reported by name in the response rather than failing the import:
+        {"imported": [...], "already_registered": [team names], "not_imported": [{"team", "reason"}]}.
         """
-        from display.services.team_registration import commit_team_registration
+        from display.services.team_registration import _assert_no_conflicting_registration, commit_team_registration
 
         target_contest = self.get_object()
         source_contest_id = request.data.get("source_contest")
@@ -1932,27 +1936,51 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Mode
         if team_ids is not None:
             contest_teams = contest_teams.filter(team_id__in=team_ids)
 
+        imported = []
+        already_registered = []
+        not_imported = []
         try:
             with transaction.atomic():
-                imported = [
-                    commit_team_registration(
-                        target_contest,
-                        pilot=contest_team.team.crew.member1,
-                        copilot=contest_team.team.crew.member2,
-                        aeroplane=contest_team.team.aeroplane,
-                        club=contest_team.team.club,
-                        tracking_data={
-                            "air_speed": contest_team.air_speed,
-                            "tracking_service": contest_team.tracking_service,
-                            "tracking_device": contest_team.tracking_device,
-                            "tracker_device_id": contest_team.tracker_device_id,
-                        },
+                for contest_team in contest_teams:
+                    team = contest_team.team
+                    if ContestTeam.objects.filter(contest=target_contest, team=team).exists():
+                        already_registered.append(str(team))
+                        continue
+                    try:
+                        _assert_no_conflicting_registration(
+                            target_contest,
+                            team,
+                            pilot=team.crew.member1,
+                            copilot=team.crew.member2,
+                        )
+                    except DjangoValidationError as exc:
+                        not_imported.append({"team": str(team), "reason": " ".join(exc.messages)})
+                        continue
+                    imported.append(
+                        commit_team_registration(
+                            target_contest,
+                            pilot=team.crew.member1,
+                            copilot=team.crew.member2,
+                            aeroplane=team.aeroplane,
+                            club=team.club,
+                            tracking_data={
+                                "air_speed": contest_team.air_speed,
+                                "tracking_service": contest_team.tracking_service,
+                                "tracking_device": contest_team.tracking_device,
+                                "tracker_device_id": contest_team.tracker_device_id,
+                            },
+                        )
                     )
-                    for contest_team in contest_teams
-                ]
         except DjangoValidationError as exc:
             raise drf_exceptions.ValidationError(exc.messages if hasattr(exc, "messages") else str(exc))
-        return Response(ContestTeamNestedSerialiser(imported, many=True).data, status=status.HTTP_201_CREATED)
+        return Response(
+            {
+                "imported": ContestTeamNestedSerialiser(imported, many=True).data,
+                "already_registered": already_registered,
+                "not_imported": not_imported,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

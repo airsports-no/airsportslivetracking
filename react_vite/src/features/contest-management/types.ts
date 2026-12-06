@@ -80,6 +80,14 @@ export interface AdminTeamRegistrationPayload {
     tracker_device_id?: string;
 }
 
+export interface ImportTeamsResult {
+    imported: ContestTeamListItem[];
+    /** Names of the teams that were already registered in the target contest and so were skipped. */
+    already_registered: string[];
+    /** Teams that could not be imported (for instance a pilot who is already in another team here). */
+    not_imported: { team: string; reason: string }[];
+}
+
 export interface ContestTeamListItem {
     id: number;
     contest: number;

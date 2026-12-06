@@ -414,7 +414,7 @@ const ContestDashboard = () => {
                             contestId={contest.id}
                             onCancel={() => setShowImportTeams(false)}
                             onImported={() => {
-                                setShowImportTeams(false);
+                                // The panel stays open to show the result; it closes itself via onCancel.
                                 refreshTeams();
                             }}
                         />

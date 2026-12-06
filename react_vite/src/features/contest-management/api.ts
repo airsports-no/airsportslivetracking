@@ -3,6 +3,7 @@ import { reverse } from '../../urls';
 import {
     AdminTeamRegistrationPayload,
     ContestTeamListItem,
+    ImportTeamsResult,
     NavigationTaskCreatePayload,
     NavigationTaskCreateResponse,
     ScorecardChoice,
@@ -179,7 +180,7 @@ export const importTeams = async (
     contestId: number,
     sourceContestId: number,
     teamIds?: number[]
-): Promise<ContestTeamListItem[]> => {
+): Promise<ImportTeamsResult> => {
     const url = reverse('contests-import-teams', contestId);
     const response = await fetch(url, {
         method: 'POST',

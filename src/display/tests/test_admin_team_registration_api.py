@@ -401,14 +401,74 @@ class TestImportTeamsApi(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.content)
 
-    def test_importing_twice_rejects_the_second_run_as_duplicate(self):
+    def _second_source_team(self, *, pilot=None, registration="LN-IMPORT2"):
+        from display.models import Crew
+
+        pilot = pilot or Person.objects.create(
+            first_name="Import2", last_name="Pilot", email=f"{registration.lower()}@example.com"
+        )
+        team = Team.objects.create(
+            crew=Crew.objects.create(member1=pilot),
+            aeroplane=Aeroplane.objects.create(registration=registration),
+            club=self.team.club,
+        )
+        ContestTeam.objects.create(contest=self.source_contest, team=team, air_speed=80)
+        return team
+
+    def test_import_reports_the_imported_teams(self):
+        response = self.client.post(
+            f"/api/v1/contests/{self.target_contest.pk}/import_teams/",
+            {"source_contest": self.source_contest.pk},
+            format="json",
+        )
+        self.assertEqual(len(response.json()["imported"]), 1)
+        self.assertEqual(response.json()["already_registered"], [])
+        self.assertEqual(response.json()["not_imported"], [])
+
+    def test_importing_twice_skips_every_team_and_reports_them_as_already_registered(self):
         url = f"/api/v1/contests/{self.target_contest.pk}/import_teams/"
         first = self.client.post(url, {"source_contest": self.source_contest.pk}, format="json")
         self.assertEqual(first.status_code, status.HTTP_201_CREATED, first.content)
 
         second = self.client.post(url, {"source_contest": self.source_contest.pk}, format="json")
-        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST, second.content)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED, second.content)
+        self.assertEqual(second.json()["imported"], [])
+        self.assertEqual(second.json()["already_registered"], [str(self.team)])
         self.assertEqual(ContestTeam.objects.filter(contest=self.target_contest, team=self.team).count(), 1)
+
+    def test_import_adds_the_missing_teams_when_some_are_already_registered(self):
+        team2 = self._second_source_team()
+        url = f"/api/v1/contests/{self.target_contest.pk}/import_teams/"
+        self.client.post(url, {"source_contest": self.source_contest.pk, "team_ids": [self.team.pk]}, format="json")
+
+        response = self.client.post(url, {"source_contest": self.source_contest.pk}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        self.assertEqual(len(response.json()["imported"]), 1)
+        self.assertEqual(response.json()["already_registered"], [str(self.team)])
+        self.assertEqual(ContestTeam.objects.filter(contest=self.target_contest).count(), 2)
+        self.assertTrue(ContestTeam.objects.filter(contest=self.target_contest, team=team2).exists())
+
+    def test_a_team_whose_pilot_is_in_another_team_here_is_reported_by_name_not_failed(self):
+        # The same pilot flying another aeroplane in the source contest: a pilot can only be in one team per contest.
+        clash = self._second_source_team(pilot=self.team.crew.member1, registration="LN-CLASH")
+        other = self._second_source_team(registration="LN-OTHER")
+
+        response = self.client.post(
+            f"/api/v1/contests/{self.target_contest.pk}/import_teams/",
+            {"source_contest": self.source_contest.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        body = response.json()
+        registered_here = set(ContestTeam.objects.filter(contest=self.target_contest).values_list("team_id", flat=True))
+        # Source rows come in one order or the other; exactly one of the two teams of the shared pilot gets in.
+        self.assertIn(other.pk, registered_here)
+        self.assertEqual(len(registered_here & {self.team.pk, clash.pk}), 1)
+        self.assertEqual(len(body["not_imported"]), 1)
+        self.assertIn(body["not_imported"][0]["team"], {str(self.team), str(clash)})
+        self.assertIn("already registered", body["not_imported"][0]["reason"])
 
     @override_settings(ACCESS_ENFORCEMENT_MODE="enforce", DEFAULT_FREE_CONTESTANT_LIMIT=0)
     def test_import_respects_capacity_and_is_all_or_nothing(self):

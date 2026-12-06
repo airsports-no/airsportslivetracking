@@ -4,11 +4,13 @@ import { selectStyles } from '../../../utils/selectStyles';
 import { fetchContests } from '../../mission-dashboard/api';
 import { Contest } from '../../mission-dashboard/types';
 import * as api from '../api';
-import { ContestTeamListItem } from '../types';
+import { ImportTeamsResult } from '../types';
+import { importTeamsSummary } from '../importTeamsSummary';
 
 interface ImportTeamsPanelProps {
     contestId: number;
-    onImported: (imported: ContestTeamListItem[]) => void;
+    /** Called when an import has finished; the panel stays open to show what it did, until it is closed. */
+    onImported: (result: ImportTeamsResult) => void;
     onCancel: () => void;
 }
 
@@ -23,6 +25,7 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [result, setResult] = useState<ImportTeamsResult | null>(null);
 
     useEffect(() => {
         fetchContests({ excludeTasks: true })
@@ -36,8 +39,9 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
         setSubmitting(true);
         setError(null);
         try {
-            const imported = await api.importTeams(contestId, sourceContestId);
-            onImported(imported);
+            const importResult = await api.importTeams(contestId, sourceContestId);
+            setResult(importResult);
+            onImported(importResult);
         } catch (err) {
             setError((err as Error).message);
         } finally {
@@ -62,15 +66,30 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
                     />
                 </label>
                 <p className="text-xs text-gray-500 mt-1">
-                    Every team registered in the source contest will be copied here. Running this twice will duplicate
-                    registrations, same as the legacy import page.
+                    Every team registered in the source contest that is not already registered here will be copied.
+                    Teams that are already registered are skipped, so importing again is safe. A team whose pilot is
+                    already in another team of this contest is not imported and is listed afterwards.
                 </p>
 
                 {error && <div className="alert alert-error mt-2">{error}</div>}
+                {result && (
+                    <div className="alert alert-success mt-2 flex-col items-start text-sm">
+                        <span>{importTeamsSummary(result)}</span>
+                        {result.not_imported.length > 0 && (
+                            <ul className="list-disc ml-5">
+                                {result.not_imported.map(item => (
+                                    <li key={item.team}>
+                                        {item.team}: {item.reason}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                )}
 
                 <div className="card-actions justify-end mt-4">
                     <button type="button" className="btn btn-ghost" onClick={onCancel}>
-                        Cancel
+                        {result ? 'Close' : 'Cancel'}
                     </button>
                     <button type="button" className="btn btn-primary" disabled={!sourceContestId || submitting} onClick={handleImport}>
                         {submitting && <span className="loading loading-spinner"></span>}
