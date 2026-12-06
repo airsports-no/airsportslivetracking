@@ -217,3 +217,11 @@ class TestContestTeamsInOneRequest(QueryBase):
     def test_without_the_parameter_the_list_is_what_it_was(self, *_args):
         data, _ = self.contest_teams(nested=False)
         self.assertIsInstance(data[0]["team"], int)
+
+
+class TestTaskDetailNamesTheContest(QueryBase):
+    def test_the_detail_names_the_contest_for_the_start_list(self, *_args):
+        self.add_flights(1)
+        data, _, _ = self.fetch()
+        self.assertEqual("Safety Contest", data["contest_name"])
+        self.assertTrue(data["user_has_change_permission"])
