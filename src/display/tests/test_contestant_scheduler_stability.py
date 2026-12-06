@@ -73,6 +73,49 @@ class TestSchedulerStability(TestCase):
         last = max(t.start_slot + t.flight_time for t in solved)
         self.assertEqual(round(solver.objective_value), last)
 
+    def fixed(self, pk, start, flight_time=60, aircraft="aircraft9", **kwargs):
+        return TeamDefinition(
+            pk, flight_time, f"tracker{pk}", "traccar", aircraft, pk * 10, pk * 10 + 1, True, start, **kwargs
+        )
+
+    def test_a_fixed_flight_holds_its_tracker_for_its_stored_window(self):
+        # Takes off 11:00 but has held the tracker since 10:45 and holds it until 12:10: another flight on that tracker, with
+        # another crew and aircraft, may not use it from 10:00 for 50 minutes (that would end at 10:50).
+        fixed = self.fixed(-1, self.START + datetime.timedelta(minutes=60))
+        fixed.tracker_id = "shared"
+        fixed.tracker_window = (self.START + datetime.timedelta(minutes=45), self.START + datetime.timedelta(minutes=130))
+        team = self.team(0, flight_time=50)
+        team.tracker_id = "shared"
+        Solver(
+            self.START, [fixed, team], minimum_start_interval=5, minimum_finish_interval=2, tracker_switch_time=0
+        ).schedule_teams()
+        self.assertGreaterEqual(team.start_time, self.START + datetime.timedelta(minutes=130))
+
+    def test_a_take_off_a_few_seconds_before_the_minute_is_not_reused_early(self):
+        # 09:59:30 + 60 minutes lands 10:59:30; with 30 minutes of aircraft switch the aircraft is free at 11:29:30
+        fixed = self.fixed(-1, self.START - datetime.timedelta(seconds=30), aircraft="aircraft0")
+        team = self.team(0)
+        Solver(
+            self.START, [fixed, team], minimum_start_interval=5, minimum_finish_interval=2, aircraft_switch_time=30
+        ).schedule_teams()
+        self.assertGreaterEqual(team.start_time, self.START + datetime.timedelta(minutes=89, seconds=30))
+        self.assertEqual(self.START + datetime.timedelta(minutes=90), team.start_time)
+
+    def test_the_current_schedule_is_returned_to_the_second(self):
+        current = {
+            0: self.START + datetime.timedelta(seconds=50),
+            1: self.START + datetime.timedelta(minutes=5, seconds=50),
+        }
+        teams = [self.team(pk, current=current[pk]) for pk in (0, 1)]
+        solved = self.solve(teams)
+        self.assertEqual(current, solved)
+
+    def test_seconds_that_break_a_rule_are_not_kept(self):
+        # 4 minutes 30 seconds apart: the same minutes as 0 and 5 apart would be allowed, the real times are not
+        current = {0: self.START, 1: self.START + datetime.timedelta(minutes=4, seconds=30)}
+        solved = self.solve([self.team(pk, current=current[pk]) for pk in (0, 1)])
+        self.assertGreaterEqual(abs((solved[1] - solved[0]).total_seconds()), 300)
+
     def test_a_first_run_is_slowest_first_when_that_costs_nothing(self):
         # Equal flight times, so every order gives the same length; the slower aircraft take off first.
         teams = [

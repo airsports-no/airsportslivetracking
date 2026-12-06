@@ -28,6 +28,7 @@ class TeamDefinition:
         hint_start_time: Optional[datetime.datetime] = None,
         air_speed: Optional[float] = None,
         resource_only: bool = False,
+        tracker_window: Optional[tuple] = None,
     ):
         """
 
@@ -47,6 +48,8 @@ class TeamDefinition:
         :param resource_only: A flight the run does not move that only keeps its aircraft, crew and tracker busy (for
             example one that landed shortly before the first possible take-off). It is not part of the overtaking
             rules and not of the length of the schedule.
+        :param tracker_window: (tracker start, finished-by) of a flight that is not moved, as stored: the tracker is held
+            for all of it, whatever lead time and landing margin this run uses.
         """
         self.pk = pk
         self.flight_time = int(np.ceil(flight_time))
@@ -62,6 +65,7 @@ class TeamDefinition:
         self.hint_start_time = hint_start_time
         self.air_speed = air_speed
         self.resource_only = resource_only
+        self.tracker_window = tracker_window
 
     def get_tracker_id(self):
         return f"{self.tracker_id.replace(':', '_')}_{self.tracker_service}"
@@ -121,6 +125,7 @@ class Solver:
         tracker_switch_time: int = 5,
         tracker_start_lead_time: int = 0,
         crew_switch_time: int = 20,
+        tracker_finish_margin: int = 0,
     ):
         self.first_takeoff_time = first_takeoff_time
         self.teams = teams
@@ -134,6 +139,8 @@ class Solver:
         self.tracker_switch_time = int(np.ceil(tracker_switch_time / self.minutes_per_slot))
         self.crew_switch_time = int(np.ceil(crew_switch_time / self.minutes_per_slot))
         self.tracker_start_lead_time = int(np.ceil(tracker_start_lead_time / self.minutes_per_slot))
+        # tracker_start_lead_time is the lead plus the margin after the landing that the tracker is also held for
+        self.tracker_finish_margin = min(int(np.ceil(tracker_finish_margin / self.minutes_per_slot)), self.tracker_start_lead_time)
         # Reasons the schedule was refused (only set when no schedule was found).
         self.optimisation_messages = []
         # Neutral remarks about a schedule that was found (not warnings).
@@ -144,6 +151,9 @@ class Solver:
 
     def time_to_slot(self, takeoff_time: datetime.datetime) -> int:
         return math.floor(((takeoff_time - self.first_takeoff_time).total_seconds() / 60) / self.minutes_per_slot)
+
+    def time_to_slot_up(self, moment: datetime.datetime) -> int:
+        return math.ceil(((moment - self.first_takeoff_time).total_seconds() / 60) / self.minutes_per_slot)
 
     @property
     def scheduled_teams(self) -> List[TeamDefinition]:
@@ -184,6 +194,8 @@ class Solver:
         movable = [t for t in self.scheduled_teams if not t.frozen]
         if not movable or any(t.hint_start_time is None for t in movable):
             return None
+        if not self._exact_feasible({t.pk: (t.hint_start_time if not t.frozen else t.start_time) for t in self.teams}):
+            return None
         model, start_vars, latest_finish, _before = self._build_model()
         for team in movable:
             slot = self.time_to_slot(team.hint_start_time)
@@ -195,6 +207,64 @@ class Solver:
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return None
         return int(solver.Value(latest_finish))
+
+    def _exact_feasible(self, starts: Dict[int, datetime.datetime]) -> bool:
+        """
+        Whether these start times, to the second, obey every rule (the model works in whole minutes, so a flight that is
+        kept where it is, at 10:00:50, has to be checked on its own).
+        """
+        origin = self.first_takeoff_time
+        seconds = {pk: (moment - origin).total_seconds() for pk, moment in starts.items()}
+        tracker_switch = max(self.tracker_switch_time, self.tracker_start_lead_time)
+        lead = self.tracker_start_lead_time - self.tracker_finish_margin
+        gap = (tracker_switch - self.tracker_start_lead_time) * 60
+
+        def window(team):
+            if team.frozen and team.tracker_window is not None:
+                return (team.tracker_window[0] - origin).total_seconds(), (team.tracker_window[1] - origin).total_seconds()
+            return seconds[team.pk] - lead * 60, seconds[team.pk] + team.flight_time * 60 + self.tracker_finish_margin * 60
+
+        def crew(team):
+            return {m for m in (team.member1, team.member2) if m is not None}
+
+        teams = self.teams
+        for index, a in enumerate(teams):
+            for b in teams[index + 1 :]:
+                sa, sb = seconds[a.pk], seconds[b.pk]
+                ea, eb = sa + a.flight_time * 60, sb + b.flight_time * 60
+                if not a.resource_only and not b.resource_only:
+                    a_first = max(self.minimum_start_interval, a.flight_time - b.flight_time + self.minimum_finish_interval)
+                    b_first = max(self.minimum_start_interval, b.flight_time - a.flight_time + self.minimum_finish_interval)
+                    if not (sb - sa >= a_first * 60 or sa - sb >= b_first * 60):
+                        return False
+
+                def separated(switch):
+                    return sb >= ea + switch * 60 or sa >= eb + switch * 60
+
+                if a.aircraft_registration == b.aircraft_registration and not separated(self.aircraft_switch_time):
+                    return False
+                if crew(a) & crew(b) and not separated(self.crew_switch_time):
+                    return False
+                if a.get_tracker_id() == b.get_tracker_id():
+                    wa, wb = window(a), window(b)
+                    if not (wb[0] >= wa[1] + gap or wa[0] >= wb[1] + gap):
+                        return False
+        return True
+
+    def _exact_starts(self, slots: Dict[int, int]) -> Optional[Dict[int, datetime.datetime]]:
+        """
+        The start times of [slots] with every flight that stays in its minute at the second it has now, when that obeys
+        every rule; None when it does not (the flights are then on the minute grid).
+        """
+        exact = {}
+        for team in self.teams:
+            if team.frozen:
+                exact[team.pk] = team.start_time
+            elif team.hint_start_time is not None and self.time_to_slot(team.hint_start_time) == slots[team.pk]:
+                exact[team.pk] = team.hint_start_time
+            else:
+                exact[team.pk] = self.first_takeoff_time + datetime.timedelta(minutes=slots[team.pk] * self.minutes_per_slot)
+        return exact if self._exact_feasible(exact) else None
 
     def _target_length(self, found: int) -> tuple[int, Optional[Dict[int, int]]]:
         """
@@ -261,7 +331,7 @@ class Solver:
             target, current_slots = self._target_length(found)
             remaining = self.max_solve_seconds - (time.monotonic() - started)
             slots = self.__minimise_change({**slots, **(current_slots or {})}, target, remaining)
-            return self.__generate_takeoff_times_from_solution(slots)
+            return self.__generate_takeoff_times_from_solution(slots, self._exact_starts(slots))
 
         if status == cp_model.INFEASIBLE:
             conflicts = self.describe_locked_conflicts()
@@ -440,12 +510,19 @@ class Solver:
             start_vars[team.pk] = model.NewIntVar(lower_bound, upper_bound, f"start_{team.pk}")
         return start_vars
 
-    def __generate_takeoff_times_from_solution(self, slots: Dict[int, int]) -> List[TeamDefinition]:
+    def __generate_takeoff_times_from_solution(
+        self, slots: Dict[int, int], exact: Optional[Dict[int, datetime.datetime]] = None
+    ) -> List[TeamDefinition]:
         for team in self.teams:
             slot = slots[team.pk]
-            self.team_map[team.pk].start_time = self.first_takeoff_time + datetime.timedelta(
-                minutes=slot * self.minutes_per_slot
-            )
+            if team.frozen and team.start_time is not None:
+                pass  # a flight that is not moved keeps its time to the second
+            elif exact is not None:
+                self.team_map[team.pk].start_time = exact[team.pk]
+            else:
+                self.team_map[team.pk].start_time = self.first_takeoff_time + datetime.timedelta(
+                    minutes=slot * self.minutes_per_slot
+                )
             self.team_map[team.pk].start_slot = slot
         self.dump_solution()
         return self.teams
@@ -483,6 +560,10 @@ class Solver:
         # Tracker switch uses the more conservative (larger) of the two buffers the old code used
         # inconsistently depending on direction - see the migration plan for why.
         tracker_switch = max(self.tracker_switch_time, self.tracker_start_lead_time)
+        lead = self.tracker_start_lead_time - self.tracker_finish_margin
+        # Between the tracking windows (from the lead time before take-off to the margin after the landing) of two flights
+        # on one tracker there must be this much
+        gap = tracker_switch - self.tracker_start_lead_time
 
         for groups, switch_time, label in (
             (aircraft_groups, self.aircraft_switch_time, "aircraft"),
@@ -492,14 +573,36 @@ class Solver:
             for key, teams in groups.items():
                 if len(teams) <= 1:
                     continue
-                intervals = [
-                    model.NewFixedSizeIntervalVar(
-                        start_vars[team.pk],
-                        team.flight_time + switch_time,
-                        f"{label}_{key}_{team.pk}",
-                    )
-                    for team in teams
-                ]
+                intervals = []
+                for team in teams:
+                    name = f"{label}_{key}_{team.pk}"
+                    if team.frozen and team.start_time is not None:
+                        # A flight that is not moved holds its resources for its real, stored times: the boundaries are
+                        # rounded outwards to the minute (down at the start, up at the end), so a take-off at 09:59:30 is
+                        # not taken for 09:59 plus the duration.
+                        first = self.time_to_slot(team.start_time)
+                        last = self.time_to_slot_up(team.start_time + datetime.timedelta(minutes=team.flight_time))
+                        if label == "tracker":
+                            if team.tracker_window is not None:
+                                first = min(self.time_to_slot(team.tracker_window[0]), first - lead)
+                                last = max(self.time_to_slot_up(team.tracker_window[1]), last + self.tracker_finish_margin)
+                            else:
+                                first, last = first - lead, last + self.tracker_finish_margin
+                            size = last - first + gap
+                        else:
+                            size = last - first + switch_time
+                        intervals.append(model.NewFixedSizeIntervalVar(first, size, name))
+                    elif label == "tracker":
+                        # The window starts the lead time before take-off; the size is the flight plus the tracker switch
+                        intervals.append(
+                            model.NewFixedSizeIntervalVar(
+                                start_vars[team.pk] - lead, team.flight_time + tracker_switch, name
+                            )
+                        )
+                    else:
+                        intervals.append(
+                            model.NewFixedSizeIntervalVar(start_vars[team.pk], team.flight_time + switch_time, name)
+                        )
                 model.AddNoOverlap(intervals)
 
     def __add_precedence_constraints(
