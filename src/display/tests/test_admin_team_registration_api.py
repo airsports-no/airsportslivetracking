@@ -408,7 +408,7 @@ class TestImportTeamsApi(TestCase):
             first_name="Import2", last_name="Pilot", email=f"{registration.lower()}@example.com"
         )
         team = Team.objects.create(
-            crew=Crew.objects.create(member1=pilot),
+            crew=Crew.objects.get_or_create(member1=pilot, member2=None)[0],
             aeroplane=Aeroplane.objects.create(registration=registration),
             club=self.team.club,
         )
