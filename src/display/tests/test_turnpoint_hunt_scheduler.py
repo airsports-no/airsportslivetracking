@@ -10,6 +10,7 @@ import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from display.contestant_scheduling.schedule_contestants import schedule_and_create_contestants
@@ -90,7 +91,6 @@ class TestTurnpointHuntScheduler(TestCase):
                 minimum_start_interval=5,
                 minimum_finish_interval=2,
                 crew_switch_time=15,
-                optimise=False,
             )
 
     def test_scheduling_uses_scorecard_maximum_task_duration_when_there_is_no_route_backbone(self, *_args):
@@ -117,5 +117,5 @@ class TestTurnpointHuntScheduler(TestCase):
         self.assertIsNone(self.navigation_task.scorecard.maximum_task_duration_minutes)
         first_takeoff_time = datetime.datetime(2026, 8, 1, 10, 0, tzinfo=datetime.timezone.utc)
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValidationError):
             self._schedule(first_takeoff_time)

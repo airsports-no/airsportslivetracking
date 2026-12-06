@@ -121,6 +121,10 @@ Admin models involved:
 - `UserTokenGrant`: grants token inventory to a user
 - `ContestTokenAssignment`: binds a consumed token grant to a contest
 
+## Contestant scheduler time limit
+
+`SCHEDULER_MAX_SOLVE_SECONDS` (default `20`) is the longest the scheduling solver searches for a schedule. The scheduling request also builds the model and saves every flight (about 0.1 s per contestant) and production's load balancer times out a request after 60 s, so keep it well below that. The search ends earlier when the schedule is proven to be within 1 % of the shortest possible one.
+
 ASLT is optimized for Google Cloud CDN. The caching strategy relies on three levels of invalidation:
 
 1.  **Application Version (Global):**

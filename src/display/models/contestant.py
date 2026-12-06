@@ -494,7 +494,12 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         return calculate_ground_speed_combined(bearing, self.air_speed, self.wind_speed, self.wind_direction)
 
-    def get_overlapping_tasks(self) -> list[dict]:
+    def get_overlapping_tasks(self, other_tasks_only: bool = False) -> list[dict]:
+        """
+        Other contestants that use the same tracker, aircraft or crew member at an overlapping time, grouped by task.
+        With other_tasks_only the flights of this contestant's own task are left out (the scheduler has just separated
+        those by its own rules).
+        """
         overlaps = []
 
         # Prepare filters for a single query
@@ -524,16 +529,15 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
 
         combined_q = time_filter & (tracker_q | aircraft_q | pilot_q | copilot_q)
 
-        potential_overlaps = (
-            Contestant.objects.filter(combined_q)
-            .exclude(pk=self.pk)
-            .select_related(
-                "navigation_task",
-                "navigation_task__contest",
-                "team__aeroplane",
-                "team__crew__member1",
-                "team__crew__member2",
-            )
+        candidates = Contestant.objects.filter(combined_q).exclude(pk=self.pk)
+        if other_tasks_only:
+            candidates = candidates.exclude(navigation_task=self.navigation_task)
+        potential_overlaps = candidates.select_related(
+            "navigation_task",
+            "navigation_task__contest",
+            "team__aeroplane",
+            "team__crew__member1",
+            "team__crew__member2",
         )
 
         for other in potential_overlaps:

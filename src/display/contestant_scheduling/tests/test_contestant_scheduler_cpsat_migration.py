@@ -57,7 +57,6 @@ class TestEqualSpeedBufferErosionFixed(unittest.TestCase):
 
         solver = Solver(
             first_takeoff_time=FIRST_TAKEOFF,
-            contest_duration=200,
             teams=[team_a, team_b],
             minimum_start_interval=5,
             minimum_finish_interval=5,
@@ -109,7 +108,6 @@ class TestStressNoDoubleBookingOrOvertaking(unittest.TestCase):
 
         solver = Solver(
             first_takeoff_time=FIRST_TAKEOFF,
-            contest_duration=1440,
             teams=teams,
             minimum_start_interval=5,
             minimum_finish_interval=3,
@@ -122,7 +120,7 @@ class TestStressNoDoubleBookingOrOvertaking(unittest.TestCase):
         self.assertTrue(
             solver.optimal_solution,
             f"expected a provably optimal schedule for {num_teams} teams within "
-            f"{solver.MAX_SOLVE_SECONDS}s; messages: {solver.optimisation_messages}",
+            f"{solver.max_solve_seconds}s; messages: {solver.optimisation_messages}",
         )
         self.assertEqual(len(result), num_teams)
 

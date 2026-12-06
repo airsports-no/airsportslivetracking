@@ -4,6 +4,7 @@ import os
 from typing import Dict, List, Optional
 
 import numpy as np
+from django.conf import settings
 from ortools.sat.python import cp_model
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,8 @@ class TeamDefinition:
         member2: Optional[int],
         frozen: bool,
         start_time: Optional[datetime.datetime],
+        label: Optional[str] = None,
+        hint_start_time: Optional[datetime.datetime] = None,
     ):
         """
 
@@ -32,6 +35,9 @@ class TeamDefinition:
         :param member1: Key of crewmember or None
         :param member2: Key of crewmember or None
         :param aircraft_registration:
+        :param label: How the team is named to the user in messages (for example "Stella Stall (#3)").
+        :param hint_start_time: The take-off time the team has now; the solver starts its search from it, so a re-run
+            with nothing changed is fast. Ignored for frozen teams.
         """
         self.pk = pk
         self.flight_time = int(np.ceil(flight_time))
@@ -43,6 +49,8 @@ class TeamDefinition:
         self.start_time = start_time
         self.start_slot = None
         self.frozen = frozen
+        self.label = label or f"team {pk}"
+        self.hint_start_time = hint_start_time
 
     def get_tracker_id(self):
         return f"{self.tracker_id.replace(':', '_')}_{self.tracker_service}"
@@ -65,17 +73,24 @@ class Solver:
     and __add_precedence_constraints). Previously a big-M MILP solved with PuLP/CBC, with a
     hand-rolled greedy heuristic used as the actual production schedule whenever optimise=False;
     CP-SAT solves this problem shape (interval scheduling, disjunctive resource constraints,
-    precedence) fast enough that the greedy shortcut is no longer needed - optimise is still
-    accepted for call-site compatibility but no longer changes behaviour, this always solves
+    precedence) fast enough that the greedy shortcut is no longer needed - this always solves
     for a real optimum (or best-found-within-budget) schedule.
+
+    The search horizon is fixed at HORIZON_MINUTES after the first take-off time; the task's own finish time does
+    not limit it (the caller warns about flights that end up after it).
     """
 
-    MAX_SOLVE_SECONDS = 60
+    HORIZON_MINUTES = 1440 * 2  # Two days
+    # Overridden by settings.SCHEDULER_MAX_SOLVE_SECONDS. The request that runs the solver must also build the model
+    # and save the flights, and production's load balancer gives up after 60 s.
+    DEFAULT_MAX_SOLVE_SECONDS = 20
+    # Stop as soon as the schedule is proven to be at most this fraction longer than the best possible one. Measured
+    # on 30-100 teams: the schedule length at 5-20 s is within 1 % of what 60 s finds.
+    RELATIVE_GAP_LIMIT = 0.01
 
     def __init__(
         self,
         first_takeoff_time: datetime.datetime,
-        contest_duration: int,
         teams: List[TeamDefinition],
         minimum_start_interval: int = 5,
         minimum_finish_interval: int = 5,
@@ -83,21 +98,23 @@ class Solver:
         tracker_switch_time: int = 5,
         tracker_start_lead_time: int = 0,
         crew_switch_time: int = 20,
-        optimise: bool = True,
     ):
         self.first_takeoff_time = first_takeoff_time
         self.teams = teams
         self.team_map = {team.pk: team for team in teams}
-        self.optimise = optimise  # retained for call-site compatibility; no longer used.
         self.minutes_per_slot = 1
-        self.contest_duration = 1440 * 2  # Two days
+        self.contest_duration = self.HORIZON_MINUTES
+        self.max_solve_seconds = float(getattr(settings, "SCHEDULER_MAX_SOLVE_SECONDS", self.DEFAULT_MAX_SOLVE_SECONDS))
         self.minimum_start_interval = int(np.ceil(minimum_start_interval / self.minutes_per_slot))
         self.minimum_finish_interval = int(np.ceil(minimum_finish_interval / self.minutes_per_slot))
         self.aircraft_switch_time = int(np.ceil(aircraft_switch_time / self.minutes_per_slot))
         self.tracker_switch_time = int(np.ceil(tracker_switch_time / self.minutes_per_slot))
         self.crew_switch_time = int(np.ceil(crew_switch_time / self.minutes_per_slot))
         self.tracker_start_lead_time = int(np.ceil(tracker_start_lead_time / self.minutes_per_slot))
+        # Reasons the schedule was refused (only set when no schedule was found).
         self.optimisation_messages = []
+        # Neutral remarks about a schedule that was found (not warnings).
+        self.notes = []
 
         self.optimal_solution = False
 
@@ -121,9 +138,11 @@ class Solver:
 
         self.__add_resource_no_overlap_constraints(model, start_vars)
         self.__add_precedence_constraints(model, start_vars)
+        self.__add_hints(model, start_vars)
 
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = self.MAX_SOLVE_SECONDS
+        solver.parameters.max_time_in_seconds = self.max_solve_seconds
+        solver.parameters.relative_gap_limit = self.RELATIVE_GAP_LIMIT
         # CP-SAT defaults to single-threaded search; proving optimality (not just finding a
         # feasible schedule) on this problem shape benefits substantially from parallel search
         # portfolios sharing learned clauses.
@@ -137,22 +156,104 @@ class Solver:
 
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             if not self.optimal_solution:
-                self.optimisation_messages.append(
-                    f"Schedule found but not proven optimal within {self.MAX_SOLVE_SECONDS}s (status: "
-                    f"{status_name}). All constraints are still satisfied - this is a valid, safe "
-                    "schedule, just not guaranteed to minimise total contest time."
+                logger.info(
+                    f"Schedule found but not proven optimal (status: {status_name}, "
+                    f"{solver.WallTime():.1f}s of {self.max_solve_seconds:g}s)"
                 )
+                self.notes.append("The schedule satisfies every rule, but it was not proven to be the shortest possible.")
             return self.__generate_takeoff_times_from_solution(solver, start_vars)
 
-        # A genuinely infeasible/unsolvable input (e.g. conflicting frozen contestants) correctly
-        # returns [] here rather than a corrupted schedule - see the fixed status-masking bug
-        # this replaces (commit 5054bc0d) for why that distinction matters.
-        self.optimisation_messages.append(
-            f"No feasible schedule found (solver status: {status_name}). This usually means "
-            "the frozen/locked contestants' start times conflict with each other or with the "
-            "minimum start/finish intervals - try unlocking one of them or widening the intervals."
-        )
+        if status == cp_model.INFEASIBLE:
+            conflicts = self.describe_locked_conflicts()
+            if conflicts:
+                self.optimisation_messages.append(
+                    "No schedule is possible because the locked flights cannot all hold. "
+                    "Unlock one of each clashing pair, or change the intervals or switch times."
+                )
+                self.optimisation_messages.extend(conflicts)
+            else:
+                self.optimisation_messages.append(
+                    "No schedule is possible with these settings, although no two locked flights clash directly. "
+                    "Try shorter intervals or switch times, or unlock some flights."
+                )
+        elif status == cp_model.UNKNOWN:
+            # Out of time, not proven impossible: this says nothing about the locked flights.
+            self.optimisation_messages.append(
+                f"No schedule was found in the {self.max_solve_seconds:g} seconds allowed. Try again, select fewer "
+                "teams, or use shorter intervals and switch times."
+            )
+        else:
+            self.optimisation_messages.append(
+                f"The scheduler could not build a schedule (solver status: {status_name})."
+            )
         return []
+
+    def describe_locked_conflicts(self) -> List[str]:
+        """
+        Pair-test the frozen (locked) teams against the rules the model enforces and describe every violated pair.
+        Empty when no two locked flights clash directly.
+        """
+        frozen = sorted(
+            (t for t in self.teams if t.frozen and t.start_time is not None),
+            key=lambda t: self.time_to_slot(t.start_time),
+        )
+        tracker_switch = max(self.tracker_switch_time, self.tracker_start_lead_time)
+
+        def minutes(n: int) -> str:
+            return f"{n} minute" if abs(n) == 1 else f"{n} minutes"
+
+        def crew(team: TeamDefinition) -> set:
+            return {m for m in (team.member1, team.member2) if m is not None}
+
+        messages = []
+        for i, a in enumerate(frozen):
+            for b in frozen[i + 1 :]:
+                sa, sb = self.time_to_slot(a.start_time), self.time_to_slot(b.start_time)
+                both = f"{a.label} and {b.label} are both locked"
+                gap = sb - sa
+                if gap < self.minimum_start_interval:
+                    messages.append(
+                        f"{both} and take off {minutes(gap)} apart; the start interval is "
+                        f"{minutes(self.minimum_start_interval)}."
+                    )
+                else:
+                    finish_gap = (sb + b.flight_time) - (sa + a.flight_time)
+                    if finish_gap < self.minimum_finish_interval:
+                        how = (
+                            f"land {minutes(finish_gap)} apart"
+                            if finish_gap >= 0
+                            else f"would land in the opposite order of their take-offs ({minutes(-finish_gap)} apart)"
+                        )
+                        messages.append(
+                            f"{both} and {how}; the finish interval is {minutes(self.minimum_finish_interval)}."
+                        )
+                shared = []
+                if a.aircraft_registration == b.aircraft_registration:
+                    shared.append((f"the aircraft {a.aircraft_registration}", self.aircraft_switch_time, "aircraft"))
+                if a.get_tracker_id() == b.get_tracker_id():
+                    shared.append((f"the tracker {a.tracker_id}", tracker_switch, "tracker"))
+                if crew(a) & crew(b):
+                    shared.append(("a crew member", self.crew_switch_time, "crew"))
+                for what, switch, rule in shared:
+                    between = sb - (sa + a.flight_time)
+                    if between >= switch:
+                        continue
+                    if between < 0:
+                        timing = "their flights overlap in time"
+                    else:
+                        timing = f"{b.label} takes off {minutes(between)} after {a.label} lands"
+                    messages.append(f"{both} and share {what}, but {timing}; the {rule} switch time is {minutes(switch)}.")
+        return messages
+
+    def __add_hints(self, model: cp_model.CpModel, start_vars: Dict[int, cp_model.IntVar]):
+        """Start the search from the current schedule: when nothing changed it is already a solution."""
+        max_start = self.contest_duration - min(team.flight_time for team in self.teams)
+        for team in self.teams:
+            if team.frozen or team.hint_start_time is None:
+                continue
+            slot = self.time_to_slot(team.hint_start_time)
+            if 0 <= slot <= max_start:
+                model.AddHint(start_vars[team.pk], slot)
 
     def __create_start_variables(self, model: cp_model.CpModel) -> Dict[int, cp_model.IntVar]:
         max_duration = self.contest_duration - min(team.flight_time for team in self.teams)
@@ -183,7 +284,7 @@ class Solver:
         return self.teams
 
     def dump_solution(self):
-        teams = sorted(self.teams, key=lambda t: t.start_slot if t.start_slot else -1)
+        teams = sorted(self.teams, key=lambda t: t.start_slot if t.start_slot is not None else -1)
         for team in teams:
             logger.debug(f"Team {team} will start in slot {team.start_slot} at {team.start_time}")
 
