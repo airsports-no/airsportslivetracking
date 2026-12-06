@@ -543,7 +543,9 @@ def schedule_and_create_contestants_navigation_tasks(
     # the task does.
     scheduled = list(navigation_task.contestant_set.filter(pk__in=scheduled_landings))
     warnings = _overlap_warnings(navigation_task, scheduled)
-    warnings.extend(_finish_time_warnings(navigation_task, scheduled, scheduled_landings))
+    warnings.extend(
+        _finish_time_warnings(navigation_task, scheduled, _planned_landings(scheduled, scheduled_landings))
+    )
     return ScheduleResult(True, [], list(solver.notes), warnings)
 
 
@@ -566,24 +568,40 @@ def _overlap_warnings(navigation_task: NavigationTask, contestants: List[Contest
     warnings = []
     for contestant in contestants:
         for overlap in contestant.get_overlapping_tasks(other_tasks_only=True):
-            reasons = overlap["reasons"]
-            what = []
-            if "Aircraft collision" in reasons:
-                what.append(f"the aircraft {contestant.team.aeroplane.registration}")
-            if "Tracker collision" in reasons:
-                what.append(f"the tracker {', '.join(t for t in contestant.get_tracker_ids() if t)}")
-            if "Pilot collision" in reasons:
-                what.append(f"the pilot {contestant.team.crew.member1}")
-            if "Copilot collision" in reasons:
-                what.append(f"the copilot {contestant.team.crew.member2}")
+            names = {
+                "Aircraft collision": f"the aircraft {contestant.team.aeroplane.registration}",
+                "Tracker collision": f"the tracker {', '.join(t for t in contestant.get_tracker_ids() if t)}",
+                "Pilot collision": f"the pilot {contestant.team.crew.member1}",
+                "Copilot collision": f"the copilot {contestant.team.crew.member2}",
+            }
+            # Each kind of conflict has its own interval: the other task's flights can differ in time.
+            parts = []
+            for reason, name in names.items():
+                if reason in overlap["reasons"]:
+                    start, end = overlap["reason_intervals"][reason]
+                    parts.append(f"{name} between {start.astimezone(time_zone):%H:%M} and {end.astimezone(time_zone):%H:%M}")
             other_task = overlap["task"]
             warnings.append(
-                f"{_flight_label(contestant)}: {' and '.join(what)} "
-                f"{'is' if len(what) == 1 else 'are'} also used in the task \"{other_task.name}\" of the contest "
-                f"\"{other_task.contest.name}\" between {overlap['start_time'].astimezone(time_zone):%H:%M} and "
-                f"{overlap['end_time'].astimezone(time_zone):%H:%M} ({time_zone})."
+                f"{_flight_label(contestant)}: also used in the task \"{other_task.name}\" of the contest "
+                f"\"{other_task.contest.name}\": {'; '.join(parts)} ({time_zone})."
             )
     return warnings
+
+
+def _planned_landings(contestants: List[Contestant], solver_landings: dict) -> dict:
+    """
+    When each flight lands, for the finish-time warning. A flight with a compiled task configuration (a kept
+    declaration, for example in contract navigation, sets its own timing) uses the compiled landing; the solver's
+    route-derived duration is the fallback.
+    """
+    landings = {}
+    for contestant in contestants:
+        landing = solver_landings[contestant.pk]
+        configuration = getattr(contestant, "contestanttaskconfiguration", None)
+        if configuration is not None and configuration.is_valid and configuration.compiled_gate_times_payload:
+            landing = contestant.landing_time
+        landings[contestant.pk] = landing
+    return landings
 
 
 def _finish_time_warnings(

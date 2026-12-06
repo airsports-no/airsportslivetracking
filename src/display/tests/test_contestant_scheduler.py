@@ -212,3 +212,25 @@ class TestSolverMessagesAndTime(TestCase):
         self.assertLess(elapsed, solver.max_solve_seconds + 5)
         starts = sorted(t.start_slot for t in result)
         self.assertTrue(all(b - a >= 5 for a, b in zip(starts, starts[1:])))
+
+
+class TestProvenOptimal(TestCase):
+    def test_a_stop_inside_the_gap_limit_is_not_reported_as_proven(self):
+        # CP-SAT says OPTIMAL when the objective is within the relative gap limit of the bound.
+        self.assertFalse(Solver.is_proven_optimal(cp_model.OPTIMAL, 1000.0, 995.0))
+
+    def test_an_objective_equal_to_the_bound_is_proven(self):
+        self.assertTrue(Solver.is_proven_optimal(cp_model.OPTIMAL, 266.0, 266.0))
+
+    def test_a_feasible_but_unproven_schedule_is_not_proven(self):
+        self.assertFalse(Solver.is_proven_optimal(cp_model.FEASIBLE, 266.0, 266.0))
+
+    def test_a_small_instance_is_still_proven_and_has_no_note(self):
+        now = datetime.datetime(2026, 12, 20, 10, 0, tzinfo=datetime.timezone.utc)
+        teams = [TeamDefinition(i, 10, f"t{i}", "traccar", f"ac{i}", i, None, False, None) for i in range(3)]
+        solver = Solver(now, teams)
+
+        solver.schedule_teams()
+
+        self.assertTrue(solver.optimal_solution)
+        self.assertEqual([], solver.notes)

@@ -80,12 +80,12 @@ class TestScheduleContestantsEndpoint(APITestCase):
             finish_time=finish.isoformat(),
         )
 
-    def make_team(self, index, aircraft=None):
-        person = Person.objects.create(
+    def make_team(self, index, aircraft=None, person=None, copilot=None):
+        person = person or Person.objects.create(
             first_name=f"Pilot{index}", last_name=f"Name{index}", email=f"pilot{index}@example.com"
         )
         team = Team.objects.create(
-            crew=Crew.objects.create(member1=person),
+            crew=Crew.objects.create(member1=person, member2=copilot),
             aeroplane=aircraft or Aeroplane.objects.create(registration=f"LN-S{index}"),
         )
         return ContestTeam.objects.create(contest=self.contest, team=team, air_speed=70)
@@ -310,3 +310,23 @@ class TestScheduleContestantsEndpoint(APITestCase):
         self.assertIn("the aircraft LN-S2", warnings[0])
         self.assertNotIn("10001", " ".join(warnings))
         self.assertNotIn("Scheduling Task", " ".join(warnings))
+
+    def test_each_kind_of_conflict_keeps_its_own_interval(self, *_args):
+        other_task = self.make_task("Other Task", TASK_START, TASK_FINISH)
+        # The aircraft of team 2 is used early by one flight of the other task, its pilot later by another.
+        aircraft_team = self.make_team(7, aircraft=self.teams[1].team.aeroplane)
+        pilot_team = self.make_team(6, copilot=self.teams[1].team.crew.member1)
+        self.make_contestant(
+            aircraft_team, FIRST + datetime.timedelta(minutes=10), 1, task=other_task, duration_minutes=20
+        )
+        self.make_contestant(
+            pilot_team, FIRST + datetime.timedelta(minutes=60), 2, task=other_task, duration_minutes=10
+        )
+
+        response = self.post(contest_teams=[self.teams[1].pk])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        (warning,) = response.data["warnings"]
+        # Europe/Oslo is UTC+1 in December.
+        self.assertIn("the aircraft LN-S2 between 10:55 and 11:30", warning)
+        self.assertIn("the pilot Pilot2 Name2 between 11:45 and 12:10", warning)

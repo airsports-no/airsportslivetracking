@@ -151,9 +151,9 @@ class Solver:
         logger.debug("Running CP-SAT solve")
         status = solver.Solve(model)
 
-        self.optimal_solution = status == cp_model.OPTIMAL
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             self.objective_value, self.objective_bound = solver.ObjectiveValue(), solver.BestObjectiveBound()
+        self.optimal_solution = self.is_proven_optimal(status, self.objective_value, self.objective_bound)
         status_name = solver.StatusName(status)
         logger.debug(f"CP-SAT solve status: {status_name}")
 
@@ -191,6 +191,16 @@ class Solver:
                 f"The scheduler could not build a schedule (solver status: {status_name})."
             )
         return []
+
+    @staticmethod
+    def is_proven_optimal(status: int, objective: Optional[float], bound: Optional[float]) -> bool:
+        """
+        CP-SAT reports OPTIMAL also when it stops inside RELATIVE_GAP_LIMIT, so a schedule up to that fraction longer
+        than the shortest possible one would look proven. Only an objective equal to the proven bound is.
+        """
+        if status != cp_model.OPTIMAL or objective is None or bound is None:
+            return False
+        return abs(objective - bound) < 1e-6
 
     def describe_locked_conflicts(self) -> List[str]:
         """
