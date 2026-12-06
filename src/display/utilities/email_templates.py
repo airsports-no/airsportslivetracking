@@ -173,6 +173,23 @@ you.</div>
 <p>Have a great flight!</p>
 """
 
+TAKEOFF_TIME_CHANGED_EMAIL = f"""
+<h1 style="margin:0 0 12px;font-size:22px;color:#2b2f77;">Your take-off time for {{{{ task }}}} has changed</h1>
+
+<p>Hi {{{{ first_name }}}},</p>
+
+<p>The take-off time of your flight in <strong>{{{{ task }}}}</strong> in <strong>{{{{ contest }}}}</strong> has changed.</p>
+
+<div {_STEP}>Was: <strong>{{{{ old_time }}}}</strong><br>
+Now: <strong>{{{{ new_time }}}}</strong><br>
+Tracking window opens: <strong>{{{{ tracking_start }}}}</strong></div>
+
+<p style="margin:20px 0;"><a href="{{{{ url }}}}" style="display:inline-block;padding:12px 22px;background:#4f55c7;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">{{{{ link_text }}}}</a></p>
+
+<div {_NOTE}>The flight order you received earlier shows the old time and no longer works. If you cannot fly at the new time,
+contact the organisers.</div>
+"""
+
 EMAIL_SIGNATURE = """
 <p style="margin-top:28px;padding-top:14px;border-top:1px solid #e3e5f0;"><strong>Team Air Sports Live Tracking</strong><br>
 <a href="https://airsports.no">airsports.no</a> &middot; <a href="https://airsports.no/faq">FAQ</a> &middot;

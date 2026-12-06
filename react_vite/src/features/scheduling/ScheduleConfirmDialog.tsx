@@ -7,6 +7,7 @@ export interface SchedulePlan {
     retimed: { contestant: number; label: string; contestant_number: number; old_takeoff_time: string; new_takeoff_time: string }[];
     created: { contest_team: number; label: string; new_takeoff_time: string }[];
     kept_self_booked: { contestant: number; label: string; takeoff_time: string }[];
+    kept_flown?: { contestant: number; label: string; takeoff_time: string }[];
     fingerprint: string;
     needs_confirmation: boolean;
 }
@@ -47,6 +48,7 @@ const ScheduleConfirmDialog: React.FC<ScheduleConfirmDialogProps> = ({ pending, 
     const retimed = plan?.retimed ?? [];
     const created = plan?.created ?? [];
     const kept = plan?.kept_self_booked ?? [];
+    const flown = plan?.kept_flown ?? [];
     const warnings = pending?.warnings ?? [];
 
     return (
@@ -105,6 +107,14 @@ const ScheduleConfirmDialog: React.FC<ScheduleConfirmDialogProps> = ({ pending, 
                     <p className="mt-4 text-sm" data-testid="schedule-confirm-kept">
                         {plural(kept.length, 'flight booked by a pilot is', 'flights booked by pilots are')} kept as they are and
                         count as fixed flights: {kept.map(item => `${item.label} ${formatPlanTime(item.takeoff_time, timeZone)}`).join('; ')}.
+                    </p>
+                )}
+
+                {flown.length > 0 && (
+                    <p className="mt-4 text-sm" data-testid="schedule-confirm-flown">
+                        {plural(flown.length, 'flight has', 'flights have')} started or {flown.length === 1 ? 'has' : 'have'} a track or a
+                        score and {flown.length === 1 ? 'is' : 'are'} never moved or deleted by a run:{' '}
+                        {flown.map(item => `${item.label} ${formatPlanTime(item.takeoff_time, timeZone)}`).join('; ')}.
                     </p>
                 )}
 

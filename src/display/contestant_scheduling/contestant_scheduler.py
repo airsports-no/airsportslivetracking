@@ -103,6 +103,10 @@ class Solver:
     PHASE_ONE_SHARE = 0.6
     # Fixed so that the same input gives the same schedule.
     RANDOM_SEED = 1
+    # The current schedule is kept (as the length phase 2 holds) when the search finds one that is shorter by less than
+    # this: the larger of KEEP_CURRENT_MINUTES and KEEP_CURRENT_SHARE of the current length.
+    KEEP_CURRENT_MINUTES = 5
+    KEEP_CURRENT_SHARE = 0.02
     # CP-SAT's deterministic time is not seconds; this converts the time budget into the limit of deterministic work
     # (measured on this problem: about one unit per wall-clock second per worker).
     DETERMINISTIC_TIME_PER_SECOND = 1.0
@@ -164,14 +168,51 @@ class Solver:
         solver.parameters.max_time_in_seconds = max(seconds, 0.1)
         solver.parameters.random_seed = self.RANDOM_SEED
         solver.parameters.num_search_workers = workers
-        if workers > 1:
-            # Parallel search, but reproducible: the workers are interleaved in fixed batches and the search stops after
-            # an amount of deterministic work, not of wall-clock time (the wall-clock limit above is only the backstop).
-            solver.parameters.interleave_search = True
-            solver.parameters.max_deterministic_time = max(seconds, 0.1) * self.DETERMINISTIC_TIME_PER_SECOND
-        else:
+        if workers == 1:
+            # One worker with a fixed seed and a limit in deterministic work, not wall-clock time: for a given target
+            # length the second phase gives the same schedule every time. (The parallel first phase is not reproducible,
+            # which is why the target length is only taken from it when it is clearly better than the current schedule.)
             solver.parameters.max_deterministic_time = max(seconds, 0.1) * self.DETERMINISTIC_TIME_PER_SECOND
         return solver
+
+    def _current_length(self) -> Optional[int]:
+        """
+        The last landing of the schedule the flights have now, when every flight the run schedules has a current time and
+        that schedule satisfies every rule (the locked flights and the flights before the first take-off included);
+        otherwise None.
+        """
+        movable = [t for t in self.scheduled_teams if not t.frozen]
+        if not movable or any(t.hint_start_time is None for t in movable):
+            return None
+        model, start_vars, latest_finish, _before = self._build_model()
+        for team in movable:
+            slot = self.time_to_slot(team.hint_start_time)
+            if not 0 <= slot <= self.contest_duration - team.flight_time:
+                return None
+            model.Add(start_vars[team.pk] == slot)
+        solver = self._parameters(min(5.0, max(self.max_solve_seconds * 0.1, 0.5)), 1)
+        status = solver.Solve(model)
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            return None
+        return int(solver.Value(latest_finish))
+
+    def _target_length(self, found: int) -> tuple[int, Optional[Dict[int, int]]]:
+        """
+        The length phase 2 keeps. The search of phase 1 is not reproducible and may find a schedule a few minutes shorter
+        than the current one by shuffling everything: when the current schedule satisfies every rule and phase 1 improves on
+        its length by less than max(5 minutes, 2 %), the current length is the target (and the current times the starting
+        point of phase 2), so a re-run with nothing changed changes nothing. Returns (target, current slots or None).
+        """
+        current = self._current_length()
+        if current is None:
+            return found, None
+        if current - found < max(self.KEEP_CURRENT_MINUTES, self.KEEP_CURRENT_SHARE * current):
+            slots = {
+                team.pk: self.time_to_slot(team.hint_start_time) if not team.frozen else self.time_to_slot(team.start_time)
+                for team in self.scheduled_teams
+            }
+            return current, slots
+        return found, None
 
     def schedule_teams(self) -> List[TeamDefinition]:
         """
@@ -196,6 +237,7 @@ class Solver:
 
         phase_one_seconds = self.max_solve_seconds * self.PHASE_ONE_SHARE
         solver = self._parameters(phase_one_seconds, min(8, os.cpu_count() or 1))
+        solver.parameters.max_deterministic_time = 1e18
         solver.parameters.relative_gap_limit = self.RELATIVE_GAP_LIMIT
         logger.debug("Running CP-SAT solve, phase 1")
         status = solver.Solve(model)
@@ -215,7 +257,10 @@ class Solver:
                 )
                 self.notes.append("The schedule satisfies every rule, but it was not proven to be the shortest possible.")
             slots = {team.pk: solver.Value(start_vars[team.pk]) for team in self.teams}
-            slots = self.__minimise_change(slots, int(round(self.objective_value)), self.max_solve_seconds - (time.monotonic() - started))
+            found = int(round(self.objective_value))
+            target, current_slots = self._target_length(found)
+            remaining = self.max_solve_seconds - (time.monotonic() - started)
+            slots = self.__minimise_change({**slots, **(current_slots or {})}, target, remaining)
             return self.__generate_takeoff_times_from_solution(slots)
 
         if status == cp_model.INFEASIBLE:

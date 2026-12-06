@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 
@@ -222,8 +223,48 @@ DELETE_TEAM_UNTICKED = "team_unticked"
 DELETE_EXTRA_FLIGHT = "extra_flight"
 DELETE_REASON_TEXT = {
     DELETE_TEAM_UNTICKED: "the team is not ticked",
-    DELETE_EXTRA_FLIGHT: "an extra flight of a ticked team (a ticked team keeps one flight in a run)",
+    DELETE_EXTRA_FLIGHT: "an extra flight of a ticked team (a ticked team keeps one flight in a run); to keep it, cancel and lock it on the timeline (double-click)",
 }
+
+
+SOLUTION_MEMORY_SECONDS = 600
+
+
+def _solution_key(definitions: List[TeamDefinition], settings: list) -> str:
+    """Everything the solver is given, as one key: two runs with the same key would get the same problem."""
+    rows = [
+        [
+            d.pk,
+            d.flight_time,
+            d.tracker_id,
+            d.tracker_service,
+            d.aircraft_registration,
+            d.member1,
+            d.member2,
+            d.frozen,
+            d.start_time.isoformat() if d.start_time else None,
+            d.hint_start_time.isoformat() if d.hint_start_time else None,
+            d.air_speed,
+            d.resource_only,
+        ]
+        for d in sorted(definitions, key=lambda d: d.pk)
+    ]
+    return "schedule_solution:" + hashlib.sha256(json.dumps([rows, settings], default=str).encode()).hexdigest()
+
+
+def _cached_solution(key: str) -> Optional[dict]:
+    try:
+        return cache.get(key)
+    except Exception:
+        logger.warning("Could not read a stored schedule", exc_info=True)
+        return None
+
+
+def _remember_solution(key: str, value: dict) -> None:
+    try:
+        cache.set(key, value, SOLUTION_MEMORY_SECONDS)
+    except Exception:
+        logger.warning("Could not store the schedule of a check", exc_info=True)
 
 
 class SchedulePlanChanged(Exception):
@@ -242,6 +283,7 @@ class SchedulePlan:
     retimed: List[dict] = field(default_factory=list)
     created: List[dict] = field(default_factory=list)
     kept_self_booked: List[dict] = field(default_factory=list)
+    kept_flown: List[dict] = field(default_factory=list)
     fingerprint: str = ""
 
     @property
@@ -255,6 +297,7 @@ class SchedulePlan:
             "retimed": self.retimed,
             "created": self.created,
             "kept_self_booked": self.kept_self_booked,
+            "kept_flown": self.kept_flown,
             "fingerprint": self.fingerprint,
             "needs_confirmation": self.needs_confirmation,
         }
@@ -335,6 +378,11 @@ def scheduling_flights(navigation_task: NavigationTask) -> List[Contestant]:
         )
         .order_by("takeoff_time", "pk")
     )
+
+
+def flown_contestant_ids(navigation_task: NavigationTask) -> set:
+    """The flights of the task that have flown (has_flown), found for all of them at once."""
+    return {c.pk for c in scheduling_flights(navigation_task) if has_flown(c)}
 
 
 def _own_tracker_id(contestant: Contestant) -> str:
@@ -522,6 +570,15 @@ def _make_plan(
             }
         )
     plan.created.sort(key=lambda item: item["new_takeoff_time"])
+    for contestant in fixed:
+        if has_flown(contestant):
+            plan.kept_flown.append(
+                {
+                    "contestant": contestant.pk,
+                    "label": _flight_label(contestant),
+                    "takeoff_time": contestant.takeoff_time.isoformat(),
+                }
+            )
     if not include_self_booked:
         for contestant in fixed:
             if contestant.self_registered and not (contestant.schedule_locked or has_flown(contestant)):
@@ -678,22 +735,50 @@ def schedule_and_create_contestants_navigation_tasks(
         if end + datetime.timedelta(minutes=largest_switch) > next_takeoff_time:
             definitions.append(definition)
 
-    logger.debug("Initiating solver")
-    solver = Solver(
-        next_takeoff_time,
-        definitions,
-        minimum_start_interval=minimum_start_interval,
-        minimum_finish_interval=minimum_finish_interval,
-        aircraft_switch_time=aircraft_switch_time_minutes,
-        # The tracker is needed from the lead time before take-off until the margin after the landing
-        tracker_start_lead_time=tracker_leadtime_minutes + tracking_window.FINISH_MARGIN_MINUTES,
-        tracker_switch_time=tracker_switch_time,
-        crew_switch_time=crew_switch_time,
-    )
-    logger.debug("Running solver")
-    solved_teams = solver.schedule_teams()
-    if len(solved_teams) == 0:
-        return ScheduleResult(False, list(solver.optimisation_messages))
+    # One click is a check and a run, and each would search for up to the whole time budget. The check keeps what the solver
+    # found, keyed by everything the solver was given (every flight, constraint and setting), and the run that follows
+    # applies it instead of searching again. Any change in between (another flight, other settings) is another key.
+    solver_settings = [
+        next_takeoff_time.isoformat(),
+        minimum_start_interval,
+        minimum_finish_interval,
+        aircraft_switch_time_minutes,
+        tracker_leadtime_minutes,
+        tracker_switch_time,
+        crew_switch_time,
+    ]
+    solution_key = _solution_key(definitions, solver_settings)
+    cached = None if dry_run else _cached_solution(solution_key)
+    if cached is not None:
+        for definition in definitions:
+            if not definition.frozen:
+                definition.start_slot = cached["slots"][str(definition.pk)]
+                definition.start_time = next_takeoff_time + datetime.timedelta(minutes=definition.start_slot)
+        solved_teams = definitions
+        solver_notes = cached["notes"]
+    else:
+        logger.debug("Initiating solver")
+        solver = Solver(
+            next_takeoff_time,
+            definitions,
+            minimum_start_interval=minimum_start_interval,
+            minimum_finish_interval=minimum_finish_interval,
+            aircraft_switch_time=aircraft_switch_time_minutes,
+            # The tracker is needed from the lead time before take-off until the margin after the landing
+            tracker_start_lead_time=tracker_leadtime_minutes + tracking_window.FINISH_MARGIN_MINUTES,
+            tracker_switch_time=tracker_switch_time,
+            crew_switch_time=crew_switch_time,
+        )
+        logger.debug("Running solver")
+        solved_teams = solver.schedule_teams()
+        if len(solved_teams) == 0:
+            return ScheduleResult(False, list(solver.optimisation_messages))
+        solver_notes = list(solver.notes)
+        if dry_run:
+            _remember_solution(
+                solution_key,
+                {"slots": {str(t.pk): t.start_slot for t in solved_teams if not t.frozen}, "notes": solver_notes},
+            )
 
     # 3. The plan.
     solved_by_pk = {team.pk: team for team in solved_teams}
@@ -703,7 +788,7 @@ def schedule_and_create_contestants_navigation_tasks(
         takeoff = _whole_second_utc(flight.definition.start_time)
         (created if flight.existing is None else retimed).append((flight, takeoff))
     plan = _make_plan(deletions, retimed, created, fixed, include_self_booked)
-    notes = list(solver.notes)
+    notes = list(solver_notes)
     replaced = [flight.existing for flight, _ in retimed if flight.replaced]
     if replaced:
         notes.append(

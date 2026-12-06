@@ -3067,6 +3067,9 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             tracking_service=contest_team.tracking_service,
             tracking_device=contest_team.tracking_device,
             tracker_device_id=contest_team.tracker_device_id,
+            # A deliberate, organiser-made flight: a scheduling run keeps it and plans around it. Double-click it on the
+            # scheduling timeline to unlock it when the scheduler may move it.
+            schedule_locked=True,
         )
 
         if adaptive_start:

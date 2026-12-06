@@ -2492,6 +2492,19 @@ class ContestantNestedTeamSerialiser(ContestantSerialiser):
 class ContestantNestedTeamSerialiserWithContestantTrack(ContestantNestedTeamSerialiser):
     contestanttrack = ContestantTrackSerialiser(read_only=True)
     compiled_effective_route_payload = serializers.SerializerMethodField()
+    has_flown = serializers.SerializerMethodField(
+        help_text="The flight has started, or has a track, a score or a gate passing: the scheduler never moves or deletes "
+        "it and the scheduling timeline does not offer to remove it."
+    )
+
+    def get_has_flown(self, obj) -> bool:
+        # Worked out once for the whole task (a few queries however many flights it has), then looked up per flight.
+        from display.contestant_scheduling.schedule_contestants import flown_contestant_ids
+
+        flown = self.context.setdefault("_flown_contestant_ids", {})
+        if obj.navigation_task_id not in flown:
+            flown[obj.navigation_task_id] = flown_contestant_ids(obj.navigation_task)
+        return obj.pk in flown[obj.navigation_task_id]
 
     def get_compiled_effective_route_payload(self, obj) -> dict:
         config = getattr(obj, "contestanttaskconfiguration", None)

@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { deleteQuestion, hasFlown } from './flightProtection';
 
 describe('hasFlown', () => {
+    it('follows the server rule, which also counts a score or an uploaded track', () => {
+        expect(hasFlown({ has_flown: true, contestanttrack: { calculator_started: false } })).toBe(true);
+        expect(hasFlown({ has_flown: false, contestanttrack: { calculator_started: false } })).toBe(false);
+    });
+
     it('is true once the calculator has started, finished or a gate was passed', () => {
         expect(hasFlown({ contestanttrack: { calculator_started: true } })).toBe(true);
         expect(hasFlown({ contestanttrack: { calculator_finished: true } })).toBe(true);

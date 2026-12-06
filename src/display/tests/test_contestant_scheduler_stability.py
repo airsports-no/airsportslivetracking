@@ -59,6 +59,20 @@ class TestSchedulerStability(TestCase):
         solved = self.solve([self.team(pk, current=existing[pk]) for pk in range(4)])
         self.assertEqual(self.START + datetime.timedelta(minutes=15), max(solved.values()))
 
+    def test_a_current_schedule_a_few_minutes_longer_than_the_shortest_is_kept(self):
+        # 6 minutes apart: the last landing is 3 minutes later than the shortest possible (5 apart), less than the 5 minutes
+        # (or 2 %) that justify moving everybody.
+        existing = {pk: self.START + datetime.timedelta(minutes=6 * pk) for pk in range(4)}
+        solved = self.solve([self.team(pk, current=existing[pk]) for pk in range(4)])
+        self.assertEqual(existing, solved)
+
+    def test_the_length_is_the_one_the_search_found_when_nothing_is_current(self):
+        teams = self.mixed(14)
+        solver = Solver(self.START, teams, minimum_start_interval=5, minimum_finish_interval=2)
+        solved = solver.schedule_teams()
+        last = max(t.start_slot + t.flight_time for t in solved)
+        self.assertEqual(round(solver.objective_value), last)
+
     def test_a_first_run_is_slowest_first_when_that_costs_nothing(self):
         # Equal flight times, so every order gives the same length; the slower aircraft take off first.
         teams = [
