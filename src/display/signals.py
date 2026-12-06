@@ -700,7 +700,8 @@ def register_personal_tracker(sender, instance: Person, **kwargs):
                     logger.warning(f"Could not rename the Traccar devices of {instance}; they stay pending")
             except Exception:
                 # The rename must not fail because Traccar is down. Marking the person makes ensure_person_devices
-                # run again, which renames devices whose name differs from the person's.
+                # run again, which writes the person's current name (for an anonymised person: the anonymised name)
+                # to the devices, and only then sets the mark.
                 instance.traccar_devices_registered = False
                 logger.warning(f"Could not rename the Traccar devices of {instance}; they stay pending", exc_info=True)
     # Send welcome email if the person is validated, but previously was not

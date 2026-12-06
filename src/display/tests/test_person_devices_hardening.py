@@ -46,11 +46,33 @@ class TestStaleRecoveryDoesNotUndoAnonymisation(HardeningBase):
         traccar = traccar_that()
         with using(traccar):
             self.assertTrue(person_devices.ensure_person_devices(stale))
+        self.assertTrue(names_sent(traccar))  # the devices are brought to the anonymised name ...
+        self.assertFalse([name for name in names_sent(traccar) if "Secret" in name])  # ... never the real one
+        self.assertTrue(all(name.startswith("Unknown Unknown") for name in names_sent(traccar)))
+        self.assertTrue(Person.objects.get(pk=stale.pk).traccar_devices_registered)
+
+    def test_an_anonymisation_whose_rename_failed_is_repaired_and_only_then_marked(self):
+        with using(traccar_that()):
+            person = Person.objects.create(first_name="Secret", last_name="Name", email="s@example.com", validated=True)
+        self.assertTrue(person.traccar_devices_registered)
+        outage = down()
+        outage.update_device_name.side_effect = requests.ConnectionError("down")
+        with using(outage):
+            _anonymize_person(Person.objects.get(pk=person.pk))
+        self.assertFalse(Person.objects.get(pk=person.pk).traccar_devices_registered)
+        # Recovery itself fails: the mark stays False, so the periodic job tries again
+        with using(down()):
             person_devices.register_pending_people()
-        self.assertEqual(traccar.get_or_create_device.call_count, 0)
-        self.assertEqual(traccar.update_device_name.call_count, 0)
-        self.assertFalse([name for name in names_sent(traccar) if "Secret" in name])
-        self.assertTrue(Person.objects.get(pk=stale.pk).traccar_devices_registered)  # nothing left to register
+        self.assertFalse(Person.objects.get(pk=person.pk).traccar_devices_registered)
+        # Traccar is back, the devices still carry the real name
+        traccar = traccar_that()
+        traccar.get_or_create_device.return_value = ({"id": 1, "name": "Secret Name"}, False)
+        traccar.update_device_name.return_value = True
+        with using(traccar):
+            person_devices.register_pending_people()
+        renamed = [call.args[0] for call in traccar.update_device_name.call_args_list]
+        self.assertEqual(renamed, ["Unknown Unknown", "Unknown Unknown simulator"])
+        self.assertTrue(Person.objects.get(pk=person.pk).traccar_devices_registered)
 
     def test_a_person_that_was_renamed_gets_the_current_name_not_the_stale_one(self):
         stale = self.pending_person(first_name="Old")
@@ -133,7 +155,10 @@ class TestTrackerDeviceBatch(HardeningBase):
         )
 
     def hardware_contestants(self, count):
-        for number in range(1, count + 1):
+        self.hardware_contestants_from(1, count)
+
+    def hardware_contestants_from(self, first, last=None):
+        for number in range(first, (last or first) + 1):
             with using(traccar_that()):
                 person = Person.objects.create(first_name="T", last_name=str(number), email=f"t{number}@example.com")
                 team = Team.objects.create(
@@ -160,6 +185,34 @@ class TestTrackerDeviceBatch(HardeningBase):
         attempted = {call.args[1] for call in traccar.get_or_create_device.call_args_list}
         self.assertEqual(attempted, {f"HW-{n:03d}" for n in range(1, 6)})
 
+    def test_a_failing_device_on_several_flights_is_attempted_once_per_run(self):
+        self.hardware_contestants(1)
+        # the same failing device on two more flights
+        original = Contestant.objects.get(tracker_device_id="HW-001")
+        for number in (2, 3):
+            contestant = Contestant.objects.get(pk=original.pk)
+            contestant.pk = None
+            contestant.contestant_number = number
+            contestant.takeoff_time = self.now + datetime.timedelta(hours=number)
+            contestant.finished_by_time = self.now + datetime.timedelta(hours=number + 1)
+            with using(traccar_that()):
+                contestant.save()
+        with using(traccar_that()):
+            self.hardware_contestants_from(5)  # a healthy device HW-005
+        traccar = traccar_that()
+
+        def get_or_create(name, identifier):
+            if identifier == "HW-001":
+                raise requests.ConnectionError("no")
+            return {"id": 1, "name": name}, True
+
+        traccar.get_or_create_device.side_effect = get_or_create
+        with using(traccar):
+            person_devices.ensure_upcoming_tracker_devices()
+        attempted = [call.args[1] for call in traccar.get_or_create_device.call_args_list]
+        self.assertEqual(attempted.count("HW-001"), 1)
+        self.assertIn("HW-005", attempted)
+
     def test_remembered_devices_do_not_use_up_the_limit(self):
         self.hardware_contestants(5)
         for number in range(1, 5):  # the first four are known to be fine already
@@ -171,6 +224,29 @@ class TestTrackerDeviceBatch(HardeningBase):
 
 
 class TestSynchronousPause(HardeningBase):
+    def test_the_pause_is_checked_after_the_lock_and_written_before_it_is_released(self):
+        person = self.pending_person()
+        traccar = traccar_that()
+        cache.set(f"traccar-person-devices-failed:{person.pk}", True, 60)
+        with using(traccar):
+            self.assertEqual(person_devices._attempt(person, synchronous=True), person_devices.PAUSED)
+            traccar.get_or_create_device.assert_not_called()
+            # the periodic job is not gated by the pause
+            self.assertEqual(person_devices._attempt(person), person_devices.OK)
+        cache.clear()
+        seen = []
+
+        def failing_inside_the_lock(name, identifier):
+            raise requests.ConnectionError("down")
+
+        outage = traccar_that()
+        outage.get_or_create_device.side_effect = failing_inside_the_lock
+        other = self.pending_person("other@example.com")
+        with using(outage):
+            self.assertEqual(person_devices._attempt(other, synchronous=True), person_devices.UNREACHABLE)
+        seen.append(cache.get(f"traccar-person-devices-failed:{other.pk}"))
+        self.assertEqual(seen, [True])
+
     def test_a_failed_attempt_is_not_repeated_by_each_request_for_a_minute(self):
         person = self.pending_person()
         outage = down()

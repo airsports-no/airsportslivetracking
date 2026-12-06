@@ -63,10 +63,10 @@ def is_anonymised(person) -> bool:
     return email.startswith("internal_") and email.endswith("@airsports.no")
 
 
-OK, REFUSED, UNREACHABLE = "ok", "refused", "unreachable"
+OK, REFUSED, UNREACHABLE, PAUSED = "ok", "refused", "unreachable", "paused"
 
 
-def _attempt(person, traccar_factory=None) -> str:
+def _attempt(person, traccar_factory=None, synchronous: bool = False) -> str:
     """
     Register the devices of the person with this pk, using ONLY the person's current state in the database.
 
@@ -74,28 +74,40 @@ def _attempt(person, traccar_factory=None) -> str:
     Account deletion changes or deletes the same row (``person.delete()`` or the anonymising ``person.save()``), and both
     need the row lock, so the two cannot interleave:
       * deletion first (uncommitted): our locking read waits, then sees the committed state, a deleted row (skipped) or an
-        anonymised one (skipped, nothing personal is sent to Traccar);
+        anonymised one (its devices are renamed to the anonymised name, which is what the healthy deletion does; the real
+        name is never sent, and the mark stays False until that has succeeded);
       * us first: deletion waits for our commit (at most the Traccar timeout), then renames the devices itself in the
         Person pre_save signal;
       * the person was loaded long ago by the caller and the account was deleted in between: the stale instance is never
         used for names, only its pk.
     A rename of the person by someone else is handled the same way: we write the name that is current in the database.
+    A deleted row cannot leave devices behind: the pre_delete signal removes them and fails the deletion (rolled back as a
+    whole) when Traccar cannot be reached.
+    ``synchronous`` callers (requests) honour and set the short failure pause, both while holding the row lock, so that
+    overlapping requests do not each wait out the Traccar timeout; the periodic job passes False and is never gated.
     """
     with transaction.atomic():
         fresh = type(person).objects.select_for_update().filter(pk=person.pk).first()
         if fresh is None:
             return OK  # deleted meanwhile: nothing to register
-        if is_anonymised(fresh) or fresh.is_test_flight_person or not fresh.app_tracking_id:
+        if fresh.is_test_flight_person or not fresh.app_tracking_id:
             if not fresh.traccar_devices_registered:
                 type(person).objects.filter(pk=fresh.pk).update(traccar_devices_registered=True)
             return OK
+        failed_key = f"traccar-person-devices-failed:{fresh.pk}"
+        if synchronous and cache.get(failed_key):
+            return PAUSED
         try:
             register_person_devices(fresh, traccar_factory)
         except TraccarDeviceNotRegistered:
             logger.warning(f"Traccar refused the devices of {fresh}", exc_info=True)
+            if synchronous:
+                cache.set(failed_key, True, SYNCHRONOUS_RETRY_PAUSE_SECONDS)
             return REFUSED
         except Exception:
             logger.warning(f"Could not register the Traccar devices of {fresh}", exc_info=True)
+            if synchronous:
+                cache.set(failed_key, True, SYNCHRONOUS_RETRY_PAUSE_SECONDS)
             return UNREACHABLE
         if not fresh.traccar_devices_registered:
             # A queryset update: no Person signals, and nothing else of the row is touched.
@@ -104,7 +116,7 @@ def _attempt(person, traccar_factory=None) -> str:
     return OK
 
 
-def ensure_person_devices(person, traccar_factory=None) -> bool:
+def ensure_person_devices(person, traccar_factory=None, synchronous: bool = False) -> bool:
     """
     Register the person's devices and mark the person as done. Returns whether the devices are registered; on any
     failure (connection error, timeout, 401/403, 5xx) logs a warning, leaves the mark as it was and returns False. Never
@@ -113,25 +125,22 @@ def ensure_person_devices(person, traccar_factory=None) -> bool:
     """
     if person.is_test_flight_person or not person.app_tracking_id:
         return True
-    return _attempt(person, traccar_factory) == OK
+    return _attempt(person, traccar_factory, synchronous) == OK
 
 
 def ensure_pending_person_devices(people: Iterable, traccar_factory=None) -> None:
     """
     For the synchronous callers (the contestant save, the app's profile and current-flight requests): for each person
     whose mark is False (one attribute read for everybody else) make one attempt, which waits for Traccar for at most the
-    facade's timeout. A failed attempt is remembered for SYNCHRONOUS_RETRY_PAUSE_SECONDS per person, so while Traccar is
+    facade's timeout. A failed attempt is remembered for SYNCHRONOUS_RETRY_PAUSE_SECONDS per person (checked and written
+    under the person's row lock), so while Traccar is
     down a pending person's requests do not each wait for a timeout; the periodic job (register_pending_people) is not
     held back by this.
     """
     for person in people:
         if person is None or person.traccar_devices_registered:
             continue
-        key = f"traccar-person-devices-failed:{person.pk}"
-        if cache.get(key):
-            continue
-        if not ensure_person_devices(person, traccar_factory):
-            cache.set(key, True, SYNCHRONOUS_RETRY_PAUSE_SECONDS)
+        ensure_person_devices(person, traccar_factory, synchronous=True)
 
 
 def _rotated(items: list, cursor):
@@ -226,6 +235,7 @@ def ensure_upcoming_tracker_devices(limit: int = PENDING_PEOPLE_PER_RUN) -> tupl
             finished_by_time__gte=now,
         )
         .exclude(tracker_device_id="")
+        .order_by()  # the model's default ordering would make DISTINCT yield a row per device and take-off time
         .values_list("tracker_device_id", flat=True)
         .distinct()[:MAX_TRACKER_CANDIDATES]
     )

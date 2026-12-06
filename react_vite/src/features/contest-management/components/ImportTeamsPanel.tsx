@@ -40,10 +40,10 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
         dispatch({ type: 'started' });
         try {
             const importResult = await api.importTeams(contestId, sourceContestId);
-            dispatch({ type: 'succeeded', result: importResult });
+            dispatch({ type: 'succeeded', source: sourceContestId, result: importResult });
             onImported(importResult);
         } catch (err) {
-            dispatch({ type: 'failed', error: (err as Error).message });
+            dispatch({ type: 'failed', error: (err as Error).message, source: sourceContestId });
         } finally {
             setSubmitting(false);
         }
@@ -58,10 +58,11 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
                 <label className="form-control w-full">
                     <div className="label"><span className="label-text">Source contest</span></div>
                     <Select
+                        isDisabled={submitting}
                         options={candidates.map(contest => ({ value: contest.id, label: contest.name }))}
                         onChange={selected => {
                             setSourceContestId(selected ? selected.value : null);
-                            dispatch({ type: 'sourceChanged' });
+                            dispatch({ type: 'sourceChanged', source: selected ? selected.value : null });
                         }}
                         placeholder="Choose a contest to copy teams from"
                         classNamePrefix="my-react-select"
