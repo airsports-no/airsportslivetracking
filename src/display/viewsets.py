@@ -39,7 +39,8 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ModelViewSet, ReadOnlyModelViewSet, ViewSet
 
-from display.contestant_scheduling.schedule_contestants import run_schedule
+from display.contestant_scheduling.schedule_contestants import SchedulePlanChanged, run_schedule
+from display.services import tracking_window
 from display.filters import ContestFilter, NavigationTaskFilter
 from display.flight_order_and_maps.effective_route_rendering import get_effective_route_waypoints
 from display.flight_order_and_maps.map_plotter import build_effective_route_distance
@@ -368,6 +369,24 @@ class ScheduleContestantsSerializer(serializers.Serializer):
     minutes_for_tracker_switch = _whole_minutes_field(0, 1440, 15)
     minutes_for_crew_switch = _whole_minutes_field(0, 1440, 15)
     tracker_lead_time_minutes = _whole_minutes_field(0, 1440, 15)
+    include_self_booked = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Also reschedule (and, when its team is not ticked, delete) flights the pilots booked themselves. "
+        "Without it they are kept and count as fixed flights.",
+    )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Do not write anything: return what the run would delete, re-time and create, with its fingerprint.",
+    )
+    fingerprint = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="The fingerprint of the plan a dry run returned. A run that deletes flights is refused (409) without "
+        "it, and any run is refused when the plan it makes is not the one that was checked.",
+    )
 
     def validate_contest_teams(self, value):
         return _normalize_contest_team_ids(value)
@@ -2689,21 +2708,29 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 minimum_finish_interval=params["minutes_between_contestants_at_finish"],
                 crew_switch_time=params["minutes_for_crew_switch"],
                 next_takeoff_time=params["next_takeoff_time"],
+                include_self_booked=params["include_self_booked"],
+                dry_run=params["dry_run"],
+                confirmed_fingerprint=params["fingerprint"],
             )
 
             if result.success:
                 return Response(
                     {
-                        "status": "success",
+                        "status": "preview" if params["dry_run"] else "success",
                         "messages": result.notes,
                         "notes": result.notes,
                         "warnings": result.warnings,
+                        "plan": result.plan.as_dict() if result.plan is not None else None,
                     }
                 )
             return Response({"status": "error", "messages": result.messages}, status=status.HTTP_400_BAD_REQUEST)
 
         except drf_exceptions.ValidationError:
             raise
+        except SchedulePlanChanged as exc:
+            return Response(
+                {"status": "error", "code": "plan_changed", "messages": [str(exc)]}, status=status.HTTP_409_CONFLICT
+            )
         except DjangoValidationError as exc:
             # A rule deeper down (the scheduler, Contestant.clean) refused: tell the user why.
             return Response({"status": "error", "messages": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
@@ -3023,7 +3050,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             tracker_start_time = starting_point_time - datetime.timedelta(hours=1)
             takeoff_time = tracker_start_time
         else:
-            tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
+            tracker_start_time = tracking_window.tracker_start_time(takeoff_time)
 
         contestant = Contestant(
             team=contest_team.team,
@@ -3053,11 +3080,11 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 final_time_abs = starting_point_time + datetime.timedelta(hours=1) + duration_delta
             else:
                 final_time_abs = starting_point_time + datetime.timedelta(hours=1)
-            contestant.finished_by_time = final_time_abs + datetime.timedelta(
-                minutes=navigation_task.minutes_to_landing + 2
+            contestant.finished_by_time = tracking_window.finished_by_time(
+                final_time_abs + datetime.timedelta(minutes=navigation_task.minutes_to_landing)
             )
         else:
-            contestant.finished_by_time = contestant.landing_time + datetime.timedelta(minutes=5)
+            contestant.finished_by_time = tracking_window.finished_by_time(contestant.landing_time)
 
         max_finished_by_time = contestant.tracker_start_time + datetime.timedelta(hours=24)
         if contestant.finished_by_time > max_finished_by_time:

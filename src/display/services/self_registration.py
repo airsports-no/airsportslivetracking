@@ -13,6 +13,7 @@ from rest_framework.exceptions import ValidationError
 from display.models import Contestant, ContestTeam, NavigationTask
 from display.services.contestant_task_compiler import ContestantTaskCompiler
 from display.services.flight_order_status import MARKER_QUEUED, last_generation_failed, record_flight_order_state
+from display.services import tracking_window
 from display.utilities.task_types import DECLARATION_NOT_NEEDED, stored_task_type
 from display.utilities.simulator_policy import (
     FLIGHT_MODE_SIMULATOR,
@@ -78,7 +79,7 @@ def create_self_managed_contestant(
         contestant_number = max([item.contestant_number for item in existing_contestants]) + 1
     else:
         contestant_number = 1
-    tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
+    tracker_start_time = tracking_window.tracker_start_time(takeoff_time)
     if adaptive_start:
         tracker_start_time = starting_point_time - datetime.timedelta(hours=1)
         takeoff_time = tracker_start_time
@@ -112,7 +113,8 @@ def create_self_managed_contestant(
         final_time = starting_point_time + datetime.timedelta(hours=1) + duration
     logger.debug(f"Take-off time is {contestant.takeoff_time}")
     logger.debug(f"Final time is {final_time}")
-    contestant.finished_by_time = final_time + datetime.timedelta(minutes=navigation_task.minutes_to_landing + 2)
+    # flight_duration already includes the task's minutes to landing, so the landing is not added again here
+    contestant.finished_by_time = tracking_window.finished_by_time(final_time)
     logger.debug(f"Finished by time is {contestant.finished_by_time}")
 
     contestant.save()
