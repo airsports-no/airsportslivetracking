@@ -63,6 +63,7 @@ const ContestDashboard = () => {
         fetchMyFutureFlights,
         fetchMyPreviousFlights,
         fetchContestResults,
+        refreshContestAfterSettingsSaved,
         fetchMyContestTeams,
         fetchOngoingNavigation,
         withdraw,
@@ -435,7 +436,7 @@ const ContestDashboard = () => {
                                 <ContestSettingsForm
                                     contest={contest}
                                     onSaved={() => {
-                                        fetchContest(contest.id, true);
+                                        refreshContestAfterSettingsSaved(contest.id).catch(() => {});
                                         setShowSettingsModal(false);
                                     }}
                                 />
