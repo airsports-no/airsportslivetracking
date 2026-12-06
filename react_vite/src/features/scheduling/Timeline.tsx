@@ -4,6 +4,7 @@ import { DataSet } from 'vis-data';
 import 'vis-timeline/styles/vis-timeline-graph2d.css';
 import './Timeline.css';
 import { v4 as uuidv4 } from 'uuid';
+import { deleteQuestion, hasFlown } from './flightProtection';
 
 // Shared by the overtake calculation and the bar itself, so "does #10's bar visually extend
 // past anyone else's" and "is #10 flagged as an overtake" always agree - adaptive-start
@@ -134,7 +135,7 @@ const Timeline: React.FC<TimelineProps> = ({ navigationTask, firstTakeoffTime, o
 
             const blockStartTime = isAdaptive ? trackerStart : takeoff;
             const blockEndTime = getBlockEndTime(contestant);
-            const isCalculatorLocked = contestant.contestanttrack?.calculator_started;
+            const isCalculatorLocked = hasFlown(contestant);
             const isScheduleLocked = contestant.schedule_locked;
             const isLocked = isCalculatorLocked || isScheduleLocked;
 
@@ -143,7 +144,7 @@ const Timeline: React.FC<TimelineProps> = ({ navigationTask, firstTakeoffTime, o
 
             if (isCalculatorLocked) {
                 lockIcon = '📡 ';
-                lockTooltip = '\nTracking started.\nCannot move, but can delete.';
+                lockTooltip = '\nTracking started.\nCannot be moved or removed here.';
             } else if (isScheduleLocked) {
                 lockIcon = '🔒 ';
                 lockTooltip = '\nSchedule locked.';
@@ -179,14 +180,14 @@ const Timeline: React.FC<TimelineProps> = ({ navigationTask, firstTakeoffTime, o
             const takeoffText = isAdaptive ? 'Adaptive' : formatTimeLocal(takeoff);
             
             // Editable logic:
-            // Calculator locked: No moving (updateTime: false), but allow remove.
+            // Has flown (calculator started, a track or a score): no moving and no removing here.
             // Schedule locked: Fully locked (editable: false) - consistent with "Lock".
             // Unlocked: Fully editable.
             
             let itemEditable: boolean | { remove?: boolean; updateGroup?: boolean; updateTime?: boolean } = true;
             
             if (isCalculatorLocked) {
-                itemEditable = { updateTime: false, remove: true };
+                itemEditable = { updateTime: false, remove: false };
             } else if (isScheduleLocked) {
                 itemEditable = false;
             }
@@ -307,12 +308,19 @@ const Timeline: React.FC<TimelineProps> = ({ navigationTask, firstTakeoffTime, o
                 });
             },
             onRemove: (item: any, callback: (item: any) => void) => {
-                if (onDelete) {
-                    onDelete(Number(item.id));
-                    callback(item);
-                } else {
-                    callback(null); // Cancel deletion if no handler
+                const contestant = contestantsRef.current.find((c: any) => c.id === Number(item.id));
+                // Never a flight that has flown (its item is not offered removal either), and always after a question
+                // that names the flight.
+                if (!onDelete || !contestant || hasFlown(contestant)) {
+                    callback(null);
+                    return;
                 }
+                if (!window.confirm(deleteQuestion(contestant, navigationTask?.time_zone || 'UTC'))) {
+                    callback(null);
+                    return;
+                }
+                onDelete(Number(item.id));
+                callback(item);
             }
         };
 

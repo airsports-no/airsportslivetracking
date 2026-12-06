@@ -65,7 +65,9 @@ describe('SchedulingForm', () => {
     };
 
     const input = (name: string) => container.querySelector<HTMLInputElement>(`#schedule-${name}`)!;
-    const checkboxes = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    // The team checkboxes (not "Also reschedule flights pilots booked themselves")
+    const checkboxes = () =>
+        Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).filter(c => c.name !== 'include_self_booked');
 
     it('defaults Takeoff Time to the first take-off of a task that has not started, not to now', () => {
         vi.setSystemTime(new Date('2026-12-19T20:30:00Z'));
@@ -151,6 +153,22 @@ describe('SchedulingForm', () => {
         expect(sent.minutes_for_crew_switch).toBe('');
         expect(sent.minutes_between_contestants_at_start).toBe(5);
         expect(sent).not.toHaveProperty('optimise');
+    });
+
+    it('keeps the flights pilots booked themselves unless the box is ticked, and sends the choice', () => {
+        act(() => root.render(<Harness task={makeTask()} />));
+        const submit = () =>
+            act(() => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+
+        const box = container.querySelector<HTMLInputElement>('input[name="include_self_booked"]')!;
+        expect(box.checked).toBe(false);
+        expect(container.textContent).toContain('Also reschedule flights pilots booked themselves');
+        submit();
+        expect(onSubmit.mock.calls[0][0].include_self_booked).toBe(false);
+
+        act(() => box.click());
+        submit();
+        expect(onSubmit.mock.calls[1][0].include_self_booked).toBe(true);
     });
 
     it('does not tick a team the organiser unticked when another team gains a flight', () => {
