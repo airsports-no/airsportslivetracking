@@ -2999,12 +2999,11 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
     @action(detail=True, methods=["post"])
     def batch_update_contestants(self, request, *args, **kwargs):
         """
-        Applies a wind speed/direction update and/or a uniform time shift to a selection of the
-        navigation task's contestants. Mirrors the classic BatchContestantUpdateView, except that
-        (matching the underlying form's own choice-filtering logic, not the view's stricter and
-        inconsistent post() guard - see BatchContestantUpdateForm's comment referencing GH #29)
-        it only skips contestants whose calculator is *currently* running or about to be
-        dispatched, not merely ones that have ever started.
+        Applies a wind speed/direction update and/or a uniform time shift to a selection of the navigation task's
+        contestants, in one transaction (display.services.batch_contestant_update): a change that is refused leaves every
+        flight as it was and answers 400 with the reason. The finish of a changed flight is worked out again (the tracking
+        window of display.services.tracking_window). Flights that may not be changed (the calculator is running or about to
+        start, or the flight has started, has a track or a score) are skipped and named in "skipped" with the reason.
         """
         navigation_task = self.get_object()
         serialiser = self.get_serializer(data=request.data)
@@ -3015,29 +3014,22 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             if data.get("shift_times") and data.get("time_shift_minutes") is not None
             else None
         )
-        updated = 0
-        # The contest's lock, the one a scheduling run takes before it reads its planning inputs again and writes: a shift is
-        # either seen by that run (and the run asks for confirmation again) or made after it
-        with transaction.atomic():
-            Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
-            contestants = navigation_task.contestant_set.select_related("contestanttrack").filter(
-                pk__in=data["contestant_ids"]
+        from display.services.batch_contestant_update import BatchUpdateRefused, apply_batch_update
+
+        try:
+            outcome = apply_batch_update(
+                navigation_task,
+                data["contestant_ids"],
+                update_wind=bool(data.get("update_wind")),
+                wind_speed=data.get("wind_speed"),
+                wind_direction=data.get("wind_direction"),
+                shift=delta,
+                is_busy=lambda pk: is_calculator_running(pk) or is_dispatch_pending(pk),
             )
-            for contestant in contestants:
-                if is_calculator_running(contestant.pk) or is_dispatch_pending(contestant.pk):
-                    continue
-                if data.get("update_wind"):
-                    contestant.wind_speed = data.get("wind_speed")
-                    contestant.wind_direction = data.get("wind_direction")
-                    contestant.predefined_gate_times = None
-                if delta is not None:
-                    contestant.tracker_start_time += delta
-                    contestant.takeoff_time += delta
-                    contestant.finished_by_time += delta
-                    contestant.predefined_gate_times = None
-                contestant.save()
-                updated += 1
-        return Response({"updated": updated})
+        except BatchUpdateRefused as refusal:
+            # Nothing was changed: the whole batch is one transaction.
+            return Response({"detail": str(refusal), "messages": [str(refusal)]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(outcome)
 
     @action(detail=True, methods=["post"])
     def quick_add_contestant(self, request, *args, **kwargs):

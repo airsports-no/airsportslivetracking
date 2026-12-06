@@ -20,6 +20,7 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [resultMessage, setResultMessage] = useState<string | null>(null);
+    const [skipped, setSkipped] = useState<{ id: number; label: string; reason: string }[]>([]);
 
     const toggle = (pk: number) => {
       setSelected((prev) => {
@@ -40,6 +41,7 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
       setBusy(true);
       setError(null);
       setResultMessage(null);
+      setSkipped([]);
       try {
         const result = await batchUpdateContestants(contestId, navigationTaskId, {
           contestant_ids: Array.from(selected),
@@ -50,6 +52,7 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
           time_shift_minutes: shiftTimes ? Number(timeShiftMinutes) : undefined,
         });
         setResultMessage(`Updated ${result.updated} of ${selected.size} selected contestant(s).`);
+        setSkipped(result.skipped ?? []);
         onUpdated();
       } catch (err: any) {
         setError(err.message || 'Failed to batch-update contestants');
@@ -72,7 +75,9 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
           </form>
           <h3 className="font-bold text-lg mb-2">Batch update contestants</h3>
           <p className="text-xs text-gray-500 mb-2">
-            Contestants whose calculator is currently running or about to be dispatched are skipped automatically.
+            Flights that have started (or have a track or a score) or whose calculator is running are skipped and listed
+            below. The finish of a flight is worked out again when its wind changes. If one flight cannot take the change,
+            none is changed.
           </p>
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <div className="max-h-40 overflow-y-auto border border-base-300 rounded p-2 flex flex-col">
@@ -148,6 +153,18 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
             </div>
 
             {resultMessage && <p className="text-success text-sm">{resultMessage}</p>}
+            {skipped.length > 0 && (
+              <div className="text-warning text-sm" data-testid="batch-skipped">
+                <p className="font-semibold">Skipped, not changed:</p>
+                <ul className="list-disc list-inside">
+                  {skipped.map((item) => (
+                    <li key={item.id}>
+                      {item.label}: {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {error && <p className="text-error text-sm">{error}</p>}
             <div className="modal-action">
               <button type="submit" className="btn btn-primary btn-sm" disabled={selected.size === 0 || (!updateWind && !shiftTimes) || busy}>

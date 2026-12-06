@@ -2124,7 +2124,18 @@ class BatchUpdateContestantsSerialiser(serializers.Serializer):
         write_only=True, required=False, min_value=0, max_value=360, allow_null=True
     )
     shift_times = serializers.BooleanField(write_only=True, required=False, default=False)
-    time_shift_minutes = serializers.FloatField(write_only=True, required=False, allow_null=True)
+    time_shift_minutes = serializers.FloatField(
+        write_only=True, required=False, allow_null=True, min_value=-2880, max_value=2880
+    )
+
+    def validate(self, attrs):
+        if attrs.get("update_wind") and (attrs.get("wind_speed") is None or attrs.get("wind_direction") is None):
+            raise serializers.ValidationError("Give both the wind speed and the wind direction to update the wind.")
+        if attrs.get("shift_times") and attrs.get("time_shift_minutes") is None:
+            raise serializers.ValidationError("Give the number of minutes to shift the times by.")
+        if not attrs.get("update_wind") and not attrs.get("shift_times"):
+            raise serializers.ValidationError("Choose what to update: the wind, the times, or both.")
+        return attrs
 
 
 class ContestantTrackWithTrackPointsSerialiser(serializers.ModelSerializer):
