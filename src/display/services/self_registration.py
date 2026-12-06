@@ -102,17 +102,23 @@ def create_self_managed_contestant(
     logger.debug("Created contestant")
     # None for a route without any timed gates (e.g. only dummy waypoints)
     flight_duration = contestant.flight_duration
-    final_time = takeoff_time + flight_duration if flight_duration is not None else None
-    logger.debug(f"Final gate time is {final_time}")
-
-    if final_time is None:
-        final_time = starting_point_time
     if adaptive_start:
-        duration = final_time - starting_point_time
-        # Properly account for how final time is created when adaptive start is active
-        final_time = starting_point_time + datetime.timedelta(hours=1) + duration
-    logger.debug(f"Take-off time is {contestant.takeoff_time}")
+        # The pilot may cross the starting line up to an hour after the starting point time they gave: the latest landing
+        # is that late crossing plus the route and the landing allowance. flight_duration counts these from take-off,
+        # after the minutes to the starting point, which an adaptive start does not have.
+        after_the_starting_line = (
+            flight_duration - datetime.timedelta(minutes=navigation_task.minutes_to_starting_point)
+            if flight_duration is not None
+            else datetime.timedelta(0)
+        )
+        final_time = starting_point_time + datetime.timedelta(hours=1) + after_the_starting_line
+    elif flight_duration is not None:
+        final_time = takeoff_time + flight_duration
+    else:
+        # A route without any timed gates (e.g. only dummy waypoints)
+        final_time = starting_point_time
     logger.debug(f"Final time is {final_time}")
+    logger.debug(f"Take-off time is {contestant.takeoff_time}")
     # flight_duration already includes the task's minutes to landing, so the landing is not added again here
     contestant.finished_by_time = tracking_window.finished_by_time(final_time)
     logger.debug(f"Finished by time is {contestant.finished_by_time}")

@@ -464,3 +464,81 @@ class TestOneTrackingWindow(SchedulingSafetyBase):
                 # the scheduler rounds the flight up to a whole minute
                 self.assertGreaterEqual(margin, minutes(tracking_window.FINISH_MARGIN_MINUTES))
                 self.assertLess(margin, minutes(tracking_window.FINISH_MARGIN_MINUTES + 1))
+
+
+class TestAMovedFlightIsShownAsMoved(SchedulingSafetyBase):
+    """The response to a change on the timeline must carry the new landing and gate times, as a fresh read does."""
+
+    def detail_url(self, contestant):
+        return reverse(
+            "contestants-detail",
+            kwargs={"contest_pk": self.contest.pk, "navigationtask_pk": self.navigation_task.pk, "pk": contestant.pk},
+        )
+
+    @staticmethod
+    def parse(value):
+        return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    def test_the_response_of_a_drag_matches_a_fresh_read(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+        flight = self.navigation_task.contestant_set.get()
+        old_landing = flight.landing_time
+        shift = minutes(37)
+
+        response = self.client.patch(
+            self.detail_url(flight),
+            {
+                "takeoff_time": (flight.takeoff_time + shift).isoformat(),
+                "tracker_start_time": (flight.tracker_start_time + shift).isoformat(),
+                "finished_by_time": (flight.finished_by_time + shift).isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        fresh = self.client.get(self.detail_url(flight)).json()
+        moved = response.json()
+        self.assertEqual(fresh["landing_time"], moved["landing_time"])
+        self.assertEqual(fresh["gate_times"], moved["gate_times"])
+        self.assertEqual(fresh["takeoff_time"], moved["takeoff_time"])
+        self.assertEqual(old_landing + shift, self.parse(moved["landing_time"]))
+        self.assertEqual({k: v for k, v in fresh.items() if moved.get(k) != v}, {})
+
+    def test_the_response_of_a_drag_matches_a_fresh_read_in_a_plain_task(self, *_args):
+        # A task without a subtype, as the older ones are: nothing is declared, so nothing was recompiled
+        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(task_subtype="")
+        flight = self.navigation_task.contestant_set.get()
+        old_landing = flight.landing_time
+        shift = minutes(37)
+
+        response = self.client.patch(
+            self.detail_url(flight),
+            {
+                "takeoff_time": (flight.takeoff_time + shift).isoformat(),
+                "tracker_start_time": (flight.tracker_start_time + shift).isoformat(),
+                "finished_by_time": (flight.finished_by_time + shift).isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        fresh = self.client.get(self.detail_url(flight)).json()
+        moved = response.json()
+        self.assertEqual(fresh["landing_time"], moved["landing_time"])
+        self.assertEqual(fresh["gate_times"], moved["gate_times"])
+        self.assertEqual(old_landing + shift, self.parse(moved["landing_time"]))
+        self.assertEqual({k: v for k, v in fresh.items() if moved.get(k) != v}, {})
+
+    def test_the_response_of_a_change_of_wind_matches_a_fresh_read(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+        flight = self.navigation_task.contestant_set.get()
+        old_landing = flight.landing_time
+
+        response = self.client.patch(self.detail_url(flight), {"wind_speed": 12, "wind_direction": 100}, format="json")
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        fresh = self.client.get(self.detail_url(flight)).json()
+        self.assertEqual(fresh["gate_times"], response.json()["gate_times"])
+        self.assertEqual(fresh["landing_time"], response.json()["landing_time"])
+        self.assertNotEqual(old_landing, self.parse(fresh["landing_time"]))
