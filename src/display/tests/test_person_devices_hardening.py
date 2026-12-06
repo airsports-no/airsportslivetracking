@@ -64,6 +64,14 @@ class TestStaleRecoveryDoesNotUndoAnonymisation(HardeningBase):
         with using(down()):
             person_devices.register_pending_people()
         self.assertFalse(Person.objects.get(pk=person.pk).traccar_devices_registered)
+        # A failed rename: the device is found with the real name, the rename is refused: the mark stays False
+        refusing = traccar_that()
+        refusing.get_or_create_device.return_value = ({"id": 1, "name": "Secret Name"}, False)
+        refusing.update_device_name.return_value = False
+        with using(refusing):
+            person_devices.register_pending_people()
+        self.assertFalse(Person.objects.get(pk=person.pk).traccar_devices_registered)
+        self.assertFalse([name for name in names_sent(refusing) if "Secret" in name])
         # Traccar is back, the devices still carry the real name
         traccar = traccar_that()
         traccar.get_or_create_device.return_value = ({"id": 1, "name": "Secret Name"}, False)
@@ -229,6 +237,8 @@ class TestSynchronousPause(HardeningBase):
         traccar = traccar_that()
         cache.set(f"traccar-person-devices-failed:{person.pk}", True, 60)
         with using(traccar):
+            with self.assertNumQueries(0):  # the early check: no lock is even requested
+                self.assertEqual(person_devices._attempt(person, synchronous=True), person_devices.PAUSED)
             self.assertEqual(person_devices._attempt(person, synchronous=True), person_devices.PAUSED)
             traccar.get_or_create_device.assert_not_called()
             # the periodic job is not gated by the pause

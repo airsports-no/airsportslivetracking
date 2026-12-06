@@ -86,6 +86,8 @@ def _attempt(person, traccar_factory=None, synchronous: bool = False) -> str:
     ``synchronous`` callers (requests) honour and set the short failure pause, both while holding the row lock, so that
     overlapping requests do not each wait out the Traccar timeout; the periodic job passes False and is never gated.
     """
+    if synchronous and cache.get(f"traccar-person-devices-failed:{person.pk}"):
+        return PAUSED  # the cheap early check: no wait for a lock that the periodic retry may hold
     with transaction.atomic():
         fresh = type(person).objects.select_for_update().filter(pk=person.pk).first()
         if fresh is None:
