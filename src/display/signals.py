@@ -46,6 +46,11 @@ from display.models import (
     UserTokenGrant,
 )
 from display.models.scorecard_and_gate_score import Scorecard
+from display.services.person_devices import (
+    ensure_pending_person_devices,
+    ensure_tracker_device,
+    register_person_devices,
+)
 from display.utilities.traccar_factory import get_traccar_instance
 from display.utilities.tracking_definitions import TrackingService
 
@@ -631,61 +636,30 @@ def create_tracker_in_traccar(sender, instance: Contestant, **kwargs):
         and instance.tracking_device == TRACKING_DEVICE
         and not instance.is_test_flight  # nobody sends positions for a generated flight
     ):
-        traccar = get_traccar_instance()
-        traccar.get_or_create_device(instance.tracker_device_id, instance.tracker_device_id)
+        # Warns and carries on if Traccar is down; display.tasks.register_pending_person_devices retries it.
+        ensure_tracker_device(instance.tracker_device_id, get_traccar_instance)
+
+
+@receiver(post_save, sender=Contestant)
+def ensure_crew_devices_for_contestant(sender, instance: Contestant, **kwargs):
+    """A flight is being given to (or moved for) the team: if the devices of its crew could not be registered when
+    the people were created, try again now, so that the app can track the flight."""
+    if instance.is_test_flight:
+        return
+    if not Person.objects.filter(traccar_devices_registered=False).exists():
+        return  # the usual case: one indexed query
+    crew = instance.team.crew
+    ensure_pending_person_devices([crew.member1, crew.member2], get_traccar_instance)
 
 
 def generate_random_string(length) -> str:
     return "".join(choice(ascii_uppercase + ascii_lowercase + digits) for i in range(length))
 
 
-PERSON_DEVICES_ENSURED_SECONDS = 6 * 3600
-PERSON_DEVICES_RETRY_BACKOFF_SECONDS = 60
-
-
-def ensure_person_traccar_devices(person: Person) -> bool:
-    """
-    Make sure the person's app and simulator devices exist in Traccar. Person creation registers them, but that is
-    skipped (with a warning) when Traccar is unreachable or rejects the login, so this is called where the app asks for
-    its profile or current flight, i.e. before it can send positions. Cheap on the usual path (a cache flag for a few
-    hours) and never raises: a failure is logged and not retried for a minute. Returns whether the devices exist.
-    """
-    if person.is_test_flight_person or not person.app_tracking_id:
-        return True
-    ensured_key = f"person-traccar-devices-ensured:{person.pk}:{person.app_tracking_id}"
-    failed_key = f"person-traccar-devices-failed:{person.pk}"
-    if cache.get(ensured_key):
-        return True
-    if cache.get(failed_key):
-        return False
-    try:
-        traccar = get_traccar_instance()
-        for name, identifier in (
-            (str(person), person.app_tracking_id),
-            (str(person) + " simulator", person.simulator_tracking_id),
-        ):
-            device, _ = traccar.get_or_create_device(name, identifier)
-            if device is None:
-                raise RuntimeError(f"Traccar did not create the device {identifier}")
-    except Exception:
-        logger.warning(f"Could not ensure the Traccar devices for {person}", exc_info=True)
-        cache.set(failed_key, True, PERSON_DEVICES_RETRY_BACKOFF_SECONDS)
-        return False
-    cache.set(ensured_key, True, PERSON_DEVICES_ENSURED_SECONDS)
-    return True
-
-
 @receiver(pre_save, sender=Person)
 def register_personal_tracker(sender, instance: Person, **kwargs):
     instance.validate()
     if instance.pk is None:
-        try:
-            original = Person.objects.get(pk=instance.pk)
-            original_tracking_id = original.app_tracking_id
-            simulator_original_tracking_id = original.simulator_tracking_id
-        except ObjectDoesNotExist:
-            original_tracking_id = None
-            simulator_original_tracking_id = None
         app_random_string = "SHOULD_NOT_BE_HERE"
         simulator_random_string = "SHOULD_NOT_BE_HERE"
         existing = True
@@ -701,40 +675,34 @@ def register_personal_tracker(sender, instance: Person, **kwargs):
         logger.debug(f"Assigned random string {instance.app_tracking_id} to person {instance}")
         if not instance.is_test_flight_person:  # nobody sends positions for a test pilot: no devices
             try:
-                traccar = get_traccar_instance()
-                device, created = traccar.get_or_create_device(str(instance), instance.app_tracking_id)
-                logger.debug(f"Traccar device {device} was created: {created}")
-                if created and original_tracking_id is not None and original_tracking_id != instance.app_tracking_id:
-                    original_device = traccar.get_device(original_tracking_id)
-                    if original_device is not None:
-                        logger.debug(f"Clearing original device {original_device}")
-                        traccar.delete_device(original_device["id"])
-                device, created = traccar.get_or_create_device(str(instance) + " simulator", instance.simulator_tracking_id)
-                logger.debug(f"Traccar device {device} was created: {created}")
-                if (
-                    created
-                    and simulator_original_tracking_id is not None
-                    and simulator_original_tracking_id != instance.simulator_tracking_id
-                ):
-                    original_device = traccar.get_device(simulator_original_tracking_id)
-                    if original_device is not None:
-                        logger.debug(f"Clearing original device {original_device}")
-                        traccar.delete_device(original_device["id"])
+                register_person_devices(instance, get_traccar_instance)
             except Exception:
-                # Traccar being down or rejecting our login must not stop the person (and the team they are being
-                # added to) from being created. The devices are registered later by ensure_person_traccar_devices,
-                # when the app asks for its profile or its current flight.
+                # Traccar being down or refusing us must not stop the person (and the team they are being added to)
+                # from being created. The mark makes ensure_person_devices register the devices later.
+                instance.traccar_devices_registered = False
                 logger.warning(
-                    f"Could not register the Traccar devices for new person {instance}, will retry when the app asks",
+                    f"Could not register the Traccar devices of new person {instance}; they stay pending",
                     exc_info=True,
                 )
     else:
         original = Person.objects.get(pk=instance.pk)
         # Update traccar device names
         if str(original) != str(instance) and not instance.is_test_flight_person:
-            traccar = get_traccar_instance()
-            traccar.update_device_name(str(instance), instance.app_tracking_id)
-            traccar.update_device_name(str(instance) + " simulator", instance.simulator_tracking_id)
+            try:
+                traccar = get_traccar_instance()
+                renamed = [
+                    traccar.update_device_name(str(instance), instance.app_tracking_id),
+                    traccar.update_device_name(str(instance) + " simulator", instance.simulator_tracking_id),
+                ]
+                if not all(renamed):
+                    # No such device (it was never registered) or Traccar refused: ensure_person_devices fixes both.
+                    instance.traccar_devices_registered = False
+                    logger.warning(f"Could not rename the Traccar devices of {instance}; they stay pending")
+            except Exception:
+                # The rename must not fail because Traccar is down. Marking the person makes ensure_person_devices
+                # run again, which renames devices whose name differs from the person's.
+                instance.traccar_devices_registered = False
+                logger.warning(f"Could not rename the Traccar devices of {instance}; they stay pending", exc_info=True)
     # Send welcome email if the person is validated, but previously was not
     previous_person = Person.objects.filter(pk=instance.pk).first()
     if instance.validated and ((previous_person and not previous_person.validated) or not previous_person):

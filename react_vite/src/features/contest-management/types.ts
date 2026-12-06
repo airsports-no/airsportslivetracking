@@ -80,6 +80,9 @@ export interface AdminTeamRegistrationPayload {
     tracker_device_id?: string;
 }
 
+/** What registering a team returns: the contest team, plus a non-blocking notice when tracking could not be set up now. */
+export type RegisteredContestTeam = ContestTeamListItem & { tracking_notice?: string };
+
 export interface ImportTeamsResult {
     imported: ContestTeamListItem[];
     /** Names of the teams that were already registered in the target contest and so were skipped. */

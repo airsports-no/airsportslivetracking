@@ -3,7 +3,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMissionDashboardStore } from '../../mission-dashboard/store';
 import * as api from '../api';
-import { ContestTeamListItem } from '../types';
+import { ContestTeamListItem, RegisteredContestTeam } from '../types';
 import { buildRegisterPayload } from '../teamRegistrationFlow';
 import {
     teamRegistrationDefaults,
@@ -19,7 +19,7 @@ import TrackingDataStep from './TrackingDataStep';
 interface TeamRegistrationFlowProps {
     contestId: number;
     editingContestTeam?: ContestTeamListItem;
-    onSaved: (contestTeam: ContestTeamListItem) => void | Promise<void>;
+    onSaved: (contestTeam: RegisteredContestTeam) => void | Promise<void>;
     onCancel: () => void;
 }
 

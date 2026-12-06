@@ -369,8 +369,11 @@ class Contestant(models.Model):
         # made a synchronous Traccar round-trip on every save, including bulk
         # scheduler writes, and could POST-create a device with an empty uniqueId.
         if self.tracking_service == TrackingService.TRACCAR and len(self.tracker_device_id) > 0 and not self.is_test_flight:
-            traccar = get_traccar_instance()
-            traccar.get_or_create_device(self.tracker_device_id, self.tracker_device_id)
+            # A Traccar outage must not fail saving a contestant: this warns and carries on, and the periodic
+            # display.tasks.register_pending_person_devices registers the device later.
+            from display.services.person_devices import ensure_tracker_device
+
+            ensure_tracker_device(self.tracker_device_id, get_traccar_instance)
         super().save(**kwargs)
 
     @property

@@ -60,6 +60,15 @@ class Person(models.Model):
         help_text="An automatically generated tracking ID which is distributed to the simulator integration. Persons or contestants identified by this field are not sent on the partner traffic feed.",
         db_index=True,  # same lookup as app_tracking_id above
     )
+    traccar_devices_registered = models.BooleanField(
+        default=True,
+        db_index=True,
+        editable=False,
+        help_text="False while the person's app and simulator devices could not be registered in Traccar (it was "
+        "unreachable or refused us when the person was created or renamed). Traccar drops positions from a device it "
+        "does not know, so display.services.person_devices.ensure_person_devices registers them later (periodic task, "
+        "when a flight is given to the person, when the app asks for its profile) and sets this to True.",
+    )
     app_aircraft_registration = models.CharField(
         max_length=100,
         default="",

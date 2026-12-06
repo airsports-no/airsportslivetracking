@@ -383,7 +383,9 @@ const ContestDashboard = () => {
                         contestId={contest.id}
                         editingContestTeam={editingContestTeam === 'new' ? undefined : editingContestTeam}
                         onCancel={() => setEditingContestTeam(null)}
-                        onSaved={async () => {
+                        onSaved={async savedTeam => {
+                            // Non-blocking: the team is registered, only the tracking set-up is pending.
+                            if (savedTeam.tracking_notice) setToastMessage([savedTeam.tracking_notice]);
                             // A full reload, not an optimistic local merge: an edit doesn't just
                             // replace the edited row's own ContestTeam (new id, old one deleted -
                             // see Contest.replace_team) - if the edited pilot/aeroplane/club

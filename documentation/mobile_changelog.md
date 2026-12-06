@@ -15,7 +15,7 @@ that says what a pilot, an organiser or an admin gets.
 
 ### 2026-12-06
 #### Backend
-- **A new person is created even when Traccar is down (no API change):** the person's Traccar devices are now registered when the app first asks for its profile (`retrieve_profile`) or current flight (`get_current_app_navigation_task`, `get_current_sim_navigation_task`) if creating the person could not reach Traccar, so a pilot an organiser added during a Traccar outage can track as soon as the app signs in.
+- **A person added by an organiser is created even when Traccar is down (additive, no app release needed):** the person's Traccar devices are then registered later: by a periodic job, when a flight is given to the person, and when the app asks for its profile (`retrieve_profile`) or current flight (`get_current_app_navigation_task`, `get_current_sim_navigation_task`), which can therefore make one short extra call to Traccar for a pilot added during an outage. The profile and flight responses are unchanged; `Person` gains the internal `traccar_devices_registered` mark (a migration, not exposed to the apps).
 
 ### 2026-12-05
 #### Backend
