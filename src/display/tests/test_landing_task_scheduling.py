@@ -14,7 +14,18 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from display.default_scorecards.create_scorecards import create_scorecards
-from display.models import Aeroplane, Contest, ContestTeam, Contestant, Crew, NavigationTask, Person, Route, Scorecard, Team
+from display.models import (
+    Aeroplane,
+    Contest,
+    ContestTeam,
+    Contestant,
+    Crew,
+    NavigationTask,
+    Person,
+    Route,
+    Scorecard,
+    Team,
+)
 from utilities.mock_utilities import TraccarMock
 
 UTC = datetime.timezone.utc
@@ -57,7 +68,9 @@ class TestLandingTaskRun(APITestCase):
         )
 
     def make_team(self, index):
-        person = Person.objects.create(first_name=f"Land{index}", last_name=f"Pilot{index}", email=f"land{index}@example.com")
+        person = Person.objects.create(
+            first_name=f"Land{index}", last_name=f"Pilot{index}", email=f"land{index}@example.com"
+        )
         team = Team.objects.create(
             crew=Crew.objects.create(member1=person), aeroplane=Aeroplane.objects.create(registration=f"LN-L{index}")
         )
@@ -127,9 +140,7 @@ class TestLandingTaskRun(APITestCase):
         started.refresh_from_db()
         self.assertEqual(TAKEOFF, started.takeoff_time)
         self.assertEqual(1, self.task.contestant_set.filter(team=self.teams[0].team).count())
-        self.assertEqual(
-            [started.pk], [item["contestant"] for item in response.data["plan"]["kept_flown"]]
-        )
+        self.assertEqual([started.pk], [item["contestant"] for item in response.data["plan"]["kept_flown"]])
 
     def test_a_locked_flight_is_left_alone(self, *_args):
         locked = self.make_flight(self.teams[1], 1, schedule_locked=True)

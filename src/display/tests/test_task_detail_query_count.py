@@ -5,7 +5,6 @@ is the same as when each flight asks for its own.
 """
 
 import collections
-import datetime
 import re
 from unittest.mock import patch
 

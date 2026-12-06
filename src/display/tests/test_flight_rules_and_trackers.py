@@ -23,17 +23,26 @@ NOW = datetime.datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
 
 class TestTrackersOfADefinition(TestCase):
     def test_a_flight_uses_every_tracker_it_lists(self):
-        a = TeamDefinition(1, 30, "phone-a", "traccar", "LN-A", 1, None, False, None, tracker_ids=["phone-a", "phone-b"])
+        a = TeamDefinition(
+            1, 30, "phone-a", "traccar", "LN-A", 1, None, False, None, tracker_ids=["phone-a", "phone-b"]
+        )
         b = TeamDefinition(2, 30, "phone-b", "traccar", "LN-B", 2, None, False, None)
         c = TeamDefinition(3, 30, "phone-c", "traccar", "LN-C", 3, None, False, None)
         self.assertEqual("phone-b", a.shared_tracker(b))
         self.assertIsNone(a.shared_tracker(c))
 
     def test_the_solver_keeps_two_flights_that_share_a_second_tracker_apart(self):
-        a = TeamDefinition(1, 30, "phone-a", "traccar", "LN-A", 1, None, False, None, tracker_ids=["phone-a", "phone-b"])
+        a = TeamDefinition(
+            1, 30, "phone-a", "traccar", "LN-A", 1, None, False, None, tracker_ids=["phone-a", "phone-b"]
+        )
         b = TeamDefinition(2, 30, "phone-b", "traccar", "LN-B", 2, None, False, None)
         solver = Solver(
-            NOW, [a, b], minimum_start_interval=0, minimum_finish_interval=0, tracker_switch_time=15, aircraft_switch_time=0
+            NOW,
+            [a, b],
+            minimum_start_interval=0,
+            minimum_finish_interval=0,
+            tracker_switch_time=15,
+            aircraft_switch_time=0,
         )
         solver.schedule_teams()
         first, second = sorted([a, b], key=lambda t: t.start_slot)
@@ -52,7 +61,12 @@ class TestFrozenSecondsAreCovered(TestCase):
         )
         after = TeamDefinition(2, 30, "t2", "traccar", "LN-A", 2, None, True, NOW + minutes(30), label="After")
         solver = Solver(
-            NOW, [locked, after], minimum_start_interval=0, minimum_finish_interval=0, aircraft_switch_time=0, crew_switch_time=0
+            NOW,
+            [locked, after],
+            minimum_start_interval=0,
+            minimum_finish_interval=0,
+            aircraft_switch_time=0,
+            crew_switch_time=0,
         )
         # It lands at 10:30:30; the other takes off at 10:30:00 with the same aircraft
         conflicts = solver.describe_locked_conflicts()
@@ -67,10 +81,15 @@ class TestFrozenSecondsAreCovered(TestCase):
 
 class TestTrackerIdsOfAContestTeam(base.SchedulingSafetyBase):
     def test_a_pilot_and_copilot_team_has_both_phones_like_the_flight_made_from_it(self, *_args):
-        pilot = Person.objects.create(first_name="P", last_name="One", email="p1@example.com", app_tracking_id="app-pilot")
-        copilot = Person.objects.create(first_name="C", last_name="Two", email="c1@example.com", app_tracking_id="app-copilot")
+        pilot = Person.objects.create(
+            first_name="P", last_name="One", email="p1@example.com", app_tracking_id="app-pilot"
+        )
+        copilot = Person.objects.create(
+            first_name="C", last_name="Two", email="c1@example.com", app_tracking_id="app-copilot"
+        )
         team = Team.objects.create(
-            crew=Crew.objects.create(member1=pilot, member2=copilot), aeroplane=Aeroplane.objects.create(registration="LN-PC")
+            crew=Crew.objects.create(member1=pilot, member2=copilot),
+            aeroplane=Aeroplane.objects.create(registration="LN-PC"),
         )
         contest_team = ContestTeam.objects.create(
             contest=self.contest, team=team, air_speed=70, tracking_device=TRACKING_PILOT_AND_COPILOT
@@ -84,22 +103,31 @@ class TestTrackerIdsOfAContestTeam(base.SchedulingSafetyBase):
         device = self.teams[0]
         device.tracking_device, device.tracker_device_id = TRACKING_DEVICE, "dev-7"
         self.assertEqual(["dev-7"], device.get_tracker_ids())
-        copilot = Person.objects.create(first_name="C", last_name="Two", email="c2@example.com", app_tracking_id="app-c2")
+        copilot = Person.objects.create(
+            first_name="C", last_name="Two", email="c2@example.com", app_tracking_id="app-c2"
+        )
         team = Team.objects.create(
             crew=Crew.objects.create(member1=device.team.crew.member1, member2=copilot),
             aeroplane=Aeroplane.objects.create(registration="LN-CP"),
         )
-        contest_team = ContestTeam.objects.create(contest=self.contest, team=team, air_speed=70, tracking_device=TRACKING_COPILOT)
+        contest_team = ContestTeam.objects.create(
+            contest=self.contest, team=team, air_speed=70, tracking_device=TRACKING_COPILOT
+        )
         self.assertEqual([copilot.app_tracking_id], contest_team.get_tracker_ids())
 
 
 class TestSchedulerKeepsBothPhonesApart(base.SchedulingSafetyBase):
     def test_a_run_separates_two_teams_that_share_the_copilots_phone(self, *_args):
-        shared_phone = Person.objects.create(first_name="S", last_name="Phone", email="s@example.com", app_tracking_id="app-shared")
+        shared_phone = Person.objects.create(
+            first_name="S", last_name="Phone", email="s@example.com", app_tracking_id="app-shared"
+        )
         teams = []
         for index in (1, 2):
             pilot = Person.objects.create(
-                first_name=f"Pi{index}", last_name="Lot", email=f"pi{index}@example.com", app_tracking_id=f"app-pilot-{index}"
+                first_name=f"Pi{index}",
+                last_name="Lot",
+                email=f"pi{index}@example.com",
+                app_tracking_id=f"app-pilot-{index}",
             )
             team = Team.objects.create(
                 crew=Crew.objects.create(member1=pilot, member2=shared_phone),
