@@ -117,6 +117,7 @@ class Solver:
         self.notes = []
 
         self.optimal_solution = False
+        self.objective_value = self.objective_bound = None
 
     def time_to_slot(self, takeoff_time: datetime.datetime) -> int:
         return int(((takeoff_time - self.first_takeoff_time).total_seconds() / 60) / self.minutes_per_slot)
@@ -151,6 +152,8 @@ class Solver:
         status = solver.Solve(model)
 
         self.optimal_solution = status == cp_model.OPTIMAL
+        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            self.objective_value, self.objective_bound = solver.ObjectiveValue(), solver.BestObjectiveBound()
         status_name = solver.StatusName(status)
         logger.debug(f"CP-SAT solve status: {status_name}")
 
@@ -158,7 +161,8 @@ class Solver:
             if not self.optimal_solution:
                 logger.info(
                     f"Schedule found but not proven optimal (status: {status_name}, "
-                    f"{solver.WallTime():.1f}s of {self.max_solve_seconds:g}s)"
+                    f"{solver.WallTime():.1f}s of {self.max_solve_seconds:g}s, length {self.objective_value:g} min, "
+                    f"lower bound {self.objective_bound:g} min)"
                 )
                 self.notes.append("The schedule satisfies every rule, but it was not proven to be the shortest possible.")
             return self.__generate_takeoff_times_from_solution(solver, start_vars)
