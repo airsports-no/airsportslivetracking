@@ -32,6 +32,8 @@ export interface TeamFileResult {
     summary: TeamFileSummary;
     file_notices: string[];
     rows: TeamFileRow[];
+    // SHA-256 of the checked file; the import must send it back so a different file cannot be imported.
+    fingerprint?: string;
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -84,9 +86,10 @@ async function errorMessage(response: Response): Promise<string> {
     return response.statusText || 'The request failed';
 }
 
-async function postFile(name: string, contestId: number, file: File): Promise<TeamFileResult> {
+async function postFile(name: string, contestId: number, file: File, fingerprint?: string): Promise<TeamFileResult> {
     const formData = new FormData();
     formData.append('file', file);
+    if (fingerprint !== undefined) formData.append('fingerprint', fingerprint);
     const response = await fetch(reverse(name, contestId), {
         method: 'POST',
         // No Content-Type: the browser sets multipart/form-data with the boundary.
@@ -98,5 +101,6 @@ async function postFile(name: string, contestId: number, file: File): Promise<Te
 }
 
 export const checkTeamsFile = (contestId: number, file: File) => postFile('contests-check-teams-file', contestId, file);
-export const importTeamsFile = (contestId: number, file: File) => postFile('contests-import-teams-file', contestId, file);
+export const importTeamsFile = (contestId: number, file: File, fingerprint: string) =>
+    postFile('contests-import-teams-file', contestId, file, fingerprint);
 export const teamsFileTemplateUrl = (contestId: number) => reverse('contests-teams-file-template', contestId);

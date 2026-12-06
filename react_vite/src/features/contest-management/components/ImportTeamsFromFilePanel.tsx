@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Upload } from 'lucide-react';
 import {
     TeamFileResult,
@@ -85,41 +85,66 @@ export const TeamFileTable: React.FC<{ rows: TeamFileRow[] }> = ({ rows }) => (
 // server reads and validates the file again on import, so the table below is only a preview.
 const ImportTeamsFromFilePanel: React.FC<ImportTeamsFromFilePanelProps> = ({ contestId, onImported, onClose }) => {
     const [file, setFile] = useState<File | null>(null);
-    const [check, setCheck] = useState<TeamFileResult | null>(null);
+    // The check result together with the file it was made for: it is only valid while that file is the chosen one.
+    const [checked, setChecked] = useState<{ file: File; data: TeamFileResult } | null>(null);
     const [result, setResult] = useState<TeamFileResult | null>(null);
     const [busy, setBusy] = useState<'checking' | 'importing' | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    const currentFile = useRef<File | null>(null);
+    const check = checked && checked.file === file ? checked.data : null;
+
+    // A native modal dialog: focus moves in, Tab stays inside, and Escape asks to close. Focus goes back to the
+    // button that opened it when the panel goes away.
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        const opener = document.activeElement as HTMLElement | null;
+        if (dialog) {
+            if (typeof dialog.showModal === 'function') dialog.showModal();
+            else dialog.setAttribute('open', '');
+        }
+        return () => {
+            if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+            opener?.focus?.();
+        };
+    }, []);
 
     const chooseFile = (chosen: File | null) => {
+        currentFile.current = chosen;
         setFile(chosen);
-        setCheck(null);
+        setChecked(null);
         setResult(null);
         setError(null);
     };
 
     const handleCheck = async () => {
         if (!file) return;
+        const requested = file;
         setBusy('checking');
         setError(null);
         setResult(null);
         try {
-            setCheck(await checkTeamsFile(contestId, file));
+            const data = await checkTeamsFile(contestId, requested);
+            // An answer for a file that is no longer the chosen one is thrown away.
+            if (currentFile.current === requested) setChecked({ file: requested, data });
         } catch (err) {
-            setCheck(null);
-            setError((err as Error).message);
+            if (currentFile.current === requested) {
+                setChecked(null);
+                setError((err as Error).message);
+            }
         } finally {
             setBusy(null);
         }
     };
 
     const handleImport = async () => {
-        if (!file || !canConfirmImport(check)) return;
+        if (!file || !check || !canConfirmImport(check) || !check.fingerprint) return;
         setBusy('importing');
         setError(null);
         try {
-            const imported = await importTeamsFile(contestId, file);
+            const imported = await importTeamsFile(contestId, file, check.fingerprint);
             setResult(imported);
-            setCheck(null);
+            setChecked(null);
             if (imported.summary.imported > 0) onImported(importSummaryText(imported.summary));
         } catch (err) {
             setError((err as Error).message);
@@ -128,10 +153,24 @@ const ImportTeamsFromFilePanel: React.FC<ImportTeamsFromFilePanelProps> = ({ con
         }
     };
 
+    const requestClose = () => {
+        if (busy === null) onClose();
+    };
+
     return (
-        <div className="card bg-base-100 shadow-xl max-w-4xl w-full mx-auto">
-            <div className="card-body">
-                <h2 className="card-title">
+        <dialog
+            ref={dialogRef}
+            role="dialog"
+            className="modal"
+            aria-modal="true"
+            aria-labelledby="import-teams-file-title"
+            onCancel={event => {
+                event.preventDefault();
+                requestClose();
+            }}
+        >
+            <div className="modal-box max-w-4xl w-full">
+                <h2 id="import-teams-file-title" className="card-title">
                     <FileSpreadsheet size={20} /> Import teams from a file
                 </h2>
                 <p className="text-sm">
@@ -166,6 +205,7 @@ const ImportTeamsFromFilePanel: React.FC<ImportTeamsFromFilePanelProps> = ({ con
                         accept=".csv,text/csv,text/plain"
                         className="file-input file-input-bordered file-input-sm w-full sm:max-w-sm"
                         aria-label="Team file"
+                        disabled={busy !== null}
                         onChange={event => chooseFile(event.target.files?.[0] ?? null)}
                     />
                     <button type="button" className="btn btn-primary btn-sm" disabled={!file || busy !== null} onClick={handleCheck}>
@@ -206,8 +246,8 @@ const ImportTeamsFromFilePanel: React.FC<ImportTeamsFromFilePanelProps> = ({ con
                     </div>
                 )}
 
-                <div className="card-actions justify-end mt-2">
-                    <button type="button" className="btn btn-ghost" onClick={onClose}>
+                <div className="modal-action mt-2">
+                    <button type="button" className="btn btn-ghost" disabled={busy !== null} onClick={requestClose}>
                         Close
                     </button>
                     <button
@@ -221,7 +261,7 @@ const ImportTeamsFromFilePanel: React.FC<ImportTeamsFromFilePanelProps> = ({ con
                     </button>
                 </div>
             </div>
-        </div>
+        </dialog>
     );
 };
 

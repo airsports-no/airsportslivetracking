@@ -25,6 +25,7 @@ const row = (n: number, status: string, errors: string[] = []) => ({
 const checked = (ready: number, error: number) => ({
     summary: { total: ready + error, ready, imported: 0, already_registered: 0, error },
     file_notices: [],
+    fingerprint: 'abc123',
     rows: [
         ...Array.from({ length: ready }, (_, i) => row(i + 2, 'ready')),
         ...Array.from({ length: error }, (_, i) => row(ready + i + 2, 'error', ['Pilot e-mail is missing.'])),
@@ -54,9 +55,9 @@ describe('ImportTeamsFromFilePanel', () => {
     };
     const buttons = () => Array.from(container.querySelectorAll('button'));
     const button = (label: string) => buttons().find(b => b.textContent?.includes(label)) as HTMLButtonElement;
-    const chooseFile = async () => {
+    const chooseFile = async (name = 'teams.csv') => {
         const input = container.querySelector('input[type=file]') as HTMLInputElement;
-        const file = new File(['x'], 'teams.csv', { type: 'text/csv' });
+        const file = new File(['x'], name, { type: 'text/csv' });
         Object.defineProperty(input, 'files', { value: [file], configurable: true });
         await act(async () => {
             input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -93,7 +94,7 @@ describe('ImportTeamsFromFilePanel', () => {
         });
         await click(button('Import 2 teams'));
 
-        expect(api.importTeamsFile).toHaveBeenCalledWith(5, file);
+        expect(api.importTeamsFile).toHaveBeenCalledWith(5, file, 'abc123');
         expect(container.querySelector('[data-testid=import-summary]')?.textContent).toBe('2 teams imported, 1 row skipped');
         expect(container.querySelector('[data-testid=team-file-row-4]')).not.toBeNull();
         expect(container.querySelector('[data-testid=team-file-row-2]')).toBeNull();
@@ -116,5 +117,40 @@ describe('ImportTeamsFromFilePanel', () => {
         await click(button('Check file'));
         expect(container.querySelector('[role=alert]')?.textContent).toContain('Excel');
         expect(button('Import').disabled).toBe(true);
+    });
+
+    it('discards a check that finishes after another file was chosen', async () => {
+        let resolveA: (value: unknown) => void = () => {};
+        api.checkTeamsFile.mockReturnValueOnce(new Promise(resolve => (resolveA = resolve)));
+        await render();
+        await chooseFile('a.csv');
+        await click(button('Check file'));
+        // While A is being checked the file input and the buttons are locked
+        expect((container.querySelector('input[type=file]') as HTMLInputElement).disabled).toBe(true);
+        expect(button('Check file').disabled).toBe(true);
+        // Force the race anyway (the disabled input is a UI guard only)
+        await chooseFile('b.csv');
+        await act(async () => {
+            resolveA(checked(2, 0));
+        });
+        expect(container.querySelector('[data-testid=check-summary]')).toBeNull();
+        expect(button('Import').disabled).toBe(true);
+        expect(api.importTeamsFile).not.toHaveBeenCalled();
+    });
+
+    it('is a modal dialog with an accessible name and closes on Escape', async () => {
+        const onClose = vi.fn();
+        await act(async () => {
+            root.render(<ImportTeamsFromFilePanel contestId={5} onImported={onImported} onClose={onClose} />);
+        });
+        const dialog = container.querySelector('dialog') as HTMLDialogElement;
+        expect(dialog.getAttribute('role')).toBe('dialog');
+        expect(dialog.getAttribute('aria-modal')).toBe('true');
+        const name = document.getElementById(dialog.getAttribute('aria-labelledby')!);
+        expect(name?.textContent).toContain('Import teams from a file');
+        await act(async () => {
+            dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+        });
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 });

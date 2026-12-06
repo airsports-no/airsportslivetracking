@@ -425,16 +425,17 @@ const ContestDashboard = () => {
             )}
             {showImportTeamsFile && createPortal(
                 <ModalErrorBoundary onReset={() => setShowImportTeamsFile(false)}>
-                    <div className="fixed inset-0 bg-black/50 z-[9999] flex justify-center items-start overflow-y-auto p-4">
-                        <ImportTeamsFromFilePanel
-                            contestId={contest.id}
-                            onClose={() => setShowImportTeamsFile(false)}
-                            onImported={summary => {
-                                setToastMessage([summary]);
-                                refreshTeams();
-                            }}
-                        />
-                    </div>
+                    <ImportTeamsFromFilePanel
+                        contestId={contest.id}
+                        onClose={() => setShowImportTeamsFile(false)}
+                        onImported={summary => {
+                            setToastMessage([summary]);
+                            refreshTeams();
+                            // The organiser may have imported themselves: refresh their own registrations too. A
+                            // failure here does not make the import a failure.
+                            Promise.resolve(fetchMyContestTeams(true)).catch(() => undefined);
+                        }}
+                    />
                 </ModalErrorBoundary>,
                 getPortalRoot()
             )}
@@ -807,9 +808,9 @@ const ContestDashboard = () => {
                     {canManageThisContest && (
                         <div className="card bg-base-100 shadow mt-8">
                             <div className="card-body">
-                                <div className="flex items-center justify-between">
+                                <div className="flex flex-col gap-2">
                                     <h3 className="card-title">Registered teams</h3>
-                                    <div className="flex gap-2">
+                                    <div className="flex flex-wrap gap-2">
                                         <button className="btn btn-accent btn-outline btn-sm" onClick={() => setShowImportTeams(true)}>
                                             Copy from a contest
                                         </button>
