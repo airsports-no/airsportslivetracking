@@ -1,0 +1,250 @@
+"""
+Review follow-up of the scheduling data-safety work: a confirmation is bound to the times that were shown, a flight that starts
+during a run is left alone, only an unusable value of a flight is replaced, the preview sees a shared tracker, gate times that
+a caller submits survive the change of a flight, and the self-booked tracking window on a route without timed gates.
+"""
+
+from unittest.mock import PropertyMock, patch
+
+from django.urls import reverse
+from rest_framework import status
+
+from display.contestant_scheduling import schedule_contestants as sc
+from display.contestant_scheduling.contestant_scheduler import Solver
+from display.models import (
+    Contestant,
+    ContestantUploadedTrack,
+    ContestTeam,
+    EditableRoute,
+    NavigationTask,
+)
+from display.services import tracking_window
+from display.services.self_registration import create_self_managed_contestant
+from display.tests import test_schedule_contestants_safety as base
+
+FIRST = base.FIRST
+minutes = base.minutes
+
+
+class FollowupBase(base.SchedulingSafetyBase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("display.models.contestant.get_traccar_instance", return_value=base.TraccarMock))
+        self.enterContext(patch("display.signals.get_traccar_instance", return_value=base.TraccarMock))
+
+
+class TestAConfirmationIsBoundToTheTimesShown(FollowupBase):
+    def test_a_run_whose_times_differ_from_the_check_is_refused_and_shows_what_it_would_do(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        checked = self.preview(next_takeoff_time=(FIRST + minutes(30)).isoformat())
+
+        # The same selection and the same fingerprint, but another start of the schedule: another plan
+        response = self.post(next_takeoff_time=(FIRST + minutes(90)).isoformat(), fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertEqual("plan_changed", response.data["code"])
+        self.assertNotEqual(checked["fingerprint"], response.data["plan"]["fingerprint"])
+
+    def test_nothing_is_written_when_it_is_refused(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        before = self.snapshot()
+        checked = self.preview(next_takeoff_time=(FIRST + minutes(30)).isoformat())
+
+        self.post(next_takeoff_time=(FIRST + minutes(90)).isoformat(), fingerprint=checked["fingerprint"])
+
+        self.assertEqual(before, self.snapshot())
+
+    def test_the_fingerprint_changes_with_a_time_even_when_the_same_flights_are_involved(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        one = self.preview(next_takeoff_time=(FIRST + minutes(30)).isoformat())
+        other = self.preview(next_takeoff_time=(FIRST + minutes(90)).isoformat())
+        self.assertNotEqual(one["fingerprint"], other["fingerprint"])
+        again = self.preview(next_takeoff_time=(FIRST + minutes(30)).isoformat())
+        self.assertEqual(one["fingerprint"], again["fingerprint"])
+
+
+class StartingSolver(Solver):
+    """The real solver, after which a flight starts (a calculator starting while the run is being made)."""
+
+    flight = None
+
+    def schedule_teams(self):
+        result = super().schedule_teams()
+        track = self.flight.contestanttrack
+        track.calculator_started = True
+        track.save()
+        return result
+
+
+class TestAFlightThatStartsDuringARunIsLeftAlone(FollowupBase):
+    def test_it_is_not_deleted_and_the_run_says_so(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        doomed = self.navigation_task.contestant_set.get(team=self.teams[2].team)
+        other = self.navigation_task.contestant_set.get(team=self.teams[1].team)
+        checked = self.preview(contest_teams=[self.teams[0].pk])
+        self.assertEqual({doomed.pk, other.pk}, {item["contestant"] for item in checked["deletions"]})
+        StartingSolver.flight = doomed
+
+        with patch.object(sc, "Solver", StartingSolver), patch.object(sc, "_cached_solution", return_value=None):
+            response = self.post(contest_teams=[self.teams[0].pk], fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertTrue(Contestant.objects.filter(pk=doomed.pk).exists())
+        self.assertFalse(Contestant.objects.filter(pk=other.pk).exists())
+        self.assertTrue(any("started after the check" in w for w in response.data["warnings"]), response.data["warnings"])
+
+    def test_the_lock_check_reads_what_has_flown_now(self, *_args):
+        flight = self.make_flight(self.teams[0], FIRST + minutes(10), 1)
+        self.assertEqual(set(), sc._started_since_the_check(self.navigation_task, [flight]))
+        track = flight.contestanttrack
+        track.calculator_started = True
+        track.save()
+        self.assertEqual({flight.pk}, sc._started_since_the_check(self.navigation_task, [flight]))
+
+
+class TestOnlyTheUnusableValueIsReplaced(FollowupBase):
+    def test_a_bad_minutes_to_the_starting_point_does_not_reset_speed_and_wind(self, *_args):
+        flight = self.make_flight(self.teams[0], FIRST + minutes(200), 1, air_speed=60, wind_speed=8, wind_direction=90)
+        Contestant.objects.filter(pk=flight.pk).update(minutes_to_starting_point=-3)
+
+        response = self.post(contest_teams=[self.teams[0].pk])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual((60, 8, 90), (flight.air_speed, flight.wind_speed, flight.wind_direction))
+        self.assertEqual(self.navigation_task.minutes_to_starting_point, flight.minutes_to_starting_point)
+
+    def test_a_bad_speed_takes_the_teams_speed_and_keeps_a_wind_that_works_at_it(self, *_args):
+        flight = self.make_flight(self.teams[0], FIRST + minutes(200), 1, wind_speed=8, wind_direction=90)
+        Contestant.objects.filter(pk=flight.pk).update(air_speed=0)
+
+        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+
+        flight.refresh_from_db()
+        self.assertEqual((70, 8, 90), (flight.air_speed, flight.wind_speed, flight.wind_direction))
+
+
+class TestThePreviewSeesASharedTracker(FollowupBase):
+    def test_the_same_tracker_in_another_task_is_warned_about_although_crew_and_aircraft_differ(self, *_args):
+        with open("display/tests/NM.csv", "r") as file:
+            editable_route, _ = EditableRoute.create_from_csv("Other", file.readlines()[1:])
+            route = editable_route.create_precision_route(True, self.scorecard)
+        other_task = NavigationTask.create(
+            name="Other Task",
+            original_scorecard=self.scorecard,
+            contest=self.contest,
+            route=route,
+            start_time=base.TASK_START.isoformat(),
+            finish_time=base.TASK_FINISH.isoformat(),
+        )
+        for index, contest_team in enumerate(self.teams[:2]):
+            ContestTeam.objects.filter(pk=contest_team.pk).update(tracking_device="device", tracker_device_id="SHARED-1")
+        self.make_flight(
+            self.teams[1], FIRST + minutes(5), 1, navigation_task=other_task, tracking_device="device", tracker_device_id="SHARED-1"
+        )
+
+        response = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
+
+
+class TestGateTimesThatACallerSubmits(FollowupBase):
+    def make(self):
+        flight = self.make_flight(self.teams[0], FIRST + minutes(60), 1)
+        return Contestant.objects.get(pk=flight.pk)
+
+    def move(self, flight, delta):
+        flight.takeoff_time += delta
+        flight.tracker_start_time += delta
+        flight.finished_by_time += delta
+
+    def test_times_nobody_submitted_follow_the_take_off(self, *_args):
+        flight = self.make()
+        flight.gate_times = {}
+        flight.save()
+        stored = dict(Contestant.objects.get(pk=flight.pk).predefined_gate_times)
+        flight = Contestant.objects.get(pk=flight.pk)
+        self.move(flight, minutes(25))
+        flight.save()
+        after = Contestant.objects.get(pk=flight.pk).predefined_gate_times
+        self.assertEqual({gate: moment + minutes(25) for gate, moment in stored.items()}, after)
+
+    def test_submitted_times_are_kept_when_a_flight_order_field_changes(self, *_args):
+        flight = self.make()
+        last = self.navigation_task.route.waypoints[-1].name
+        chosen = FIRST + minutes(300)
+        self.move(flight, minutes(25))
+        flight.gate_times = {last: chosen}
+        flight.save()
+        self.assertEqual(chosen, Contestant.objects.get(pk=flight.pk).predefined_gate_times[last])
+
+    def test_an_explicit_clear_still_clears(self, *_args):
+        flight = self.make()
+        last = self.navigation_task.route.waypoints[-1].name
+        flight.gate_times = {last: FIRST + minutes(400)}  # an override that must not survive the clear
+        flight.save()
+        flight = Contestant.objects.get(pk=flight.pk)
+        self.move(flight, minutes(25))
+        flight.predefined_gate_times = None
+        flight.save()
+        # Worked out again on the next read, for the new time: not the override, not the old times moved along
+        fresh = Contestant.objects.get(pk=flight.pk)
+        self.assertLess(abs(fresh.calculate_missing_gate_times({})[last] - fresh.predefined_gate_times[last]), minutes(1))
+        self.assertNotEqual(FIRST + minutes(425), fresh.predefined_gate_times[last])
+
+    def test_the_api_keeps_gate_times_sent_with_a_new_time(self, *_args):
+        flight = self.make()
+        last = self.navigation_task.route.waypoints[-1].name
+        chosen = (FIRST + minutes(300)).replace(second=0, microsecond=0)
+        url = reverse(
+            "contestants-detail",
+            kwargs={"contest_pk": self.contest.pk, "navigationtask_pk": self.navigation_task.pk, "pk": flight.pk},
+        )
+
+        response = self.client.patch(
+            url,
+            {
+                "takeoff_time": (flight.takeoff_time + minutes(25)).isoformat(),
+                "tracker_start_time": (flight.tracker_start_time + minutes(25)).isoformat(),
+                "gate_times": {last: chosen.isoformat()},
+            },
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertEqual(chosen, Contestant.objects.get(pk=flight.pk).predefined_gate_times[last])
+
+
+class TestHasFlownThroughAnUploadedTrack(FollowupBase):
+    def test_a_flight_with_only_an_uploaded_track_is_marked(self, *_args):
+        flight = self.make_flight(self.teams[0], FIRST + minutes(10), 1)
+        ContestantUploadedTrack.objects.create(contestant=flight, track=[])
+        idle = self.make_flight(self.teams[1], FIRST + minutes(60), 2)
+
+        url = reverse("navigationtasks-detail", kwargs={"contest_pk": self.contest.pk, "pk": self.navigation_task.pk})
+        flown = {c["id"]: c["has_flown"] for c in self.client.get(url).json()["contestant_set"]}
+
+        self.assertEqual({flight.pk: True, idle.pk: False}, flown)
+
+
+class TestABookingOnARouteWithoutTimedGates(FollowupBase):
+    def book(self, adaptive):
+        starting_point = FIRST + minutes(200)
+        with patch.object(Contestant, "flight_duration", new_callable=PropertyMock, return_value=None):
+            flight = create_self_managed_contestant(
+                self.navigation_task, self.teams[0], starting_point, adaptive_start=adaptive, wind_speed=0, wind_direction=0
+            )
+        return starting_point, flight
+
+    def test_the_landing_allowance_is_still_allowed_for(self, *_args):
+        starting_point, flight = self.book(False)
+        allowance = minutes(self.navigation_task.minutes_to_landing)
+        self.assertEqual(starting_point + allowance + minutes(tracking_window.FINISH_MARGIN_MINUTES), flight.finished_by_time)
+
+    def test_the_same_with_an_adaptive_start(self, *_args):
+        starting_point, flight = self.book(True)
+        allowance = minutes(self.navigation_task.minutes_to_landing)
+        self.assertEqual(
+            starting_point + minutes(60) + allowance + minutes(tracking_window.FINISH_MARGIN_MINUTES), flight.finished_by_time
+        )

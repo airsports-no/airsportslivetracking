@@ -2729,7 +2729,14 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             raise
         except SchedulePlanChanged as exc:
             return Response(
-                {"status": "error", "code": "plan_changed", "messages": [str(exc)]}, status=status.HTTP_409_CONFLICT
+                {
+                    "status": "error",
+                    "code": "plan_changed",
+                    "messages": [str(exc)],
+                    # What the run would do now, to be looked at and confirmed instead
+                    "plan": exc.plan.as_dict() if exc.plan is not None else None,
+                },
+                status=status.HTTP_409_CONFLICT,
             )
         except DjangoValidationError as exc:
             # A rule deeper down (the scheduler, Contestant.clean) refused: tell the user why.
