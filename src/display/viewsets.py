@@ -39,7 +39,7 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ModelViewSet, ReadOnlyModelViewSet, ViewSet
 
-from display.contestant_scheduling.schedule_contestants import schedule_and_create_contestants
+from display.contestant_scheduling.schedule_contestants import run_schedule
 from display.filters import ContestFilter, NavigationTaskFilter
 from display.flight_order_and_maps.effective_route_rendering import get_effective_route_waypoints
 from display.flight_order_and_maps.map_plotter import build_effective_route_distance
@@ -331,6 +331,80 @@ def _ensure_plausible_schedule_datetime(
         raise ValidationError(
             f"{field_name} ({value.isoformat()}) is implausibly far from the navigation task's scheduled start time."
         )
+
+
+def _whole_minutes_field(minimum: int, maximum: int, default: int, unit: str = "minutes"):
+    """
+    A whole number of minutes for the scheduler (its solver works in whole-minute slots, so 7.5 is refused rather than
+    silently cut to 7). An empty value is an error, never 0.
+    """
+    return serializers.IntegerField(
+        required=False,
+        default=default,
+        min_value=minimum,
+        max_value=maximum,
+        error_messages={
+            "invalid": f"Enter a whole number of {unit}; the scheduler works in whole minutes.",
+            "null": f"Enter a number of {unit}.",
+            "min_value": f"Must be at least {minimum}.",
+            "max_value": f"Must be at most {maximum}.",
+        },
+    )
+
+
+class ScheduleContestantsSerializer(serializers.Serializer):
+    """
+    Every input of NavigationTaskViewSet.schedule_contestants, checked before any work or database write. Missing
+    interval/switch values take the defaults the form shows; the times are required. An old client may still send
+    ``optimise``; it is ignored.
+    """
+
+    contest_teams = serializers.JSONField(required=False, default=list)
+    first_takeoff_time = serializers.CharField(error_messages={"required": "Enter the time to reschedule from."})
+    next_takeoff_time = serializers.CharField(error_messages={"required": "Enter the take-off time of the first flight."})
+    minutes_between_contestants_at_start = _whole_minutes_field(1, 240, 5)
+    minutes_between_contestants_at_finish = _whole_minutes_field(1, 240, 2)
+    minutes_for_aircraft_switch = _whole_minutes_field(0, 1440, 30)
+    minutes_for_tracker_switch = _whole_minutes_field(0, 1440, 15)
+    minutes_for_crew_switch = _whole_minutes_field(0, 1440, 15)
+    tracker_lead_time_minutes = _whole_minutes_field(0, 1440, 15)
+
+    def validate_contest_teams(self, value):
+        return _normalize_contest_team_ids(value)
+
+    def _parse_time(self, value: str, field_name: str) -> datetime.datetime:
+        navigation_task = self.context["navigation_task"]
+        try:
+            parsed = dateutil.parser.parse(value)
+        except (TypeError, ValueError, OverflowError, dateutil.parser.ParserError):
+            raise ValidationError("Enter a valid date and time.")
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=navigation_task.contest.time_zone)
+        _ensure_plausible_schedule_datetime(parsed, navigation_task, field_name)
+        return parsed
+
+    def validate_first_takeoff_time(self, value):
+        return self._parse_time(value, "first_takeoff_time")
+
+    def validate_next_takeoff_time(self, value):
+        return self._parse_time(value, "next_takeoff_time")
+
+    def validate(self, attrs):
+        errors = {}
+        if attrs["next_takeoff_time"] < attrs["first_takeoff_time"]:
+            errors["next_takeoff_time"] = (
+                "Take-off time must not be earlier than Reschedule From; flights before Reschedule From are not "
+                "managed by the scheduler."
+            )
+        # Equal is fine: the solver keeps the larger of the two apart.
+        if attrs["tracker_lead_time_minutes"] > attrs["minutes_for_tracker_switch"]:
+            errors["tracker_lead_time_minutes"] = (
+                f"Tracker lead time must be at most the tracker switch time ({attrs['minutes_for_tracker_switch']} "
+                "minutes): the tracker is needed from the lead time before take-off."
+            )
+        if errors:
+            raise ValidationError(errors)
+        return attrs
 
 
 class ScheduleCapacityPreviewQuerySerializer(serializers.Serializer):
@@ -2576,26 +2650,14 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
     )
     def schedule_contestants(self, request, pk=None, **kwargs):
         navigation_task = self.get_object()
-        data = request.data
+        # Everything is checked before any work or write; errors come back as a 400 keyed by field.
+        input_serializer = ScheduleContestantsSerializer(data=request.data, context={"navigation_task": navigation_task})
+        input_serializer.is_valid(raise_exception=True)
+        params = input_serializer.validated_data
 
         try:
-            contest_teams_pks = _normalize_contest_team_ids(data.get("contest_teams", []))
-
-            first_takeoff_time = dateutil.parser.parse(data.get("first_takeoff_time"))
-            if first_takeoff_time.tzinfo is None:
-                first_takeoff_time = first_takeoff_time.replace(tzinfo=navigation_task.contest.time_zone)
-            _ensure_plausible_schedule_datetime(first_takeoff_time, navigation_task, "first_takeoff_time")
-
-            # The frontend has sent this since SchedulingForm.tsx's "Next Takeoff Time" field
-            # was added, but it was never read here - schedule_and_create_contestants has always
-            # accepted it (falling back to first_takeoff_time when None), the wiring from the
-            # API layer down to it was just missing, so the field silently did nothing.
-            next_takeoff_time = None
-            if data.get("next_takeoff_time"):
-                next_takeoff_time = dateutil.parser.parse(data.get("next_takeoff_time"))
-                if next_takeoff_time.tzinfo is None:
-                    next_takeoff_time = next_takeoff_time.replace(tzinfo=navigation_task.contest.time_zone)
-                _ensure_plausible_schedule_datetime(next_takeoff_time, navigation_task, "next_takeoff_time")
+            contest_teams_pks = params["contest_teams"]
+            first_takeoff_time = params["first_takeoff_time"]
 
             capacity_preview = scheduling_capacity_preview(
                 navigation_task,
@@ -2616,29 +2678,35 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                     }
                 )
 
-            success, messages = schedule_and_create_contestants(
+            result = run_schedule(
                 navigation_task=navigation_task,
                 contest_teams_pks=contest_teams_pks,
                 first_takeoff_time=first_takeoff_time,
-                tracker_leadtime_minutes=int(data.get("tracker_lead_time_minutes", 15)),
-                aircraft_switch_time_minutes=int(data.get("minutes_for_aircraft_switch", 30)),
-                tracker_switch_time=int(data.get("minutes_for_tracker_switch", 15)),
-                minimum_start_interval=int(data.get("minutes_between_contestants_at_start", 5)),
-                minimum_finish_interval=int(data.get("minutes_between_contestants_at_finish", 2)),
-                crew_switch_time=int(data.get("minutes_for_crew_switch", 15)),
-                optimise=data.get("optimise", False),
-                next_takeoff_time=next_takeoff_time,
+                tracker_leadtime_minutes=params["tracker_lead_time_minutes"],
+                aircraft_switch_time_minutes=params["minutes_for_aircraft_switch"],
+                tracker_switch_time=params["minutes_for_tracker_switch"],
+                minimum_start_interval=params["minutes_between_contestants_at_start"],
+                minimum_finish_interval=params["minutes_between_contestants_at_finish"],
+                crew_switch_time=params["minutes_for_crew_switch"],
+                next_takeoff_time=params["next_takeoff_time"],
             )
 
-            if success:
-                return Response({"status": "success", "messages": messages})
-            else:
-                return Response({"status": "error", "messages": messages}, status=status.HTTP_400_BAD_REQUEST)
+            if result.success:
+                return Response(
+                    {
+                        "status": "success",
+                        "messages": result.notes,
+                        "notes": result.notes,
+                        "warnings": result.warnings,
+                    }
+                )
+            return Response({"status": "error", "messages": result.messages}, status=status.HTTP_400_BAD_REQUEST)
 
         except drf_exceptions.ValidationError:
             raise
-        except (TypeError, ValueError, dateutil.parser.ParserError) as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except DjangoValidationError as exc:
+            # A rule deeper down (the scheduler, Contestant.clean) refused: tell the user why.
+            return Response({"status": "error", "messages": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
         except Exception:
             logger.exception("Scheduling failed")
             return Response(

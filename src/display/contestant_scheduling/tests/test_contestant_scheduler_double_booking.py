@@ -70,9 +70,7 @@ class TestSchedulerNeverSilentlyDoubleBooks(unittest.TestCase):
 
         solver = Solver(
             first_takeoff_time=FIRST_TAKEOFF,
-            contest_duration=600,
             teams=[team_a, team_b],
-            optimise=False,
         )
         result = solver.schedule_teams()
 
@@ -95,12 +93,10 @@ class TestSchedulerNeverSilentlyDoubleBooks(unittest.TestCase):
 
         solver = Solver(
             first_takeoff_time=FIRST_TAKEOFF,
-            contest_duration=600,
             # Deliberately b-then-a: the long-finishing team is select_team()'d first, so the
             # old plain-assignment bug lets the short-finishing team's later select_team() call
             # erase its still-active aircraft reservation.
             teams=[team_b_long, team_a_short, team_c_free],
-            optimise=False,
         )
         result = solver.schedule_teams()
 

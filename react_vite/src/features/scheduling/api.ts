@@ -6,6 +6,7 @@ type ErrorMessage = string | string[];
 type ApiErrorPayload = {
     detail?: ErrorMessage;
     error?: ErrorMessage;
+    messages?: ErrorMessage;
     [key: string]: unknown;
 };
 
@@ -59,6 +60,57 @@ export const fetchScheduleCapacityPreview = async (
     return response.json();
 };
 
+/** The fields of the scheduling form the server can refuse, by the name the API uses. */
+export const SCHEDULE_FIELDS = [
+    "first_takeoff_time",
+    "next_takeoff_time",
+    "minutes_between_contestants_at_start",
+    "minutes_between_contestants_at_finish",
+    "minutes_for_aircraft_switch",
+    "minutes_for_tracker_switch",
+    "minutes_for_crew_switch",
+    "tracker_lead_time_minutes",
+] as const;
+
+export class ScheduleApiError extends Error {
+    /** The server's reasons in full, one per line (a refusal can name several clashing flights). */
+    messages: string[];
+    /** Messages keyed by form field, for showing next to the field. */
+    fieldErrors: Record<string, string>;
+
+    constructor(messages: string[], fieldErrors: Record<string, string> = {}) {
+        super(messages.join(" "));
+        this.name = "ScheduleApiError";
+        this.messages = messages;
+        this.fieldErrors = fieldErrors;
+    }
+}
+
+const GENERIC_SCHEDULE_ERROR = "Failed to schedule contestants";
+
+/**
+ * Turns the body of a failed scheduling request into what the page shows. The view answers with `messages` (a
+ * refusal), `detail` (permissions, capacity), `error` (an internal error) or a message per field (a bad input).
+ */
+export const parseScheduleError = (errorData: unknown): ScheduleApiError => {
+    const data: ApiErrorPayload = errorData && typeof errorData === "object" ? (errorData as ApiErrorPayload) : {};
+    const fieldErrors: Record<string, string> = {};
+    for (const field of SCHEDULE_FIELDS) {
+        const message = flattenErrorMessage(data[field]);
+        if (message) fieldErrors[field] = message;
+    }
+    const refusal = Array.isArray(data.messages)
+        ? (data.messages as unknown[]).filter((m): m is string => typeof m === "string" && m.length > 0)
+        : [];
+    if (refusal.length > 0) return new ScheduleApiError(refusal, fieldErrors);
+    const explicit = flattenErrorMessage(data.detail) || flattenErrorMessage(data.error);
+    if (explicit) return new ScheduleApiError([explicit], fieldErrors);
+    if (Object.keys(fieldErrors).length > 0) {
+        return new ScheduleApiError(["Some of the settings are not valid. Correct the marked fields."], fieldErrors);
+    }
+    return new ScheduleApiError([getPrimaryApiErrorMessage(data, GENERIC_SCHEDULE_ERROR)], fieldErrors);
+};
+
 export const scheduleContestants = async (
     contestId: number,
     navigationTaskId: number,
@@ -75,8 +127,9 @@ export const scheduleContestants = async (
     });
 
     if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to schedule contestants");
+        // A gateway error or a crash page is not JSON: still say something.
+        const errorData = await response.json().catch(() => ({}));
+        throw parseScheduleError(errorData);
     }
 
     return response.json();

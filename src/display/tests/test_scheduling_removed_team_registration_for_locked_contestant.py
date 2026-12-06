@@ -107,7 +107,6 @@ class TestSchedulingSkipsLockedContestantWithRemovedTeamRegistration(TestCase):
             minimum_start_interval=5,
             minimum_finish_interval=2,
             crew_switch_time=15,
-            optimise=False,
         )
 
         self.assertTrue(success, messages)

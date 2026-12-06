@@ -113,25 +113,55 @@ Column names are not case sensitive, and spaces and underscores do not matter. O
 
 ---
 
-## 4. The Flight Scheduler Optimizer (Deep Dive)
+## 4. The Flight Scheduler
 
-Scheduling a 30-team competition with 10 shared aircraft and limited trackers is a complex mathematical problem. ASLT includes an advanced **Linear Programming Optimizer** to solve it.
+Scheduling a 30-team competition with 10 shared aircraft and a limited number of trackers is a puzzle: nobody may fly an aircraft that is still on the ground with another crew, a tracker cannot be on two aircraft, and no flight may overtake another on the route. The scheduler solves it for you and shows the result on a timeline that you can adjust by hand.
 
-### Scheduling Parameters
-*   **Takeoff Interval (min):** Minimum gap between successive aircraft departures (to ensure safety and separation).
-*   **Finish Interval (min):** Minimum gap between successive arrivals (to manage runway occupancy and judge capacity).
-*   **Aircraft Switch Time (min):** The time required for a plane to land, taxi, swap crews, and refuel before its next mission.
-*   **Crew Switch Time (min):** If a pilot is flying in multiple teams, this is the rest period required between flights.
-*   **Tracker Switch Time (min):** The time required to physically move a tracker (like a Flymaster) from one aircraft to another.
-*   **Tracker Lead Time (min):** This defines when the system starts recording. For example, a 15-minute lead time means the app starts tracking 15 minutes before the scheduled takeoff.
-*   **Planning Time (min):** The time allocated for the crew to prepare their maps and flight plan.
+### Opening the scheduler
+Open the navigation task and choose **Scheduling** in the bar at the top of the page (you need to be a manager of the contest). The page has the settings on the left, and the timeline and the timetable on the right.
 
-### Using the Optimizer
-1.  Go to the **"Contestant Schedule"** tab in your Navigation Task.
-2.  Select **"Generate Schedule"**.
-3.  **Algorithmic Greedy Solution:** This is the default. It quickly places teams in the first available slot.
-4.  **Optimal Solution (Linear Programming):** Checking the **"Optimize"** box activates a mathematically rigorous solver. It doesn't just find *a* solution; it calculates the schedule that minimizes the total duration of the entire contest while respecting every single constraint.
-5.  **Frozen Teams:** If a specific team *must* fly at a certain time (e.g., they have a maintenance slot or a VIP departure), you can "Freeze" their time before running the optimizer.
+### The settings
+*   **Contest Teams:** Tick the teams that will fly the task. Teams that already have a flight in the task are ticked when the page opens. Your own ticks stay as you set them, also after you lock or move a flight. **Only one flight per ticked team is made.**
+*   **Reschedule From:** The start of the scheduling window. The scheduler manages every flight that ends after this time; flights that ended before it are left alone. It starts at the time of the last **successful** run (a run that was refused does not save its time, so the field does not remember it), or, if there has been no successful run, at the first take-off of the task (the task start plus the planning time).
+*   **Takeoff Time:** The take-off time of the first flight the scheduler places. It cannot be earlier than Reschedule From. It starts at the first take-off of the task (the task start plus the planning time) for as long as that moment is still in the future, even if the task window has already begun. Once that moment has passed, it starts at now plus the planning time, rounded up to the minute, because a flight cannot be placed in the past (but never before Reschedule From). Both times are shown in the time zone of the contest, written beside the fields.
+*   **Start Interval (min):** The least time between two take-offs. At least 1.
+*   **Finish Interval (min):** The least time between two aircraft reaching the finish. At least 1. Together the start and the finish interval prevent overtaking: the aircraft that takes off first must also finish first, and at least this long before the next one. The scheduler uses each team's own flight time, so a faster aircraft is started later than a slower one if it would otherwise catch up.
+*   **Aircraft Switch (min):** The time an aircraft needs between landing and taking off again with another crew.
+*   **Tracker Switch (min):** The time between one flight landing and the next flight that uses the same tracker. It counts for a physical tracker and for the tracking app of a pilot or co-pilot alike, because the app's tracking id is a tracker too.
+*   **Crew Switch (min):** The time a crew member needs between landing and taking off again in another team (a pilot who flies with two teams, for example).
+*   **Tracker Lead Time (min):** How long before take-off the tracking starts, for example 15 minutes. It must be at most the Tracker Switch time (the same is fine).
+
+All times are whole minutes. If a setting is not valid, the message is written under that field and nothing is changed.
+
+### Run Scheduler
+Press **Run Scheduler**. The scheduler searches for the shortest schedule that obeys every rule, for at most about 20 seconds, and stops sooner when it is within 1 % of the best possible one. The flights appear on the timeline and in the timetable.
+
+**What a new run moves, keeps and deletes**
+*   **Moved:** one not locked flight of a ticked team that ends after Reschedule From. The flight is kept and its declaration stays, but it gets a new time and, if needed, a new contestant number. The run also replaces the flight's air speed, tracking service, tracker device and tracker id with the current values of the team, its wind speed, wind direction and minutes to the starting point with the current values of the task, and clears its predefined gate times; changes you made to these on the flight itself are lost. Contestant numbers follow the take-off order; locked flights, flights that ended before Reschedule From, and flights where tracking has started keep their numbers.
+*   **Kept:** locked flights (they take part as fixed points the others are planned around), flights that ended before Reschedule From, and flights where tracking has started.
+*   **Deleted:** the not locked flights that end after Reschedule From of teams that are **not** ticked. If you untick a team, its unlocked future flight is removed, so check the ticks before you press the button.
+*   **Warning - a team with more than one flight:** only one flight per ticked team survives a run. If a ticked team has a locked flight (for example one you added with Quick Add and locked), that flight is kept and the team's other not locked flights that end after Reschedule From are **deleted**, because the locked flight already counts as the team's flight. If a ticked team has two or more not locked flights, one of them is moved and the others are deleted. Look at the timeline before you run the scheduler, and lock every extra flight you want to keep.
+
+### The timeline and the timetable
+The timeline has one row per aircraft, and one bar per flight. Bars that overtake another flight are marked. Below the timeline the timetable lists every flight with its number, crew, aircraft, planning, take-off, start point and landing time. A warning triangle next to a name means that the tracker, aircraft, pilot or co-pilot is also used by a flight in another task at an overlapping time; click it to see which kind of conflict it is and in which tasks.
+
+### Adjusting by hand
+*   **Move a flight:** click a flight to select it, then drag it along the timeline.
+*   **Lock a flight:** double-click it. A padlock appears, and the scheduler will not move or delete the flight. Double-click again to unlock.
+*   **Flights that lock themselves:** a flight where tracking has started (the bar shows a satellite dish) cannot be moved any more, only deleted; and on tasks that need a declaration, a flight with a complete declaration locks itself.
+*   **Delete a flight:** select it and press the Delete key.
+*   **Quick Add:** a team that registers late can be added with **Quick Add** at the top of the navigation task page: choose the team and the time at the starting point. It does not run the scheduler, so the other flights stay as they are.
+
+### When the scheduler says no
+If no schedule exists, nothing is changed and the reason is written under the form. When the cause is locked flights that cannot all hold, every clashing pair is named, for example: *"Stella Stall (#3) and Nils Navigator (#7) are both locked and take off 2 minutes apart; the start interval is 5 minutes."* Unlock one of them, move it, or loosen the setting. If the scheduler runs out of time before it finds a schedule, it says so; try again with fewer teams or smaller intervals and switch times.
+
+### Warnings after a run
+A run that worked can still need your attention. The warnings are collected in one panel under the form (and can be dismissed):
+*   a pilot, aircraft or tracker of a new flight is also used in another task at an overlapping time; the other contest and task are named;
+*   one or more flights land **after the finish time of the task**. The finish time does not limit the scheduler: it plans as many flights as needed and then tells you which flights end too late and by how much. Change the finish time of the task, use smaller intervals, or fly with fewer teams.
+
+### Updates during the competition
+If a delay or a change of the teams makes a new plan necessary: lock every flight that has flown or whose time must not change, set **Reschedule From** to the time from which the plan may change, set **Takeoff Time** to the first take-off that can still be placed, check the ticks, and press **Run Scheduler** again.
 
 ---
 

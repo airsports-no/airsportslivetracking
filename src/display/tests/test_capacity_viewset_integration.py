@@ -7,6 +7,7 @@ from guardian.shortcuts import assign_perm
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from display.contestant_scheduling.schedule_contestants import ScheduleResult
 from display.default_scorecards.default_scorecard_fai_precision_2020 import get_default_scorecard
 from display.default_scorecards.create_scorecards import create_scorecards
 from display.models import Contest, NavigationTask, EditableRoute, ContestTeam, Crew, Person, Team, Aeroplane, Contestant
@@ -218,7 +219,7 @@ class TestCapacityViewsetIntegration(APITestCase):
         )
 
     @patch("display.viewsets.scheduling_capacity_preview")
-    @patch("display.viewsets.schedule_and_create_contestants")
+    @patch("display.viewsets.run_schedule")
     @patch("display.permissions.NavigationTaskContestPermissions.has_object_permission", return_value=True)
     def test_schedule_contestants_hides_unexpected_exception_details(self, _mock_permission, mock_schedule, mock_preview, *_args):
         mock_preview.return_value = {
@@ -243,6 +244,7 @@ class TestCapacityViewsetIntegration(APITestCase):
             {
                 "contest_teams": [self.contest_team.pk],
                 "first_takeoff_time": "2026-04-01T10:00:00Z",
+                "next_takeoff_time": "2026-04-01T10:00:00Z",
             },
             format="json",
         )
@@ -254,7 +256,7 @@ class TestCapacityViewsetIntegration(APITestCase):
         )
 
     @patch("display.viewsets.scheduling_capacity_preview")
-    @patch("display.viewsets.schedule_and_create_contestants")
+    @patch("display.viewsets.run_schedule")
     @patch("display.permissions.NavigationTaskContestPermissions.has_object_permission", return_value=True)
     def test_schedule_contestants_rejects_implausible_first_takeoff_time(
         self, _mock_permission, mock_schedule, mock_preview, *_args
@@ -286,6 +288,7 @@ class TestCapacityViewsetIntegration(APITestCase):
             {
                 "contest_teams": [self.contest_team.pk],
                 "first_takeoff_time": "0026-04-01T10:00:00Z",
+                "next_takeoff_time": "2026-04-01T10:00:00Z",
             },
             format="json",
         )
@@ -294,7 +297,7 @@ class TestCapacityViewsetIntegration(APITestCase):
         mock_schedule.assert_not_called()
 
     @patch("display.viewsets.scheduling_capacity_preview")
-    @patch("display.viewsets.schedule_and_create_contestants")
+    @patch("display.viewsets.run_schedule")
     @patch("display.permissions.NavigationTaskContestPermissions.has_object_permission", return_value=True)
     def test_schedule_contestants_deduplicates_repeated_contest_team_ids(self, _mock_permission, mock_schedule, mock_preview, *_args):
         mock_preview.return_value = {
@@ -306,7 +309,7 @@ class TestCapacityViewsetIntegration(APITestCase):
             "remaining_after_count": 1,
             "would_exceed": False,
         }
-        mock_schedule.return_value = (True, ["ok"])
+        mock_schedule.return_value = ScheduleResult(True, [], [], ["ok"])
         self.navigation_task.make_public()
         self.navigation_task.save(update_fields=["is_public"])
         url = reverse(
@@ -319,6 +322,7 @@ class TestCapacityViewsetIntegration(APITestCase):
             {
                 "contest_teams": [self.contest_team.pk, self.contest_team.pk],
                 "first_takeoff_time": "2026-04-01T10:00:00Z",
+                "next_takeoff_time": "2026-04-01T10:00:00Z",
             },
             format="json",
         )
