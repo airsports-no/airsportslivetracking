@@ -4,6 +4,7 @@ import { Check, Circle } from 'lucide-react';
 import { Contest } from '../types';
 import { generatePath } from '../../../urls';
 import routes from '../../../routes.json';
+import { schedulingStep } from './schedulingStep';
 
 interface ContestSetupChecklistProps {
     contest: Contest;
@@ -29,6 +30,8 @@ interface Step {
     detail: string;
     done: boolean;
     action: React.ReactNode;
+    /** Said even when the step is done: what is still open. */
+    note?: React.ReactNode;
 }
 
 /**
@@ -40,7 +43,22 @@ const ContestSetupChecklist: React.FC<ContestSetupChecklistProps> = ({ contest, 
     const tasks = contest.navigationtask_set ?? [];
     const selfManagedTasks = tasks.filter(t => t.allow_self_management);
     const hiddenSelfManaged = selfManagedTasks.filter(t => !t.is_public);
-    const firstTask = tasks[0];
+    const scheduling = schedulingStep(tasks);
+    // One link for each task that has no flights yet, or for each task when none has: not only the first task
+    const toSchedule = scheduling.done ? scheduling.withoutFlights : tasks;
+    const schedulingLinks = (
+        <div className="flex flex-wrap gap-2">
+            {toSchedule.map((task) => (
+                <Link
+                    key={task.pk}
+                    to={generatePath('CONTESTANT_SCHEDULING', { contestId: contest.id, navigationTaskId: task.pk })}
+                    className="btn btn-xs btn-primary"
+                >
+                    {tasks.length > 1 ? `Schedule ${task.name}` : 'Open scheduling'}
+                </Link>
+            ))}
+        </div>
+    );
 
     const steps: Step[] = [
         {
@@ -73,15 +91,15 @@ const ContestSetupChecklist: React.FC<ContestSetupChecklistProps> = ({ contest, 
             key: 'schedule',
             title: 'Schedule start times',
             detail: 'Give each team a start time on the task, or turn on self-management so pilots book their own.',
-            done: tasks.some(t => (t.contestant_count ?? 0) > 0 || t.flown_contestants_count > 0),
-            action: firstTask ? (
-                <Link
-                    to={generatePath('CONTESTANT_SCHEDULING', { contestId: contest.id, navigationTaskId: firstTask.pk })}
-                    className="btn btn-xs btn-primary"
-                >
-                    Open scheduling
-                </Link>
-            ) : null,
+            done: scheduling.done,
+            action: toSchedule.length > 0 && !scheduling.done ? schedulingLinks : null,
+            note:
+                scheduling.done && scheduling.withoutFlights.length > 0 ? (
+                    <div>
+                        No flights yet in {scheduling.withoutFlights.map((task) => task.name).join(', ')}.
+                        <div className="mt-1">{schedulingLinks}</div>
+                    </div>
+                ) : undefined,
         },
         {
             key: 'visibility',
@@ -106,7 +124,7 @@ const ContestSetupChecklist: React.FC<ContestSetupChecklistProps> = ({ contest, 
         });
     }
 
-    const allDone = steps.every(s => s.done);
+    const allDone = steps.every(s => s.done && !s.note);
     if (dismissed || allDone) {
         return null;
     }
@@ -139,6 +157,7 @@ const ContestSetupChecklist: React.FC<ContestSetupChecklistProps> = ({ contest, 
                             <div className="flex-1">
                                 <div className={step.done ? 'line-through opacity-60' : 'font-semibold'}>{step.title}</div>
                                 {!step.done && <div className="text-sm opacity-80">{step.detail}</div>}
+                                {step.note && <div className="text-sm opacity-80" data-testid={`note-${step.key}`}>{step.note}</div>}
                             </div>
                             {!step.done && step.action}
                         </li>
