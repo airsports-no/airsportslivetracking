@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, HelpCircle } from 'lucide-react';
 import { generatePath } from '../../urls';
+import { explainOverlaps, OVERLAP_HELP_TEXT } from './overlapExplanations';
 
 interface ContestantTimetableProps {
     navigationTask: any;
@@ -66,7 +67,7 @@ const ContestantTimetable: React.FC<ContestantTimetableProps> = ({ navigationTas
                             <label tabIndex={0} className="cursor-pointer text-base-content/50 hover:text-base-content"><HelpCircle size={18} /></label>
                             <div tabIndex={0} className="dropdown-content z-[1] card card-compact w-96 p-2 shadow bg-base-100 text-base-content font-normal text-sm">
                                 <div className="card-body">
-                                    <p>This tracker is shared by multiple contestants, causing simultaneous active flights in different tasks. To prevent data contamination, when a contestant crosses the start line, any earlier overlapping flights are automatically terminated.</p>
+                                    <p>{OVERLAP_HELP_TEXT}</p>
                                 </div>
                             </div>
                         </div>
@@ -128,9 +129,9 @@ const ContestantTimetable: React.FC<ContestantTimetableProps> = ({ navigationTas
                                                                     <h3 className="font-bold text-lg flex items-center gap-2 text-warning">
                                                                         <AlertTriangle /> Overlapping Contestants
                                                                     </h3>
-                                                                    <p className="py-4 text-sm">
-                                                                        This tracker is shared by multiple contestants, causing simultaneous active flights in different tasks. To prevent data contamination, when a contestant crosses the start line, any earlier overlapping flights are automatically terminated.
-                                                                    </p>
+                                                                    {explainOverlaps(c.overlapping_tasks).map((text, idx) => (
+                                                                        <p key={idx} className="py-2 text-sm">{text}</p>
+                                                                    ))}
                                                                     {c.overlapping_tasks && c.overlapping_tasks.length > 0 && (
                                                                         <>
                                                                             <p className="font-bold text-sm">Conflicting Tasks:</p>
@@ -140,6 +141,7 @@ const ContestantTimetable: React.FC<ContestantTimetableProps> = ({ navigationTas
                                                                                         <a href={generatePath('NAVIGATION_TASK_DETAIL', { contestId: task.contest_id, navigationTaskId: task.task_id })} className="link link-primary" target="_blank" rel="noopener noreferrer">
                                                                                             {task.task_name}
                                                                                         </a>
+                                                                                        {task.reason ? <span className="opacity-70"> ({task.reason.toLowerCase()})</span> : null}
                                                                                     </li>
                                                                                 ))}
                                                                             </ul>
