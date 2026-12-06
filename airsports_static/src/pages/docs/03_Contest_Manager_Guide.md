@@ -75,10 +75,10 @@ ASLT manages teams based on three key resources: **crew members** (people), **ai
 
 **Finding a person.** Type at least three letters of the name, or a complete e-mail address; ASLT never lists e-mail addresses, so a complete address is the way to find someone by e-mail. **New** means the person has no account yet: fill in the name, and the e-mail address if you have it. Their flights become theirs when they sign up with that same e-mail address. If the tracking service is unreachable when you add a new person, the person and the team are still added; tracking is set up automatically when the service is back.
 
-### Import teams
-**Import teams** (next to **Registered teams**) copies the teams of another contest of yours into this one, with their aircraft, club, airspeed and tracking. Teams that are already registered here are skipped, so importing again is safe; when it is done, ASLT tells you how many teams were imported and how many were already registered. A team whose pilot is already in another team of this contest is not imported, and is listed by name so that you can deal with it by hand.
+### Copy teams from a contest
+**Copy from a contest** (next to **Registered teams**) copies the teams of another contest of yours into this one, with their aircraft, club, airspeed and tracking. Teams that are already registered here are skipped, so importing again is safe; when it is done, ASLT tells you how many teams were imported and how many were already registered. A team whose pilot is already in another team of this contest is not imported, and is listed by name so that you can deal with it by hand.
 
-There is no spreadsheet import yet: teams are added one at a time, or copied from another contest.
+For a list of entrants that is in no other contest, use **Import from a file**, described below.
 
 ### Pilots registering themselves
 Pilots do not have to be entered by you. On a contest that is open for it, a pilot presses **Register my team** on the contest page and fills in the same form for their own team; the pilot then sees **Edit team** and **Withdraw** there. You see the team in **Registered teams** like any other.
