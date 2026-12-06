@@ -1764,12 +1764,17 @@ def generate_hangar_flyer_pdf(request, pk):
 
     if is_poker:
         next_path = reverse("quick_register", args=[pk])
-        subtitle = "Digital Poker Run - Navigation & Strategy Challenge"
     else:
         # Use frontend Schedule Flight page
         frontend_path = settings.FRONTEND_ROUTES.get("SCHEDULE_FLIGHT", "schedule-flight")
         next_path = f"/{frontend_path}?contestId={contest.pk}&navigationTaskId={pk}"
-        subtitle = "Self-Management Signup - Navigation & Strategy Challenge"
+    from display.services.hangar_flyer_text import build_hangar_flyer_text, route_has_zones, task_type_display_name
+
+    flyer_text = build_hangar_flyer_text(
+        is_poker=is_poker,
+        task_type_name=task_type_display_name(navigation_task),
+        has_zones=route_has_zones(navigation_task),
+    )
     target_url = get_app_link(request, next_path)
 
     # Prepare buffers
@@ -1847,7 +1852,7 @@ def generate_hangar_flyer_pdf(request, pk):
 
     pdf.set_font("helvetica", "", 12)
     pdf.set_text_color(100, 100, 100)
-    pdf.cell(pdf.epw, 8, subtitle, new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(pdf.epw, 8, flyer_text.subtitle, new_x="LMARGIN", new_y="NEXT")
 
     pdf.set_font("helvetica", "I", 10)
     pdf.set_text_color(120, 120, 120)
@@ -1858,7 +1863,7 @@ def generate_hangar_flyer_pdf(request, pk):
     pdf.set_font("helvetica", "", 12)
     pdf.set_text_color(0, 0, 0)
     pdf.set_x(pdf.l_margin)
-    pdf.write(6, "Welcome pilots! Today's flight uses Air Sports Live Tracking (ASLT) to automate scoring, manage your digital card deck, and live-stream our tracks straight to the hangar leaderboard.")
+    pdf.write(6, flyer_text.welcome)
     pdf.ln(10)
     pdf.set_line_width(0.2)
     pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
@@ -1881,20 +1886,7 @@ def generate_hangar_flyer_pdf(request, pk):
     pdf.cell(pdf.epw, 10, "STEPS TO JOIN THE FLIGHT:", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("helvetica", "", 11)
 
-    if is_poker:
-        steps = [
-            "1. Scan the QR code above with your smartphone.",
-            "2. Enter your Tail Number on the quick web confirmation page.",
-            "3. Launch your native ASLT Mobile App normally.",
-            "4. Your pre-scheduled Poker Run flight will be active on your app dashboard. Tap 'Start Tracking' and fly!"
-        ]
-    else:
-        steps = [
-            "1. Scan the QR code above with your smartphone.",
-            "2. Complete the self-management signup on the web page.",
-            "3. Launch your native ASLT Mobile App normally.",
-            "4. Once registered, your flight will be active on your app dashboard. Tap 'Start Tracking' and fly!"
-        ]
+    steps = flyer_text.steps
 
     for step in steps:
         pdf.set_x(pdf.l_margin)
@@ -1905,10 +1897,7 @@ def generate_hangar_flyer_pdf(request, pk):
     pdf.set_font("helvetica", "I", 10)
     pdf.set_text_color(80, 80, 80)
     pdf.set_x(pdf.l_margin)
-    if is_poker:
-        challenge_text = "Optional Challenge Notice: Watch your navigation boundaries. Virtual Penalty Zones are active on this course. Brave the 'Extra Card Gate' if you want to gamble for a stronger poker hand, but mind the obstacles!"
-    else:
-        challenge_text = "Watch your navigation boundaries. Virtual Penalty Zones may be active on this course. Ensure your tracker is correctly configured before departure."
+    challenge_text = flyer_text.notice
 
     pdf.write(5, challenge_text)
     pdf.ln(5)
