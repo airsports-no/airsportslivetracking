@@ -208,7 +208,7 @@ class TestContractNavigationScheduler(TestCase):
 
     @patch("display.contestant_scheduling.schedule_contestants.calculate_and_get_relative_gate_times")
     @patch("display.contestant_scheduling.schedule_contestants.Solver")
-    def test_an_unlocked_contestant_with_a_complete_declaration_gets_its_starting_order_number(
+    def test_a_re_timed_contestant_with_a_complete_declaration_keeps_its_number(
         self, mock_solver, mock_gate_times, *_args
     ):
         first_takeoff_time = datetime.datetime(2026, 8, 1, 10, 0, tzinfo=datetime.timezone.utc)
@@ -269,7 +269,8 @@ class TestContractNavigationScheduler(TestCase):
         )
 
         contestant = self.navigation_task.contestant_set.get()
-        self.assertEqual(1, contestant.contestant_number)
+        # A flight that exists keeps its number when it is re-timed (new flights get the next free ones)
+        self.assertEqual(7, contestant.contestant_number)
         self.assertEqual(declaration, contestant.contestanttaskconfiguration.declaration_payload)
 
     def test_compiling_from_the_saved_declaration_holds_the_configuration_row_until_it_has_saved(self, *_args):
