@@ -123,7 +123,7 @@ Admin models involved:
 
 ## Contestant scheduler time limit
 
-`SCHEDULER_MAX_SOLVE_SECONDS` (default `20`) is the longest the scheduling solver searches for a schedule. The scheduling request also builds the model and saves every flight (about 0.1 s per contestant) and production's load balancer times out a request after 60 s, so keep it well below that. The search ends earlier when the schedule is proven to be within 1 % of the shortest possible one.
+`SCHEDULER_MAX_SOLVE_SECONDS` (default `20`) is the longest the scheduling solver searches for a schedule. The scheduling request also builds the model and saves every flight (about 0.1 s per contestant) and production's load balancer times out a request after 60 s, so keep it well below that. The search ends earlier when the schedule is proven to be within 1 % of the shortest possible one. The budget is shared by two phases: up to 60 % for the shortest schedule, the rest (plus whatever the first phase did not use) for keeping the flights as close to their current times as that schedule allows. Both searches are deterministic (fixed seed, interleaved workers, limits in deterministic time), so the same input gives the same schedule; the price is that on a very large, hard problem (about 100 teams sharing few aircraft) the first phase finds a somewhat longer schedule than a non-deterministic parallel search would in the same time. A preview and the run that follows it each run the solver.
 
 ASLT is optimized for Google Cloud CDN. The caching strategy relies on three levels of invalidation:
 
