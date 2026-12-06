@@ -224,8 +224,13 @@ suggests.
 People, aircraft and clubs that a video makes through the team form outlive the contest: remove them at the start
 of the script with `backend("tutorial_remove_people", ...)` (see the README). A list of aircraft, clubs, contests or
 people shows real entries when opened: `focus()` the field and `keyboard.insertText()` the whole value instead. A
-`narrate()` block needs a real step (a click, a fill, a highlight). Creating a NEW person in the team form fails on a
-machine whose Traccar rejects the login: find existing fictional people instead.
+`narrate()` block needs a real step (a click, a fill, a highlight). Creating a NEW person in the team form fails only on a
+machine whose Traccar rejects the login.
+
+The scheduling tool: plan in tomorrow's times (`day(1)`), type the Takeoff Time again after every reload of its page,
+click a bar before dragging it, lock with a forced double-click, and never say which team the solver puts first, since
+the order changes between runs. Creating a new person in the team form works again on a machine whose Traccar accepts
+the server's login.
 
 **Hide a page load** by highlighting the button in the tied line, then `startHidden()`, the click, a wait for the next
 page, `endHidden()`. A `startHidden()` after the click still shows the white page. Before 08:00, use yesterday for an
