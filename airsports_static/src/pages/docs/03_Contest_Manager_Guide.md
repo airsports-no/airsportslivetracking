@@ -58,14 +58,35 @@ For detailed, step-by-step instructions on designing routes and configuring task
 
 ## 3. Team Registration and Resource Management
 
-ASLT manages teams based on three key resources: **Crew Members**, **Aircraft**, and **Tracking Devices**.
+ASLT manages teams based on three key resources: **crew members** (people), **aircraft**, and **tracking**. A team is a pilot, an optional co-pilot, an aircraft and a club, registered for the contest with an airspeed and a way of being tracked.
 
 ### Registering Teams
-1.  From the Contest Detail page, select **"Teams"**.
-2.  **Add Team:** Enter the Pilot and Navigator (Crew 1 & Crew 2).
-3.  **Assign Aircraft:** Input the registration (e.g., LN-ABC). 
-4.  **Assign Tracker:** Choose "Airsports App" or "Flymaster". Enter the Tracking ID.
-    *   *Note: Multiple teams can share the same aircraft or crew member. The scheduler handles this.*
+1.  On the contest page, find **Registered teams** and press **Add team**.
+2.  **Pilot** and **Co-pilot:** for each, choose **Existing** (find a person ASLT already knows), **New** (add someone who has no account yet) or, for the co-pilot, **Skip** (no co-pilot).
+3.  **Aeroplane:** enter the registration (e.g. LN-ABC). An aircraft that already exists is reused as it is; its type and colour are not changed from here.
+4.  **Club:** pick an existing club or type a new name. Again, an existing club is not changed.
+5.  **Team contest information:**
+    *   **Airspeed (knots):** the team's planned speed.
+    *   **Tracking service:** **Airsports** (the ASLT app and Traccar trackers) or **Flymaster**.
+    *   **Tracking device:** a **hardware GPS tracker** (then enter its **device ID**), the **pilot's app**, the **co-pilot's app**, or **the pilot's or co-pilot's app** (whichever is switched on).
+6.  Press **Register team**.
+
+*Note: Multiple teams can share the same aircraft or crew member. The scheduler handles this. A pilot can only be in one team per contest, though.*
+
+**Finding a person.** Type at least three letters of the name, or a complete e-mail address; ASLT never lists e-mail addresses, so a complete address is the way to find someone by e-mail. **New** means the person has no account yet: fill in the name, and the e-mail address if you have it. Their flights become theirs when they sign up with that same e-mail address. If the tracking service is unreachable when you add a new person, the person and the team are still added; tracking is set up automatically when the service is back.
+
+### Import teams
+**Import teams** (next to **Registered teams**) copies the teams of another contest of yours into this one, with their aircraft, club, airspeed and tracking. Teams that are already registered here are skipped, so importing again is safe; when it is done, ASLT tells you how many teams were imported and how many were already registered. A team whose pilot is already in another team of this contest is not imported, and is listed by name so that you can deal with it by hand.
+
+There is no spreadsheet import yet: teams are added one at a time, or copied from another contest.
+
+### Pilots registering themselves
+Pilots do not have to be entered by you. On a contest that is open for it, a pilot presses **Register my team** on the contest page and fills in the same form for their own team; the pilot then sees **Edit team** and **Withdraw** there. You see the team in **Registered teams** like any other.
+
+### Editing, removing and withdrawing
+*   **Edit:** press the pencil next to a team to change its crew, aircraft, club, airspeed or tracking. Flights that have already been created keep their own airspeed and tracking; the change applies to flights created afterwards.
+*   **Remove:** the red cross removes a team from the contest. It is only shown if you have **manage & delete** on the contest (a helper with only **manage** cannot remove teams).
+*   **Withdraw:** a pilot who registered themselves can withdraw their own team from the contest page.
 
 ---
 
