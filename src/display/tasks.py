@@ -480,6 +480,26 @@ def notify_flight_order(contestant_pk: int, email: str, first_name: str):
 
 
 @app.task
+def notify_takeoff_time_changed(contestant_pk: int, old_takeoff_iso: str, had_flight_order: bool):
+    """Tell the pilot that their take-off time moved (see display.services.takeoff_time_notifications)."""
+    from display.services.takeoff_time_notifications import send_change_message
+
+    contestant = (
+        Contestant.objects.select_related(
+            "navigation_task__contest", "team__crew__member1", "team__crew__member2", "team__aeroplane"
+        )
+        .filter(pk=contestant_pk)
+        .first()
+    )
+    if contestant is None:
+        return
+    try:
+        send_change_message(contestant, datetime.datetime.fromisoformat(old_takeoff_iso), had_flight_order)
+    except Exception:
+        logger.exception(f"Failed telling the pilot about the changed take-off time of contestant {contestant_pk}")
+
+
+@app.task
 def send_squadron_invitation_email_task(invitation_pk: int):
     from display.models import SquadronInvitation
     from display.services.squadron_emails import send_squadron_invitation_email

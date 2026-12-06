@@ -455,19 +455,49 @@ def validate_contestant(sender, instance: Contestant, **kwargs):
 
 @receiver(pre_save, sender=Contestant)
 def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, **kwargs):
-    if instance.pk:
-        if previous_version := Contestant.objects.filter(pk=instance.pk).first():
-            if (
-                previous_version.starting_point_time != instance.starting_point_time
-                or previous_version.wind_speed != instance.wind_speed
-                or previous_version.wind_direction != instance.wind_direction
-                or previous_version.air_speed != instance.air_speed
-            ):
-                logger.debug(
-                    f"Key parameters changed for contestant {instance}, deleting previous flight orders and resetting gate times"
-                )
-                instance.predefined_gate_times = None
-                previous_version.emailmaplink_set.all().delete()
+    """
+    A flight order shows the take-off time, the times of the gates and the wind and speed they were planned with, so one made
+    for other values must not stay downloadable (the pilot's e-mailed link serves it). The stored fields are compared, not the
+    times read from the compiled configuration: that is still the old one while the flight is being saved.
+
+    The pilot is told when the take-off time moves (display.services.takeoff_time_notifications), after the save.
+    """
+    if not instance.pk:
+        return
+    previous = Contestant.objects.filter(pk=instance.pk).first()
+    if previous is None:
+        return
+    from display.services import takeoff_time_notifications
+
+    if not takeoff_time_notifications.flight_order_fields_changed(previous, instance):
+        return
+    logger.debug(f"Key parameters changed for contestant {instance}, deleting previous flight orders and resetting gate times")
+    had_flight_order = previous.emailmaplink_set.exists()
+    previous.emailmaplink_set.all().delete()
+    # Gate times planned for the old take-off follow the flight when only the take-off time moved; any other change
+    # (speed, wind, starting point) makes them wrong, and they are worked out again.
+    shifted = None
+    stored = previous.predefined_gate_times
+    plan_fields = ("air_speed", "wind_speed", "wind_direction", "minutes_to_starting_point", "adaptive_start")
+    if stored and all(getattr(previous, name) == getattr(instance, name) for name in plan_fields):
+        try:
+            shift = instance.takeoff_time - previous.takeoff_time
+            shifted = {gate: moment + shift for gate, moment in stored.items()}
+        except (TypeError, AttributeError):
+            shifted = None
+    instance.predefined_gate_times = shifted
+    if instance.takeoff_time.replace(microsecond=0) != previous.takeoff_time.replace(microsecond=0):
+        instance._takeoff_time_notice = (previous.takeoff_time, had_flight_order or previous.self_registered)
+
+
+@receiver(post_save, sender=Contestant)
+def tell_the_pilot_about_a_changed_takeoff_time(sender, instance: Contestant, created: bool, **kwargs):
+    notice = instance.__dict__.pop("_takeoff_time_notice", None)
+    if notice is None or created:
+        return
+    from display.services import takeoff_time_notifications
+
+    takeoff_time_notifications.queue_change_message(instance, previous_takeoff=notice[0], pilot_could_know=notice[1])
 
 
 @receiver(pre_save, sender=ContestantTaskConfiguration)
