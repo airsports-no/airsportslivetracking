@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchTeam, fetchContestant, deleteContestant } from './api';
+import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchTeam, fetchContestant, deleteContestant } from './api';
 import SchedulingForm from './SchedulingForm';
 import Timeline from './Timeline';
 import ContestantTimetable from './ContestantTimetable';
+import { clearFieldErrors } from './schedulingDefaults';
+import ScheduleFeedbackPanel, { ScheduleFeedback } from './ScheduleFeedbackPanel';
 import { Loading } from '../route-editor/components/basicComponents';
 import { useToast } from '../competition-map/hooks/useToast';
 import './print.css';
@@ -19,6 +21,8 @@ const ContestantScheduling = () => {
     const [firstTakeoffTime, setFirstTakeoffTime] = useState<any>(null);
     const [capacityPreview, setCapacityPreview] = useState<any>(null);
     const [isInfoCollapsed, setIsInfoCollapsed] = useState(false);
+    const [feedback, setFeedback] = useState<ScheduleFeedback | null>(null);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const { showToast, ToastContainer, toasts, removeToast } = useToast();
 
     const loadData = async (silent = false) => {
@@ -101,6 +105,8 @@ const ContestantScheduling = () => {
 
     const handleSchedule = async (formData: any) => {
         setScheduling(true);
+        setFeedback(null);
+        setFieldErrors({});
         try {
             if (contestId && navigationTaskId) {
                 const result = await scheduleContestants(Number(contestId), Number(navigationTaskId), formData);
@@ -108,12 +114,22 @@ const ContestantScheduling = () => {
                     showToast('Scheduling successful', 'success');
                     loadData(true); // Reload to get new contestants
                 }
-                if (result.messages && result.messages.length > 0) {
-                    result.messages.forEach((msg: string) => showToast(msg, 'warning', 15000, true));
-                }
+                // One panel for everything the run has to say, instead of a toast per warning.
+                setFeedback({ kind: 'result', notes: result.notes ?? [], warnings: result.warnings ?? [] });
             }
         } catch (error: any) {
-            showToast(error.message, 'error');
+            if (error instanceof ScheduleApiError) {
+                setFieldErrors(error.fieldErrors);
+                const onlyFieldErrors = Object.keys(error.fieldErrors).length > 0;
+                if (onlyFieldErrors) {
+                    showToast('Some of the settings are not valid. Correct the marked fields.', 'error');
+                } else {
+                    setFeedback({ kind: 'error', messages: error.messages });
+                    showToast(error.messages[0], 'error');
+                }
+            } else {
+                showToast(error.message, 'error');
+            }
         } finally {
             setScheduling(false);
         }
@@ -260,6 +276,7 @@ const ContestantScheduling = () => {
                                         <ul className="list-disc list-inside ml-4 mt-1">
                                             <li><strong>Manual Lock (🔒):</strong> Double-click a flight in the timeline to lock/unlock. These are never moved or deleted by the scheduler.</li>
                                             <li><strong>Tracking Started (📡):</strong> Flights where the calculator has started are automatically locked. They cannot be moved, but they can be deleted if necessary.</li>
+                                            <li><strong>Declaration (🔒):</strong> On tasks that need a declaration, a flight with a complete declaration locks itself.</li>
                                         </ul>
                                     </li>
                                     <li><strong>Unlocked Flights:</strong> Flights in the scheduling window will be overwritten. If a team is not selected, their unlocked future flight will be removed.</li>
@@ -295,7 +312,10 @@ const ContestantScheduling = () => {
                                 onSubmit={handleSchedule}
                                 onCapacityPreviewChange={refreshCapacityPreview}
                                 isLoading={scheduling}
+                                fieldErrors={fieldErrors}
+                                onFieldChange={field => setFieldErrors(prev => clearFieldErrors(prev, field))}
                             />
+                            <ScheduleFeedbackPanel feedback={feedback} onDismiss={() => setFeedback(null)} />
                         </div>
                     </div>
                 </div>
@@ -304,7 +324,7 @@ const ContestantScheduling = () => {
                         <div className="card bg-base-100 shadow-xl h-[700px]">
                             <div className="card-body flex flex-col h-full">
                                 <h2 className="card-title">Timeline</h2>
-                                <p className="text-sm text-gray-500 mb-2">Drag bars to reschedule. Locked if tracking started. Select and delete key to remove.</p>
+                                <p className="text-sm text-gray-500 mb-2">Select a flight, then drag it to move it. Double-click a flight to lock or unlock it (padlock). A flight is also locked when tracking has started (it can then be deleted but not moved) and, on tasks that need a declaration, when a complete declaration is saved. Select a flight and press Delete to remove it.</p>
                                 <div className="flex-grow">
                                     <Timeline 
                                         navigationTask={navigationTask} 

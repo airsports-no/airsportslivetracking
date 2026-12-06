@@ -42,7 +42,7 @@ If you are participating in an event, this guide will show you how to:
 ### 2. The Contest Manager (Organizers & Officials)
 If you are running an event, this guide is your operational manual. It covers:
 *   Setting up Contests and Navigation Tasks from scratch.
-*   Using the **Flight Scheduler Optimizer** to handle complex logistics (shared aircraft/trackers).
+*   Using the **Flight Scheduler** to handle complex logistics (shared aircraft/trackers).
 *   Building routes with the integrated editor and applying specific scorecards.
 *   Managing the **Results Service** for both flying and ground-based tests (landings, theory).
 *   *Refer to: [Contest Manager Guide](/docs/03_Contest_Manager_Guide), [Route Creation and Tasks](/docs/04_Route_Creation_and_Tasks), [Results Service Guide](/docs/05_Results_Service_Guide), and [Competition Types and Scorecards](/docs/07_Competition_Types_and_Scorecards)*
@@ -58,7 +58,7 @@ To host a contest, you need **Organizer** status. This is **automatically approv
 ASLT is a high-performance ecosystem utilizing:
 *   **Google Firebase:** For secure, passwordless authentication.
 *   **Cloud Infrastructure:** Scalable servers that process thousands of GPS points per second.
-*   **Linear Programming:** Advanced mathematical solvers to optimize flight schedules.
+*   **Constraint solver:** Mathematical scheduling that finds a short flight schedule respecting aircraft, tracker and crew limits.
 *   **Open Glider Network (OGN) & SafeSky Integration:** Aggregating data from multiple sources for a complete tactical picture.
 
 ## Support & Community

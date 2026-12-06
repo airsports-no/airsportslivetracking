@@ -103,6 +103,11 @@ ACCESS_ENFORCEMENT_MODE = os.environ.get("ACCESS_ENFORCEMENT_MODE", "audit")
 if ACCESS_ENFORCEMENT_MODE not in {"audit", "enforce"}:
     ACCESS_ENFORCEMENT_MODE = "audit"
 
+# The most seconds the contestant scheduler's solver may search (display.contestant_scheduling.contestant_scheduler).
+# The scheduling request also builds the model and saves every flight (about 0.1 s per contestant), and production's
+# load balancer gives up on a request after 60 s, so this must stay well below that for the largest contests.
+SCHEDULER_MAX_SOLVE_SECONDS = float(os.environ.get("SCHEDULER_MAX_SOLVE_SECONDS", 20))
+
 # AI flight summaries (display.services.flight_summaries). The feature is off without an API key. We pay for every
 # generation, so only superusers may have them written (anybody who may open the task reads them), and the feature
 # switches itself off for the rest of the month once the summaries written this month have cost the budget. The prices
