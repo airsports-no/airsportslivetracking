@@ -955,6 +955,7 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
     latitude = serializers.SerializerMethodField("get_latitude")
     longitude = serializers.SerializerMethodField("get_longitude")
     is_editor = serializers.SerializerMethodField("get_is_editor")
+    can_delete = serializers.SerializerMethodField("get_can_delete")
     contestteam_set = ContestTeamSerialiser(read_only=True, many=True)
     has_open_tasks = serializers.SerializerMethodField()
     has_flown_contestants = serializers.SerializerMethodField()
@@ -971,6 +972,10 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
 
     def get_is_editor(self, contest) -> bool:
         return contest.id in self.context.get("editable_contest_ids", set())
+
+    def get_can_delete(self, contest) -> bool:
+        """Whether the requester has the "manage & delete" level on the contest (not counting superusers)."""
+        return contest.id in self.context.get("deletable_contest_ids", set())
 
     @staticmethod
     def _has_location(contest) -> bool:

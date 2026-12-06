@@ -19,7 +19,7 @@ import PublicityIcon from './components/PublicityIcon';
 import { HelpCircle } from 'lucide-react'; // Import HelpCircle
 import { reverse, generatePath } from '../../urls';
 import { useMissionDashboardStore } from './store';
-import { canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
+import { canDeleteContest, canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
 import { fetchNavigationTask } from '../competition-map/api';
 import { formatDateInterval } from '../../utils';
 import NavigationTaskCreationFlow from '../contest-management/components/NavigationTaskCreationFlow';
@@ -817,6 +817,8 @@ const ContestDashboard = () => {
                                         teams={teams}
                                         onEdit={contestTeam => setEditingContestTeam(contestTeam)}
                                         onRemoved={contestTeamId => setTeams(prev => prev.filter(item => item.id !== contestTeamId))}
+                                        canRemove={canDeleteContest(contest)}
+                                        onRemoveFailed={message => setToastMessage([message])}
                                     />
                                 )}
                             </div>

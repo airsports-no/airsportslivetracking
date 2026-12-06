@@ -33,6 +33,8 @@ export interface Contest {
     latitude: number | null;
     longitude: number | null;
     is_editor: boolean;
+    /** The "manage & delete" level, which removing a registered team needs. */
+    can_delete?: boolean;
     organizing_club?: number | null;
     summary_score_sorting_direction: string;
     autosum_scores: boolean;

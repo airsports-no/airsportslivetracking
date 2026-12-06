@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
+import { canDeleteContest, canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
 import type { AccessStatus } from './types';
 
 describe('canManageContest', () => {
@@ -23,6 +23,24 @@ describe('canManageContest', () => {
     it('returns false for a missing contest', () => {
         expect(canManageContest(null)).toBe(false);
         expect(canManageContest(undefined)).toBe(false);
+    });
+});
+
+describe('canDeleteContest', () => {
+    beforeEach(() => {
+        (document as any).configuration = { is_superuser: false };
+    });
+
+    it('is true only for the manage & delete level', () => {
+        expect(canDeleteContest({ can_delete: true })).toBe(true);
+        expect(canDeleteContest({ can_delete: false })).toBe(false);
+        expect(canDeleteContest({})).toBe(false);
+        expect(canDeleteContest(undefined)).toBe(false);
+    });
+
+    it('is true for a superuser', () => {
+        (document as any).configuration = { is_superuser: true };
+        expect(canDeleteContest({ can_delete: false })).toBe(true);
     });
 });
 

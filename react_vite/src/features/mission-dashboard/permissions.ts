@@ -4,6 +4,10 @@ import type { AccessStatus, Contest } from './types';
 export const canManageContest = (contest?: Pick<Contest, 'is_editor'> | null): boolean =>
     Boolean(contest?.is_editor) || document.configuration.is_superuser;
 
+/** Whether the current user has the "manage & delete" level, which removing a team from the contest needs. */
+export const canDeleteContest = (contest?: Pick<Contest, 'can_delete'> | null): boolean =>
+    Boolean(contest?.can_delete) || document.configuration.is_superuser;
+
 /**
  * Whether the contest's current tier already covers what's actually been registered/created so
  * far (its current contestants) - as opposed to covering hypothetical future growth.

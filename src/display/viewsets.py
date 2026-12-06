@@ -2003,6 +2003,16 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Mode
                         with_superuser=False,
                     ).values_list("id", flat=True)
                 )
+                # The "manage & delete" level, which removing a registered team needs (ContestTeamContestPermissions)
+                context["deletable_contest_ids"] = set(
+                    get_objects_for_user(
+                        self.request.user,
+                        "display.delete_contest",
+                        klass=Contest,
+                        accept_global_perms=False,
+                        with_superuser=False,
+                    ).values_list("id", flat=True)
+                )
 
                 context["registered_contest_ids"] = set(
                     ContestTeam.objects.filter(
