@@ -25,6 +25,7 @@ import { formatDateInterval } from '../../utils';
 import NavigationTaskCreationFlow from '../contest-management/components/NavigationTaskCreationFlow';
 import TeamRegistrationFlow from '../contest-management/components/TeamRegistrationFlow';
 import ImportTeamsPanel from '../contest-management/components/ImportTeamsPanel';
+import ImportTeamsFromFilePanel from '../contest-management/components/ImportTeamsFromFilePanel';
 import TeamList from '../contest-management/components/TeamList';
 import ContestSettingsForm from '../contest-management/components/ContestSettingsForm';
 import ContestTokenPanel from './components/ContestTokenPanel';
@@ -127,6 +128,7 @@ const ContestDashboard = () => {
     const [teamsError, setTeamsError] = useState<string | null>(null);
     const [editingContestTeam, setEditingContestTeam] = useState<ContestTeamListItem | 'new' | null>(null);
     const [showImportTeams, setShowImportTeams] = useState(false);
+    const [showImportTeamsFile, setShowImportTeamsFile] = useState(false);
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [showPermissionsModal, setShowPermissionsModal] = useState(false);
     const [permissionGrants, setPermissionGrants] = useState<ContestPermissionGrant[]>([]);
@@ -414,6 +416,21 @@ const ContestDashboard = () => {
                             onCancel={() => setShowImportTeams(false)}
                             onImported={() => {
                                 setShowImportTeams(false);
+                                refreshTeams();
+                            }}
+                        />
+                    </div>
+                </ModalErrorBoundary>,
+                getPortalRoot()
+            )}
+            {showImportTeamsFile && createPortal(
+                <ModalErrorBoundary onReset={() => setShowImportTeamsFile(false)}>
+                    <div className="fixed inset-0 bg-black/50 z-[9999] flex justify-center items-start overflow-y-auto p-4">
+                        <ImportTeamsFromFilePanel
+                            contestId={contest.id}
+                            onClose={() => setShowImportTeamsFile(false)}
+                            onImported={summary => {
+                                setToastMessage([summary]);
                                 refreshTeams();
                             }}
                         />
@@ -794,7 +811,10 @@ const ContestDashboard = () => {
                                     <h3 className="card-title">Registered teams</h3>
                                     <div className="flex gap-2">
                                         <button className="btn btn-accent btn-outline btn-sm" onClick={() => setShowImportTeams(true)}>
-                                            Import teams
+                                            Copy from a contest
+                                        </button>
+                                        <button className="btn btn-accent btn-outline btn-sm" onClick={() => setShowImportTeamsFile(true)}>
+                                            Import from a file
                                         </button>
                                         <button className="btn btn-accent btn-sm" onClick={() => setEditingContestTeam('new')}>
                                             Add team
