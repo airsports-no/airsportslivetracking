@@ -214,10 +214,10 @@ export default defineTutorial({
       { wait: false, aside: true },
     );
     await pause(11500);
-    await narrate("{The ranking} gives each pilot's penalty points. Fewest wins.", async () => {
-      await highlight(page.getByRole("list", { name: "Ranking" }), { durationMs: 4000 });
-    });
-    await say("No corridor in this task. The gate widths only say how wide each gate line is.", { aside: true });
+    await say("The ranking gives each pilot's penalty points. Fewest wins.", { wait: false, aside: true });
+    await highlight(page.getByRole("list", { name: "Ranking" }), { durationMs: 4000 });
+    await say("No corridor in this task. The gate widths only say how wide each gate line is.", { wait: false, aside: true });
+    await pause(5600);
 
     // ── Phase: ANR ──
     await startHidden();
