@@ -41,7 +41,7 @@ to build all required images.
 - tracker_daphne: Is the web server that services both http and websocket traffic. Runs the same gunicorn+uvicorn ASGI stack as production (`config/asgi.sh`), not Django's `runserver` - see [Development quick start](#development-quick-start) for the hot-reload alternative.
 - tracker_celery: Django batch processing. Does track recalculation and flight order generation in the background, on the default Celery queue - matches `tracker-celery` in production.
 - live_calculator: Runs per-contestant live scoring calculators, dispatched as Celery tasks onto the dedicated `live_calculator` queue - matches the `live-calculator` Deployment in production. Concurrency (how many contestants it can score at once) defaults to 12, matching `helm/values.yaml`'s `liveCalculator.concurrency`; override with `LIVE_CALCULATOR_CONCURRENCY=N` for a smaller/larger scale test.
-- tracker_processor: Interfaces with traccar to receive incoming position reports and dispatches contestant processors to the `live_calculator` queue above.
+- tracker_processor: Interfaces with traccar to receive incoming position reports and dispatches contestant processors to the `live_calculator` queue above. If one of its background child processes (outward traffic feed, initial processor, pool scaler) dies, liveness fails and Kubernetes restarts the pod; set `PROCESSOR_RESTART_ON_DEAD_CHILD=0` to only log the death instead.
 - mbtiles: Basic tile server used to serve certain maps to the navigation map generation process.
 
  Additional images that are part of the compose file are:

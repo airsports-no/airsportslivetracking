@@ -8,6 +8,7 @@ from multiprocessing import Process, Queue
 
 import log_configuration
 import probes
+import child_supervision
 
 if __name__ == "__main__":
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "live_tracking_map.settings")
@@ -21,7 +22,7 @@ from django.db import connections
 
 from position_processor_process import initial_processor, LAST_DEBUG_KEY
 from live_position_transmitter import live_position_transmitter_process
-from calculator_pool_scaler import run_forever as run_calculator_pool_scaler
+from calculator_pool_scaler import run_forever as run_calculator_pool_scaler, scaling_enabled
 
 import websocket
 
@@ -84,6 +85,9 @@ def check_connection():
     Used in the main process
     """
     last_debug = cache.get(LAST_DEBUG_KEY)
+    # Checked first on every tick so a dead child is logged (once) whatever else is wrong; a dead
+    # initial_processor is exactly what makes the heartbeat below go stale.
+    children_ok = child_supervision.children_healthy()
     if (
         (disconnected_time and time.time() - disconnected_time > 300)
         or not last_debug
@@ -98,6 +102,9 @@ def check_connection():
             logger.error("Last debug time is not in the cache, setting liveness to false")
         elif time.time() - last_debug > 300:
             logger.error(f"Last debug time is {time.time()-last_debug} seconds old, setting liveness to false")
+        probes.liveness(False)
+    elif not children_ok:
+        # Stays failing on every tick, so the liveness file is never rewritten.
         probes.liveness(False)
     else:
         probes.liveness(True)
@@ -117,33 +124,43 @@ if __name__ == "__main__":
     """
     django.db.connections.close_all()
     cache.clear()
-    Process(
-        target=live_position_transmitter_process,
-        args=(transmitter_queue,),
-        daemon=True,
-        name="live_position_transmitter",
-    ).start()
+    child_supervision.start_child(
+        "live_position_transmitter",
+        Process(
+            target=live_position_transmitter_process,
+            args=(transmitter_queue,),
+            daemon=True,
+            name="live_position_transmitter",
+        ),
+    )
 
     logger.info("Creating initial processor")
-    Process(
-        target=initial_processor,
-        args=(processing_queue, transmitter_queue),
-        daemon=False,
-        name="initial_processor",
-    ).start()
+    child_supervision.start_child(
+        "initial_processor",
+        Process(
+            target=initial_processor,
+            args=(processing_queue, transmitter_queue),
+            daemon=False,
+            name="initial_processor",
+        ),
+    )
 
     # Scales the live-calculator Deployment's replica count from
     # Contestant.tracker_start_time (see calculator_pool_scaler.py's module
-    # docstring). A no-op process outside production: run_forever() checks
-    # scaling_enabled() (settings.PRODUCTION and CALCULATOR_POOL_SCALING_ENABLED)
-    # itself and returns immediately when either is unset, which is always the
-    # case in docker-compose/dev since there is no cluster to call the
-    # Kubernetes API against.
-    Process(
-        target=run_calculator_pool_scaler,
-        daemon=True,
-        name="calculator_pool_scaler",
-    ).start()
+    # docstring). run_forever() returns immediately when scaling is disabled
+    # (always the case in docker-compose/dev, no cluster to call), which would
+    # look like a death to child_supervision, so it is only started when enabled.
+    if scaling_enabled():
+        child_supervision.start_child(
+            "calculator_pool_scaler",
+            Process(
+                target=run_calculator_pool_scaler,
+                daemon=True,
+                name="calculator_pool_scaler",
+            ),
+        )
+    else:
+        logger.info("Calculator pool scaling is disabled, not starting the scaler")
 
     probes.readiness(True)
     cache.set(LAST_DEBUG_KEY, time.time(), 10 * DEBUG_INTERVAL)

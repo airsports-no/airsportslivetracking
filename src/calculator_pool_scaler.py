@@ -252,8 +252,8 @@ def run_forever():
     }
     poll_seconds = _int_env("CALCULATOR_POOL_POLL_SECONDS", 60)
 
-    # This is a daemon process with no restart supervision (see the Process(...)
-    # call in position_processor.py): an unhandled exception here would kill
+    # This is a daemon process with no in-process restart (see the Process(...)
+    # call in position_processor.py; child_supervision.py makes the pod restart if it dies): an unhandled exception here would kill
     # schedule-aware scaling for the rest of this pod's life - which can be
     # days - with nothing else noticing, so retry instead of propagating.
     apps_api = None

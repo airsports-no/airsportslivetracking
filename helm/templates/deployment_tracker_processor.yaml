@@ -62,6 +62,11 @@ spec:
           - secretRef:
               name: pw-secrets
         env:
+          # A dead background child (traffic feed, pool scaler, initial processor) makes the
+          # liveness probe fail so the pod is restarted. Set to "0" to only log it instead
+          # (src/child_supervision.py).
+          - name: PROCESSOR_RESTART_ON_DEAD_CHILD
+            value: "1"
           - name: CALCULATOR_POOL_SCALING_ENABLED
             value: "1"
           - name: CALCULATOR_POOL_DEPLOYMENT
