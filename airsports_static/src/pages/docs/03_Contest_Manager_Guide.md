@@ -67,6 +67,29 @@ ASLT manages teams based on three key resources: **Crew Members**, **Aircraft**,
 4.  **Assign Tracker:** Choose "Airsports App" or "Flymaster". Enter the Tracking ID.
     *   *Note: Multiple teams can share the same aircraft or crew member. The scheduler handles this.*
 
+### Importing Teams from a File
+If you already have a list of entrants (a sign-up form, a federation list, a spreadsheet), you can register all the teams at once. On the Contest Detail page, under **Registered teams**, choose **Import from a file**. (The other button, **Copy from a contest**, copies the teams of one of your earlier contests.)
+
+1.  **Download the template** (a CSV file with the column names and two fictional example rows) and fill in one row per team. In Excel or Google Sheets, save the result as **CSV UTF-8**; Excel (`.xlsx`) files themselves cannot be uploaded. Comma and semicolon separated files both work.
+2.  **Check the file.** Choose the file and press **Check file**. Nothing is saved yet. You get a table with one line per team that says what will happen (new team; pilot found or new; aircraft found or new; club found or new) or why the row cannot be imported, with the row number as it appears in your spreadsheet.
+3.  **Import.** If the summary looks right, press **Import**. Every row that is ready becomes a team; rows that cannot be imported are skipped and listed again with their reason, so you can correct just those rows and import the file again. Importing the same file twice does not create anything twice: teams whose pilot is already in the contest are reported as already registered.
+
+| Column | Required | What to write |
+|---|---|---|
+| `pilot_first_name`, `pilot_last_name` | yes | The pilot's name. |
+| `pilot_email` | yes | The pilot's e-mail address. If somebody with this address already exists in ASLT, that person is used and their details are not changed. Otherwise a new person is created. |
+| `copilot_first_name`, `copilot_last_name`, `copilot_email` | no | All three or none. |
+| `aircraft_registration` | yes | For example `LN-ABC`. An aircraft with exactly this registration is reused as it is; otherwise it is created. |
+| `aircraft_type`, `aircraft_colour` | no | Only used when the aircraft is new. |
+| `club` | yes | The club name, spelled exactly. An existing club with this name is reused as it is; otherwise it is created. |
+| `club_country` | no | Country code (`NO`) or name. Only used when the club is new. |
+| `airspeed` | no | Planned airspeed in knots. Empty means 70. |
+| `tracking_device` | no | `pilot_app` (default), `copilot_app`, `either_app` or `device` (a hardware GPS tracker). |
+| `tracker_device_id` | when the device is `device` | The id of the hardware tracker. |
+| `tracking_service` | no | `airsports` (default) or `flymaster`. |
+
+Column names are not case sensitive, and spaces and underscores do not matter. Other columns are ignored. A file can have up to 500 teams and be 1 MB. A pilot can only be in one team of a contest, so a person who is listed twice in the file, or who is already in another team of the contest, is reported on that row. The check never shows details of people who already exist; it only tells you that the e-mail address matched somebody.
+
 ---
 
 ## 4. The Flight Scheduler Optimizer (Deep Dive)
