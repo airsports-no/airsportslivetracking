@@ -1,8 +1,10 @@
 import React from 'react';
 
 export interface ScheduleFeedback {
-    /** 'error': the run was refused (messages hold the reasons). 'result': it ran (notes and warnings). */
-    kind: 'error' | 'result';
+    /** 'error': the run was refused (messages hold the reasons). 'result': it ran (notes and warnings). 'move': a flight was
+        moved by hand (warnings say what the move breaks; title names the flight). */
+    kind: 'error' | 'result' | 'move';
+    title?: string;
     messages?: string[];
     notes?: string[];
     warnings?: string[];
@@ -22,7 +24,7 @@ const ScheduleFeedbackPanel: React.FC<ScheduleFeedbackPanelProps> = ({ feedback,
     const messages = feedback.messages ?? [];
     const notes = feedback.notes ?? [];
     const warnings = feedback.warnings ?? [];
-    if (feedback.kind === 'result' && notes.length === 0 && warnings.length === 0) return null;
+    if (feedback.kind !== 'error' && notes.length === 0 && warnings.length === 0) return null;
 
     const isError = feedback.kind === 'error';
     return (
@@ -34,11 +36,13 @@ const ScheduleFeedbackPanel: React.FC<ScheduleFeedbackPanelProps> = ({ feedback,
             <div className="w-full">
                 <div className="flex items-start justify-between gap-2">
                     <h3 className="font-bold">
-                        {isError
-                            ? 'The schedule was not made'
-                            : warnings.length > 0
-                              ? 'Scheduled - please check'
-                              : 'Scheduled'}
+                        {feedback.kind === 'move'
+                            ? (feedback.title ?? 'The flight was moved - please check')
+                            : isError
+                              ? 'The schedule was not made'
+                              : warnings.length > 0
+                                ? 'Scheduled - please check'
+                                : 'Scheduled'}
                     </h3>
                     <button type="button" className="btn btn-ghost btn-xs" onClick={onDismiss} aria-label="Dismiss">
                         Dismiss

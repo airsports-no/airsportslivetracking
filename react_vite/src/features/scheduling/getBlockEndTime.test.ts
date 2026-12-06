@@ -9,7 +9,7 @@
 // known jsdom incompatibilities - see Timeline.rulesOfHooks.test.ts).
 
 import { describe, expect, it } from 'vitest';
-import { getBlockEndTime } from './Timeline';
+import { getBlockEndTime } from './timelineModel';
 
 describe('getBlockEndTime', () => {
     it('uses landing_time when the contestant has actually landed', () => {

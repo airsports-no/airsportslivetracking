@@ -74,3 +74,7 @@ export const clearFieldErrors = (errors: Record<string, string>, changedField: s
     if (!stale.some((field) => field in errors)) return errors;
     return Object.fromEntries(Object.entries(errors).filter(([field]) => !stale.includes(field)));
 };
+
+/** A landing task: no route to fly and no order, so a run gives every flight the same take-off time and window. */
+export const isLandingTask = (navigationTask: any): boolean =>
+    Array.isArray(navigationTask?.scorecard?.task_type) && navigationTask.scorecard.task_type.includes('landing');
