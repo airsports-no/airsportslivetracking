@@ -11,6 +11,11 @@ const contestTeams = [
     { id: 2, team: { id: 12, crew: { member1: { id: 102, first_name: 'Bo', last_name: 'Baker' } }, aeroplane: { registration: 'LN-B' } } },
 ];
 
+const threeTeams = [
+    ...contestTeams,
+    { id: 3, team: { id: 13, crew: { member1: { id: 103, first_name: 'Cy', last_name: 'Carter' } }, aeroplane: { registration: 'LN-C' } } },
+];
+
 const makeTask = (overrides: Record<string, unknown> = {}) => ({
     start_time: '2026-12-20T09:00:00Z',
     planning_time: 45,
@@ -39,11 +44,17 @@ describe('SchedulingForm', () => {
         vi.useRealTimers();
     });
 
-    const Harness: React.FC<{ task: any; fieldErrors?: Record<string, string> }> = ({ task, fieldErrors }) => {
+    const Harness: React.FC<{
+        task: any;
+        fieldErrors?: Record<string, string>;
+        teams?: any[];
+        onFieldChange?: (field: string) => void;
+    }> = ({ task, fieldErrors, teams = contestTeams, onFieldChange }) => {
         const [first, setFirst] = useState<any>(null);
         return (
             <SchedulingForm
-                contestTeams={contestTeams}
+                onFieldChange={onFieldChange}
+                contestTeams={teams}
                 navigationTask={task}
                 firstTakeoffTime={first}
                 setFirstTakeoffTime={setFirst}
@@ -140,5 +151,44 @@ describe('SchedulingForm', () => {
         expect(sent.minutes_for_crew_switch).toBe('');
         expect(sent.minutes_between_contestants_at_start).toBe(5);
         expect(sent).not.toHaveProperty('optimise');
+    });
+
+    it('does not tick a team the organiser unticked when another team gains a flight', () => {
+        vi.setSystemTime(new Date('2026-12-19T20:30:00Z'));
+        const task = makeTask();
+        act(() => root.render(<Harness task={task} teams={threeTeams} />));
+        act(() => checkboxes()[1].click()); // untick team 2
+        expect(checkboxes().map((c) => c.checked)).toEqual([true, false, false]);
+
+        const withNewFlight = { ...task, contestant_set: [...task.contestant_set, { id: 503, team: { id: 13 } }] };
+        act(() => root.render(<Harness task={withNewFlight} teams={threeTeams} />));
+
+        expect(checkboxes().map((c) => c.checked)).toEqual([true, false, true]);
+    });
+
+    it('references the visible error from both datetime inputs', () => {
+        act(() =>
+            root.render(
+                <Harness task={makeTask()} fieldErrors={{ first_takeoff_time: 'Bad first.', next_takeoff_time: 'Bad next.' }} />,
+            ),
+        );
+
+        expect(input('first_takeoff_time').getAttribute('aria-describedby')).toBe('schedule-first_takeoff_time-error');
+        expect(input('next_takeoff_time').getAttribute('aria-describedby')).toBe('schedule-next_takeoff_time-error');
+        expect(container.querySelector('#schedule-next_takeoff_time-error')!.textContent).toBe('Bad next.');
+        act(() => root.render(<Harness task={makeTask()} />));
+        expect(input('first_takeoff_time').getAttribute('aria-describedby')).toBeNull();
+    });
+
+    it('reports an edited field so its stale server error can be cleared', () => {
+        const onFieldChange = vi.fn();
+        act(() => root.render(<Harness task={makeTask()} onFieldChange={onFieldChange} />));
+
+        act(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input('minutes_for_tracker_switch'), '30');
+            input('minutes_for_tracker_switch').dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        expect(onFieldChange).toHaveBeenCalledWith('minutes_for_tracker_switch');
     });
 });

@@ -14,6 +14,8 @@ interface SchedulingFormProps {
     contestId?: number;
     /** The server's complaints about single inputs, keyed by API field name; shown next to the field. */
     fieldErrors?: Record<string, string>;
+    /** Called with the API field name when the organiser edits a field, so a stale server error can be cleared. */
+    onFieldChange?: (field: string) => void;
 }
 
 // An empty field is sent as empty (the server refuses it with a message), never as 0.
@@ -30,9 +32,10 @@ interface NumberFieldProps {
     onChange: (value: string) => void;
     min: number;
     error?: string;
+    onEdit?: () => void;
 }
 
-const NumberField: React.FC<NumberFieldProps> = ({ label, help, name, value, onChange, min, error }) => (
+const NumberField: React.FC<NumberFieldProps> = ({ label, help, name, value, onChange, min, error, onEdit }) => (
     <div className="form-control w-full">
         <label className="label justify-start gap-1 flex-wrap" htmlFor={`schedule-${name}`}>
             <span className="label-text">{label}</span>
@@ -50,7 +53,7 @@ const NumberField: React.FC<NumberFieldProps> = ({ label, help, name, value, onC
             value={value}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? `schedule-${name}-error` : undefined}
-            onChange={e => onChange(e.target.value)}
+            onChange={e => { onChange(e.target.value); onEdit?.(); }}
         />
         <FieldError id={`schedule-${name}-error`} message={error} />
     </div>
@@ -66,7 +69,8 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
     onSubmit,
     onCapacityPreviewChange,
     isLoading = false,
-    fieldErrors = {}
+    fieldErrors = {},
+    onFieldChange
 }) => {
     const [selectedTeamIds, setSelectedTeamIds] = React.useState<number[]>([]);
     // The numbers are kept as typed so that an empty field stays empty (and is refused) instead of turning into 0.
@@ -189,9 +193,14 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
         if (navigationTask?.contestant_set && contestTeams.length > 0) {
             const merged = mergeTeamSelection(teamSelection.current, contestTeams, navigationTask.contestant_set);
             if (merged !== teamSelection.current) {
-                const firstTime = teamSelection.current === null;
+                const previousKnown = teamSelection.current?.known ?? null;
                 teamSelection.current = merged;
-                setSelectedTeamIds(prev => (firstTime ? merged.selected : [...prev, ...merged.selected.filter(id => !prev.includes(id))]));
+                // Only teams that newly got a flight are added to what is ticked now: the organiser's own unticks stay.
+                setSelectedTeamIds(prev =>
+                    previousKnown === null
+                        ? merged.selected
+                        : [...prev, ...merged.known.filter(id => !previousKnown.includes(id) && !prev.includes(id))]
+                );
             }
         }
     }, [navigationTask?.contestant_set, contestTeams]);
@@ -307,12 +316,14 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                         if (val) {
                             const moved = zonedWallTimeToDate(val, timeZone);
                             setFirstTakeoffTime(moved);
+                            onFieldChange?.('first_takeoff_time');
                             // Moving Reschedule From past Takeoff Time would make the server refuse the run.
                             setNextTakeoffTime(prev => (prev && prev < moved ? moved : prev));
                         }
                     }}
                     required
                     aria-invalid={fieldErrors.first_takeoff_time ? true : undefined}
+                    aria-describedby={fieldErrors.first_takeoff_time ? 'schedule-first_takeoff_time-error' : undefined}
                 />
                 <FieldError id="schedule-first_takeoff_time-error" message={fieldErrors.first_takeoff_time} />
             </div>
@@ -333,10 +344,12 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                         const val = e.target.value;
                         if (val) {
                             setNextTakeoffTime(zonedWallTimeToDate(val, timeZone));
+                            onFieldChange?.('next_takeoff_time');
                         }
                     }}
                     required
                     aria-invalid={fieldErrors.next_takeoff_time ? true : undefined}
+                    aria-describedby={fieldErrors.next_takeoff_time ? 'schedule-next_takeoff_time-error' : undefined}
                 />
                 <FieldError id="schedule-next_takeoff_time-error" message={fieldErrors.next_takeoff_time} />
             </div>
@@ -344,28 +357,28 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <NumberField name="minutes_between_contestants_at_start" label="Start Interval (min)" min={1}
                     help="The minimum time between two take-offs. Together with the finish interval it stops a flight from overtaking another on the route."
-                    value={startInterval} onChange={setStartInterval} error={fieldErrors.minutes_between_contestants_at_start} />
+                    value={startInterval} onChange={setStartInterval} error={fieldErrors.minutes_between_contestants_at_start} onEdit={() => onFieldChange?.('minutes_between_contestants_at_start')} />
                 <NumberField name="minutes_between_contestants_at_finish" label="Finish Interval (min)" min={1}
                     help="The minimum time between two flights reaching the finish. Together with the start interval it stops a flight from overtaking another on the route."
-                    value={finishInterval} onChange={setFinishInterval} error={fieldErrors.minutes_between_contestants_at_finish} />
+                    value={finishInterval} onChange={setFinishInterval} error={fieldErrors.minutes_between_contestants_at_finish} onEdit={() => onFieldChange?.('minutes_between_contestants_at_finish')} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <NumberField name="minutes_for_aircraft_switch" label="Aircraft Switch (min)" min={0}
                     help="The time an aircraft needs between landing and taking off again with another crew."
-                    value={aircraftSwitchTime} onChange={setAircraftSwitchTime} error={fieldErrors.minutes_for_aircraft_switch} />
+                    value={aircraftSwitchTime} onChange={setAircraftSwitchTime} error={fieldErrors.minutes_for_aircraft_switch} onEdit={() => onFieldChange?.('minutes_for_aircraft_switch')} />
                 <NumberField name="minutes_for_tracker_switch" label="Tracker Switch (min)" min={0}
                     help="The time between one flight landing and the next flight that uses the same tracker. It applies to a physical tracker and to a pilot's or co-pilot's tracking app alike: the app's tracking id counts as a tracker. Must be at least the tracker lead time."
-                    value={trackerSwitchTime} onChange={setTrackerSwitchTime} error={fieldErrors.minutes_for_tracker_switch} />
+                    value={trackerSwitchTime} onChange={setTrackerSwitchTime} error={fieldErrors.minutes_for_tracker_switch} onEdit={() => onFieldChange?.('minutes_for_tracker_switch')} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <NumberField name="minutes_for_crew_switch" label="Crew Switch (min)" min={0}
                     help="The time a crew member needs between landing and taking off again in another team."
-                    value={crewSwitchTime} onChange={setCrewSwitchTime} error={fieldErrors.minutes_for_crew_switch} />
+                    value={crewSwitchTime} onChange={setCrewSwitchTime} error={fieldErrors.minutes_for_crew_switch} onEdit={() => onFieldChange?.('minutes_for_crew_switch')} />
                 <NumberField name="tracker_lead_time_minutes" label="Tracker Lead Time (min)" min={0}
                     help="How many minutes before take-off tracking starts for the crew. At most the tracker switch time."
-                    value={trackerLeadTime} onChange={setTrackerLeadTime} error={fieldErrors.tracker_lead_time_minutes} />
+                    value={trackerLeadTime} onChange={setTrackerLeadTime} error={fieldErrors.tracker_lead_time_minutes} onEdit={() => onFieldChange?.('tracker_lead_time_minutes')} />
             </div>
 
             <button type="submit" className="btn btn-primary w-full" disabled={isLoading || wouldExceed}>

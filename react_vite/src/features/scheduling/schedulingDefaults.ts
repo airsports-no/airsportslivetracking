@@ -58,3 +58,19 @@ export const mergeTeamSelection = (
         known: [...previous.known, ...added],
     };
 };
+
+// A server complaint about one field can depend on another field (the lead time is compared with the tracker switch
+// time; Takeoff Time with Reschedule From). Changing either makes the complaint stale.
+const DEPENDENT_FIELDS: Record<string, string[]> = {
+    tracker_lead_time_minutes: ['minutes_for_tracker_switch'],
+    minutes_for_tracker_switch: ['tracker_lead_time_minutes'],
+    first_takeoff_time: ['next_takeoff_time'],
+    next_takeoff_time: ['first_takeoff_time'],
+};
+
+/** The field errors left after `changedField` was edited: its own and its dependent fields' errors are dropped. */
+export const clearFieldErrors = (errors: Record<string, string>, changedField: string): Record<string, string> => {
+    const stale = [changedField, ...(DEPENDENT_FIELDS[changedField] ?? [])];
+    if (!stale.some((field) => field in errors)) return errors;
+    return Object.fromEntries(Object.entries(errors).filter(([field]) => !stale.includes(field)));
+};

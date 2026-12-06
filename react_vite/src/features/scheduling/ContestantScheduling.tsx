@@ -5,6 +5,7 @@ import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchSchedule
 import SchedulingForm from './SchedulingForm';
 import Timeline from './Timeline';
 import ContestantTimetable from './ContestantTimetable';
+import { clearFieldErrors } from './schedulingDefaults';
 import ScheduleFeedbackPanel, { ScheduleFeedback } from './ScheduleFeedbackPanel';
 import { Loading } from '../route-editor/components/basicComponents';
 import { useToast } from '../competition-map/hooks/useToast';
@@ -312,6 +313,7 @@ const ContestantScheduling = () => {
                                 onCapacityPreviewChange={refreshCapacityPreview}
                                 isLoading={scheduling}
                                 fieldErrors={fieldErrors}
+                                onFieldChange={field => setFieldErrors(prev => clearFieldErrors(prev, field))}
                             />
                             <ScheduleFeedbackPanel feedback={feedback} onDismiss={() => setFeedback(null)} />
                         </div>

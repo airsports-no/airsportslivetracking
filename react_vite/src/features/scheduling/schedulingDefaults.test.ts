@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultRescheduleFrom, defaultTakeoffTime, mergeTeamSelection } from './schedulingDefaults';
+import { clearFieldErrors, defaultRescheduleFrom, defaultTakeoffTime, mergeTeamSelection } from './schedulingDefaults';
 
 const task = (overrides: Record<string, unknown> = {}) => ({
     start_time: '2026-12-20T09:00:00Z',
@@ -71,5 +71,28 @@ describe('mergeTeamSelection', () => {
         const again = mergeTeamSelection(afterUntick, teams, [flight(11), flight(13)]);
 
         expect(again.selected).toEqual([3]);
+    });
+});
+
+describe('clearFieldErrors', () => {
+    const errors = {
+        tracker_lead_time_minutes: 'Lead time must be at most 15.',
+        minutes_for_crew_switch: 'Must be at least 0.',
+        next_takeoff_time: 'Too early.',
+    };
+
+    it('clears the error of the edited field and of the field it depends on, and keeps the others', () => {
+        expect(clearFieldErrors(errors, 'minutes_for_tracker_switch')).toEqual({
+            minutes_for_crew_switch: 'Must be at least 0.',
+            next_takeoff_time: 'Too early.',
+        });
+        expect(clearFieldErrors(errors, 'first_takeoff_time')).toEqual({
+            tracker_lead_time_minutes: 'Lead time must be at most 15.',
+            minutes_for_crew_switch: 'Must be at least 0.',
+        });
+    });
+
+    it('returns the same object when nothing is affected', () => {
+        expect(clearFieldErrors(errors, 'minutes_for_aircraft_switch')).toBe(errors);
     });
 });
