@@ -248,3 +248,37 @@ export const deleteContestant = async (contestId: number, navigationTaskId: numb
         throw new Error("Failed to delete contestant");
     }
 };
+
+export interface FlightRuleSettings {
+    minutes_between_contestants_at_start?: number;
+    minutes_between_contestants_at_finish?: number;
+    minutes_for_aircraft_switch?: number;
+    minutes_for_tracker_switch?: number;
+    minutes_for_crew_switch?: number;
+    tracker_lead_time_minutes?: number;
+}
+
+/**
+ * The scheduler's own rules (start and finish intervals, overtaking, aircraft, crew and tracker switch times) tested against
+ * the flights as they stand: the pairs that break one, with the reason in words. `contestant` limits it to that flight's pairs.
+ */
+export const checkFlightRules = async (
+    contestId: number,
+    navigationTaskId: number,
+    settings: FlightRuleSettings,
+    contestant?: number,
+): Promise<{ conflicts: { contestants: number[]; message: string }[] }> => {
+    const url = reverse("navigationtasks-check-flight-rules", contestId, navigationTaskId);
+    const response = await fetch(url, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": getCookie("csrftoken")!,
+        },
+        body: JSON.stringify({ ...settings, contestant }),
+    });
+    if (!response.ok) {
+        throw new Error("Failed to check the flights against the scheduler's rules");
+    }
+    return response.json();
+};

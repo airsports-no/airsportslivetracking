@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import HelpIcon from '../../components/common/HelpIcon';
-import { defaultRescheduleFrom, defaultTakeoffTime, mergeTeamSelection, TeamSelection } from './schedulingDefaults';
+import { defaultRescheduleFrom, defaultTakeoffTime, isLandingTask, mergeTeamSelection, TeamSelection } from './schedulingDefaults';
+import { formatInTimeZone, zonedWallTimeToDate } from './timeZone';
+import type { FlightRuleSettings } from './api';
 
 interface SchedulingFormProps {
     contestTeams: any[];
@@ -16,6 +18,8 @@ interface SchedulingFormProps {
     fieldErrors?: Record<string, string>;
     /** Called with the API field name when the organiser edits a field, so a stale server error can be cleared. */
     onFieldChange?: (field: string) => void;
+    /** Called with the numbers of the form whenever they change (the page uses them to check a hand-moved flight). */
+    onSettingsChange?: (settings: FlightRuleSettings) => void;
 }
 
 // An empty field is sent as empty (the server refuses it with a message), never as 0.
@@ -70,7 +74,8 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
     onCapacityPreviewChange,
     isLoading = false,
     fieldErrors = {},
-    onFieldChange
+    onFieldChange,
+    onSettingsChange
 }) => {
     const [selectedTeamIds, setSelectedTeamIds] = React.useState<number[]>([]);
     // The numbers are kept as typed so that an empty field stays empty (and is refused) instead of turning into 0.
@@ -87,53 +92,8 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
     const teamSelection = React.useRef<TeamSelection | null>(null);
 
     const timeZone = navigationTask?.time_zone || 'UTC';
-
-    const formatInTimeZone = (date: Date | null, tz: string) => {
-        if (!date) return '';
-        const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: tz,
-            year: 'numeric', month: '2-digit', day: '2-digit',
-            hour: '2-digit', minute: '2-digit', hour12: false
-        }).formatToParts(date);
-        const getPart = (type: string) => parts.find(p => p.type === type)?.value;
-        return `${getPart('year')}-${getPart('month')}-${getPart('day')}T${getPart('hour')}:${getPart('minute')}`;
-    };
-
-    // The inverse of formatInTimeZone: `wallTime` ("YYYY-MM-DDTHH:mm") is a wall-clock
-    // reading in `tz`, not in the browser's own timezone. `new Date(wallTime)` would parse
-    // it as browser-local time, silently shifting it by the browser/contest offset whenever
-    // they differ. UTC offset for `tz` is found by round-tripping a guess through Intl - the
-    // same technique date-fns-tz's zonedTimeToUtc uses - since no timezone-conversion library
-    // is a dependency here.
-    const getTimeZoneOffsetMs = (utcMillis: number, tz: string) => {
-        const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: tz,
-            hourCycle: 'h23',
-            year: 'numeric', month: '2-digit', day: '2-digit',
-            hour: '2-digit', minute: '2-digit', second: '2-digit'
-        }).formatToParts(new Date(utcMillis));
-        const getPart = (type: string) => Number(parts.find(p => p.type === type)?.value);
-        const asIfUtc = Date.UTC(getPart('year'), getPart('month') - 1, getPart('day'), getPart('hour'), getPart('minute'), getPart('second'));
-        return asIfUtc - utcMillis;
-    };
-
-    const zonedWallTimeToDate = (wallTime: string, tz: string): Date => {
-        const [datePart, timePart] = wallTime.split('T');
-        const [year, month, day] = datePart.split('-').map(Number);
-        const [hour, minute] = timePart.split(':').map(Number);
-        const utcGuess = Date.UTC(year, month - 1, day, hour, minute);
-
-        const offsetMs = getTimeZoneOffsetMs(utcGuess, tz);
-        let corrected = utcGuess - offsetMs;
-
-        // A second pass in case the offset itself changes between the guess and the
-        // corrected instant (e.g. the wall time falls right around a DST transition).
-        const offsetMs2 = getTimeZoneOffsetMs(corrected, tz);
-        if (offsetMs2 !== offsetMs) {
-            corrected = utcGuess - offsetMs2;
-        }
-        return new Date(corrected);
-    };
+    // Landing task: every flight gets the same take-off time, nothing is put in order, so the intervals do nothing.
+    const landing = isLandingTask(navigationTask);
 
     const sortedContestTeams = React.useMemo(() => {
         return [...contestTeams].sort((a, b) => {
@@ -213,6 +173,19 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
         }
     }, [selectedTeamIds, firstTakeoffTime, onCapacityPreviewChange]);
 
+    React.useEffect(() => {
+        if (!onSettingsChange) return;
+        const number = (value: string) => (value.trim() === '' || Number.isNaN(Number(value)) ? undefined : Number(value));
+        onSettingsChange({
+            minutes_between_contestants_at_start: number(startInterval),
+            minutes_between_contestants_at_finish: number(finishInterval),
+            minutes_for_aircraft_switch: number(aircraftSwitchTime),
+            minutes_for_tracker_switch: number(trackerSwitchTime),
+            minutes_for_crew_switch: number(crewSwitchTime),
+            tracker_lead_time_minutes: number(trackerLeadTime),
+        });
+    }, [startInterval, finishInterval, aircraftSwitchTime, trackerSwitchTime, crewSwitchTime, trackerLeadTime, onSettingsChange]);
+
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         onSubmit({
@@ -248,7 +221,17 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
     };
 
     return (
-        <form onSubmit={handleSubmit} className="space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto overflow-x-hidden px-1">
+        <form onSubmit={handleSubmit} className="space-y-4 lg:max-h-[calc(100vh-200px)] lg:overflow-y-auto overflow-x-hidden px-1">
+            {landing && (
+                <div className="alert alert-info text-sm" data-testid="landing-note">
+                    <div>
+                        <div className="font-bold">Landing task</div>
+                        Everyone gets the same take-off time (Takeoff Time) and is tracked for the whole task window. The flights are not
+                        put in order, so the start and finish intervals, the switch times and the tracker lead time do not apply and are
+                        not shown.
+                    </div>
+                </div>
+            )}
             <div className="form-control w-full">
                 <label className="label">
                     <span className="label-text font-bold">Contest Teams</span>
@@ -312,7 +295,7 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                     id="schedule-first_takeoff_time"
                     type="datetime-local"
                     className={`input input-bordered w-full ${fieldErrors.first_takeoff_time ? 'input-error' : ''}`}
-                    value={formatInTimeZone(firstTakeoffTime, navigationTask?.time_zone)}
+                    value={formatInTimeZone(firstTakeoffTime, timeZone)}
                     onChange={e => {
                         const val = e.target.value;
                         if (val) {
@@ -333,15 +316,17 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
             <div className="form-control w-full">
                 <label className="label justify-start gap-1 flex-wrap" htmlFor="schedule-next_takeoff_time">
                     <span className="label-text">Takeoff Time</span>
-                    <HelpIcon text="The take-off time of the first flight the scheduler places. It cannot be earlier than Reschedule From. Starts at the task's first take-off, or - when the task is already under way - at the earliest time a flight can still be placed (now plus the planning time)." />
+                    <HelpIcon text={landing
+                        ? "The take-off time every flight of this landing task gets. It cannot be earlier than Reschedule From, and must be inside the task's window."
+                        : "The take-off time of the first flight the scheduler places. It cannot be earlier than Reschedule From. Starts at the task's first take-off, or - when the task is already under way - at the earliest time a flight can still be placed (now plus the planning time)."} />
                     <span className="label-text-alt ml-auto">{timeZone}</span>
                 </label>
                 <input
                     id="schedule-next_takeoff_time"
                     type="datetime-local"
                     className={`input input-bordered w-full ${fieldErrors.next_takeoff_time ? 'input-error' : ''}`}
-                    value={formatInTimeZone(nextTakeoffTime, navigationTask?.time_zone)}
-                    min={formatInTimeZone(firstTakeoffTime, navigationTask?.time_zone)}
+                    value={formatInTimeZone(nextTakeoffTime, timeZone)}
+                    min={formatInTimeZone(firstTakeoffTime, timeZone)}
                     onChange={e => {
                         const val = e.target.value;
                         if (val) {
@@ -356,6 +341,8 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                 <FieldError id="schedule-next_takeoff_time-error" message={fieldErrors.next_takeoff_time} />
             </div>
 
+            {!landing && (
+                <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <NumberField name="minutes_between_contestants_at_start" label="Start Interval (min)" min={1}
                     help="The minimum time between two take-offs. Together with the finish interval it stops a flight from overtaking another on the route."
@@ -382,6 +369,8 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                     help="How many minutes before take-off tracking starts for the crew. At most the tracker switch time."
                     value={trackerLeadTime} onChange={setTrackerLeadTime} error={fieldErrors.tracker_lead_time_minutes} onEdit={() => onFieldChange?.('tracker_lead_time_minutes')} />
             </div>
+                </>
+            )}
 
             <label className="flex items-start cursor-pointer justify-start gap-3 text-left" htmlFor="schedule-include_self_booked">
                 <input
