@@ -592,11 +592,30 @@ export interface BatchUpdateContestantsPayload {
   time_shift_minutes?: number;
 }
 
+export interface BatchUpdateContestantsResult {
+  updated: number;
+  /** Flights that may not be changed (started, or the calculator is running), named with the reason. */
+  skipped?: { id: number; label: string; reason: string }[];
+  notes?: string[];
+}
+
+export function batchRefusalMessage(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const data = body as Record<string, unknown>;
+  if (typeof data.detail === 'string') return data.detail;
+  const parts: string[] = [];
+  for (const value of Object.values(data)) {
+    if (Array.isArray(value)) parts.push(...value.filter((item): item is string => typeof item === 'string'));
+    else if (typeof value === 'string') parts.push(value);
+  }
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
 export async function batchUpdateContestants(
   contestId: number,
   navigationTaskId: number,
   payload: BatchUpdateContestantsPayload
-): Promise<{ updated: number }> {
+): Promise<BatchUpdateContestantsResult> {
   const url = reverse('navigationtasks-batch-update-contestants', contestId, navigationTaskId);
   const response = await fetch(url, {
     method: 'POST',
@@ -604,8 +623,11 @@ export async function batchUpdateContestants(
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    const errorMessages = await getErrorMessages(response);
-    throw new Error(`Failed to batch-update contestants: ${errorMessages}`);
+    // A refused batch answers {detail, messages}; invalid input answers {non_field_errors: [...]} or a message per field
+    const body = await response.json().catch(() => null);
+    const refusal = batchRefusalMessage(body);
+    if (refusal) throw new Error(refusal);
+    throw new Error(`Failed to batch-update contestants: ${response.statusText}`);
   }
   return response.json();
 }
