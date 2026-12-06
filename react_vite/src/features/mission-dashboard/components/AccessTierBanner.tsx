@@ -15,10 +15,10 @@ const AccessTierBanner: React.FC<Props> = ({ accessStatus }) => {
     const isClubPass = accessStatus.source_type === 'club_pass';
     const badgeClass = isToken ? 'badge badge-primary' : isClubPass ? 'badge badge-success' : 'badge badge-info';
     const message = isToken
-        ? 'This contest is using a dedicated token package. Replacing the token will consume a new token; previous tokens stay spent. The used counts below are historical started usage, not just currently existing teams or tasks.'
+        ? 'This contest is using a dedicated token package. Replacing the token will consume a new token; previous tokens stay spent. The used counts below are historical started usage, not just currently existing teams.'
         : isClubPass
-            ? 'This contest inherits access from an active club pass. The used counts below are historical started usage, not just currently existing teams or tasks.'
-            : 'This contest is currently using the default free/pass fallback rules. The used counts below are historical started usage, not just currently existing teams or tasks.';
+            ? 'This contest inherits access from an active club pass. The used counts below are historical started usage, not just currently existing teams.'
+            : 'This contest is currently using the default free/pass fallback rules. The used counts below are historical started usage, not just currently existing teams.';
 
     return (
         <div className="alert alert-info mb-4 shadow-sm">
@@ -28,7 +28,7 @@ const AccessTierBanner: React.FC<Props> = ({ accessStatus }) => {
                     <span className="text-xs opacity-70">{accessSourceLabel(accessStatus.source_type)}</span>
                 </div>
                 <div className="text-sm opacity-80">
-                    Contestants: {accessStatus.contestants_used} / {formatLimit(accessStatus.contestant_limit)} · Tasks: {accessStatus.tasks_used} / {formatLimit(accessStatus.task_limit)}
+                    Contestants: {accessStatus.contestants_used} / {formatLimit(accessStatus.contestant_limit)}
                 </div>
                 <div className="text-xs opacity-70">{message}</div>
             </div>

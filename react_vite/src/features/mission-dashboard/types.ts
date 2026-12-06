@@ -4,9 +4,7 @@ export interface AccessStatus {
     source_type: string;
     source_id: number | null;
     contestant_limit: number | null;
-    task_limit: number | null;
     contestants_used: number;
-    tasks_used: number;
     enforcement_mode: string;
     token_grant_id?: number | null;
     token_type_id?: number | null;

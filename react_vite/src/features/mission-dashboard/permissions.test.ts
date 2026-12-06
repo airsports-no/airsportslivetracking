@@ -33,9 +33,7 @@ describe('hasCapacityHeadroomForCurrentUsage', () => {
         source_type: 'default',
         source_id: null,
         contestant_limit: 10,
-        task_limit: 5,
         contestants_used: 0,
-        tasks_used: 0,
         enforcement_mode: 'enforce',
         ...overrides,
     });
@@ -45,22 +43,18 @@ describe('hasCapacityHeadroomForCurrentUsage', () => {
         expect(hasCapacityHeadroomForCurrentUsage(undefined)).toBe(false);
     });
 
-    it('returns true when usage is below both limits', () => {
-        expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ contestants_used: 3, tasks_used: 2 }))).toBe(true);
+    it('returns true when usage is below the limit', () => {
+        expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ contestants_used: 3 }))).toBe(true);
     });
 
     it('returns false when contestant usage is at the limit', () => {
         expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ contestants_used: 10 }))).toBe(false);
     });
 
-    it('returns false when task usage is at the limit', () => {
-        expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ tasks_used: 5 }))).toBe(false);
-    });
-
     it('treats a null limit as unlimited headroom', () => {
         expect(
             hasCapacityHeadroomForCurrentUsage(
-                accessStatus({ contestant_limit: null, task_limit: null, contestants_used: 999, tasks_used: 999 })
+                accessStatus({ contestant_limit: null, contestants_used: 999 })
             )
         ).toBe(true);
     });
