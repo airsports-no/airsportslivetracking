@@ -8,9 +8,13 @@ interface TeamListProps {
     teams: ContestTeamListItem[];
     onEdit: (contestTeam: ContestTeamListItem) => void;
     onRemoved: (contestTeamId: number) => void;
+    /** Only those with the "manage & delete" level may remove a team; others do not get the button. */
+    canRemove: boolean;
+    /** Where a refused or failed removal is shown (the page's toast); falls back to a note above the list. */
+    onRemoveFailed?: (message: string) => void;
 }
 
-const TeamList: React.FC<TeamListProps> = ({ contestId, teams, onEdit, onRemoved }) => {
+const TeamList: React.FC<TeamListProps> = ({ contestId, teams, onEdit, onRemoved, canRemove, onRemoveFailed }) => {
     const [removingId, setRemovingId] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +28,9 @@ const TeamList: React.FC<TeamListProps> = ({ contestId, teams, onEdit, onRemoved
             await api.removeTeamFromContest(contestId, contestTeam.id);
             onRemoved(contestTeam.id);
         } catch (err) {
-            setError((err as Error).message);
+            const message = (err as Error).message;
+            if (onRemoveFailed) onRemoveFailed(message);
+            else setError(message);
         } finally {
             setRemovingId(null);
         }
@@ -69,15 +75,17 @@ const TeamList: React.FC<TeamListProps> = ({ contestId, teams, onEdit, onRemoved
                                 >
                                     <Pencil size={14} />
                                 </button>
-                                <button
-                                    className="btn btn-xs btn-error btn-square"
-                                    disabled={removingId === contestTeam.id}
-                                    onClick={() => handleRemove(contestTeam)}
-                                    aria-label="Remove team"
-                                    title="Remove team"
-                                >
-                                    <X size={14} />
-                                </button>
+                                {canRemove && (
+                                    <button
+                                        className="btn btn-xs btn-error btn-square"
+                                        disabled={removingId === contestTeam.id}
+                                        onClick={() => handleRemove(contestTeam)}
+                                        aria-label="Remove team"
+                                        title="Remove team"
+                                    >
+                                        <X size={14} />
+                                    </button>
+                                )}
                             </div>
                         </div>
                     </li>

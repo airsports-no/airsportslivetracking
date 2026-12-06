@@ -4,9 +4,7 @@ export interface AccessStatus {
     source_type: string;
     source_id: number | null;
     contestant_limit: number | null;
-    task_limit: number | null;
     contestants_used: number;
-    tasks_used: number;
     enforcement_mode: string;
     token_grant_id?: number | null;
     token_type_id?: number | null;
@@ -35,6 +33,8 @@ export interface Contest {
     latitude: number | null;
     longitude: number | null;
     is_editor: boolean;
+    /** The "manage & delete" level, which removing a registered team needs. */
+    can_delete?: boolean;
     organizing_club?: number | null;
     summary_score_sorting_direction: string;
     autosum_scores: boolean;

@@ -612,6 +612,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "display.tasks.check_smtp_credits_task",
         "schedule": crontab(hour=6, minute=0),
     },
+    # Registers the Traccar devices that could not be registered while Traccar was unreachable (cheap when none)
+    "register_pending_person_devices": {
+        "task": "display.tasks.register_pending_person_devices",
+        "schedule": 300.0,
+    },
     # Push notifications to the mobile apps (no-ops unless PUSH_NOTIFICATIONS_ENABLED)
     "send_pilot_push_notifications": {
         "task": "display.tasks.send_pilot_push_notifications",

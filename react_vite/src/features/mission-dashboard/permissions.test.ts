@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
+import { canDeleteContest, canManageContest, hasCapacityHeadroomForCurrentUsage } from './permissions';
 import type { AccessStatus } from './types';
 
 describe('canManageContest', () => {
@@ -26,6 +26,24 @@ describe('canManageContest', () => {
     });
 });
 
+describe('canDeleteContest', () => {
+    beforeEach(() => {
+        (document as any).configuration = { is_superuser: false };
+    });
+
+    it('is true only for the manage & delete level', () => {
+        expect(canDeleteContest({ can_delete: true })).toBe(true);
+        expect(canDeleteContest({ can_delete: false })).toBe(false);
+        expect(canDeleteContest({})).toBe(false);
+        expect(canDeleteContest(undefined)).toBe(false);
+    });
+
+    it('is true for a superuser', () => {
+        (document as any).configuration = { is_superuser: true };
+        expect(canDeleteContest({ can_delete: false })).toBe(true);
+    });
+});
+
 describe('hasCapacityHeadroomForCurrentUsage', () => {
     const accessStatus = (overrides: Partial<AccessStatus> = {}): AccessStatus => ({
         tier_code: 'free',
@@ -33,9 +51,7 @@ describe('hasCapacityHeadroomForCurrentUsage', () => {
         source_type: 'default',
         source_id: null,
         contestant_limit: 10,
-        task_limit: 5,
         contestants_used: 0,
-        tasks_used: 0,
         enforcement_mode: 'enforce',
         ...overrides,
     });
@@ -45,22 +61,18 @@ describe('hasCapacityHeadroomForCurrentUsage', () => {
         expect(hasCapacityHeadroomForCurrentUsage(undefined)).toBe(false);
     });
 
-    it('returns true when usage is below both limits', () => {
-        expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ contestants_used: 3, tasks_used: 2 }))).toBe(true);
+    it('returns true when usage is below the limit', () => {
+        expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ contestants_used: 3 }))).toBe(true);
     });
 
     it('returns false when contestant usage is at the limit', () => {
         expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ contestants_used: 10 }))).toBe(false);
     });
 
-    it('returns false when task usage is at the limit', () => {
-        expect(hasCapacityHeadroomForCurrentUsage(accessStatus({ tasks_used: 5 }))).toBe(false);
-    });
-
     it('treats a null limit as unlimited headroom', () => {
         expect(
             hasCapacityHeadroomForCurrentUsage(
-                accessStatus({ contestant_limit: null, task_limit: null, contestants_used: 999, tasks_used: 999 })
+                accessStatus({ contestant_limit: null, contestants_used: 999 })
             )
         ).toBe(true);
     });

@@ -3,6 +3,8 @@ import { reverse } from '../../urls';
 import {
     AdminTeamRegistrationPayload,
     ContestTeamListItem,
+    ImportTeamsResult,
+    RegisteredContestTeam,
     NavigationTaskCreatePayload,
     NavigationTaskCreateResponse,
     ScorecardChoice,
@@ -117,7 +119,7 @@ export function extractPictureFile<K extends string>(entity: Record<string, unkn
 export const registerTeam = async (
     contestId: number,
     payload: AdminTeamRegistrationPayload
-): Promise<ContestTeamListItem> => {
+): Promise<RegisteredContestTeam> => {
     const url = reverse('contests-register-team', contestId);
     const pilotPicture = extractPictureFile(payload.pilot, 'picture');
     const copilotPicture = extractPictureFile(payload.copilot, 'picture');
@@ -179,7 +181,7 @@ export const importTeams = async (
     contestId: number,
     sourceContestId: number,
     teamIds?: number[]
-): Promise<ContestTeamListItem[]> => {
+): Promise<ImportTeamsResult> => {
     const url = reverse('contests-import-teams', contestId);
     const response = await fetch(url, {
         method: 'POST',
