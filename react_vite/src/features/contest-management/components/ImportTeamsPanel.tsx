@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useReducer, useState } from 'react';
 import Select from 'react-select';
 import { selectStyles } from '../../../utils/selectStyles';
 import { fetchContests } from '../../mission-dashboard/api';
@@ -6,6 +6,7 @@ import { Contest } from '../../mission-dashboard/types';
 import * as api from '../api';
 import { ImportTeamsResult } from '../types';
 import { importTeamsSummary } from '../importTeamsSummary';
+import { importOutcomeReducer, noOutcome } from '../importPanelOutcome';
 
 interface ImportTeamsPanelProps {
     contestId: number;
@@ -24,26 +25,25 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
     const [sourceContestId, setSourceContestId] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [result, setResult] = useState<ImportTeamsResult | null>(null);
+    const [{ result, error }, dispatch] = useReducer(importOutcomeReducer, noOutcome);
 
     useEffect(() => {
         fetchContests({ excludeTasks: true })
             .then(contests => setCandidates(contests.filter(contest => contest.id !== contestId)))
-            .catch(err => setError((err as Error).message))
+            .catch(err => dispatch({ type: 'failed', error: (err as Error).message }))
             .finally(() => setLoading(false));
     }, [contestId]);
 
     const handleImport = async () => {
         if (!sourceContestId) return;
         setSubmitting(true);
-        setError(null);
+        dispatch({ type: 'started' });
         try {
             const importResult = await api.importTeams(contestId, sourceContestId);
-            setResult(importResult);
+            dispatch({ type: 'succeeded', result: importResult });
             onImported(importResult);
         } catch (err) {
-            setError((err as Error).message);
+            dispatch({ type: 'failed', error: (err as Error).message });
         } finally {
             setSubmitting(false);
         }
@@ -59,7 +59,10 @@ const ImportTeamsPanel: React.FC<ImportTeamsPanelProps> = ({ contestId, onImport
                     <div className="label"><span className="label-text">Source contest</span></div>
                     <Select
                         options={candidates.map(contest => ({ value: contest.id, label: contest.name }))}
-                        onChange={selected => setSourceContestId(selected ? selected.value : null)}
+                        onChange={selected => {
+                            setSourceContestId(selected ? selected.value : null);
+                            dispatch({ type: 'sourceChanged' });
+                        }}
                         placeholder="Choose a contest to copy teams from"
                         classNamePrefix="my-react-select"
                         styles={selectStyles}

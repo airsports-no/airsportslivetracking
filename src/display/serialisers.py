@@ -220,8 +220,8 @@ class PersonSerialiser(CountryFieldMixin, serializers.ModelSerializer):
 
     class Meta:
         model = Person
-        fields = "__all__"
-        # exclude = ("phone",)
+        # traccar_devices_registered is an internal mark: it is not part of any API response
+        exclude = ("traccar_devices_registered",)
 
 
 class OwnPersonSerialiser(PersonSerialiser):
@@ -250,7 +250,7 @@ class PersonSerialiserExcludingTracking(CountryFieldMixin, serializers.ModelSeri
 
     class Meta:
         model = Person
-        exclude = ("app_tracking_id", "simulator_tracking_id")
+        exclude = ("app_tracking_id", "simulator_tracking_id", "traccar_devices_registered")
         # Person.email is unique at the model level, which makes ModelSerializer auto-attach a
         # UniqueValidator to it. This serializer is only ever used nested and unbound (no
         # instance) inside CrewSerialiser, whose create() calls Person.get_or_create() to reuse an

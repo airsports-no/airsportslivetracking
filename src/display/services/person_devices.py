@@ -14,6 +14,7 @@ import logging
 from typing import Iterable
 
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 
 from display.utilities.traccar_factory import get_traccar_instance
@@ -25,6 +26,13 @@ logger = logging.getLogger(__name__)
 PENDING_PEOPLE_PER_RUN = 200
 CONSECUTIVE_FAILURES_BEFORE_GIVING_UP = 3
 TRACKER_DEVICE_KNOWN_SECONDS = 3600
+# A synchronous caller (a request) that failed to register a pending person does not try that person again for this long,
+# so a Traccar outage does not make every profile or current-flight request of a pending pilot wait for a timeout.
+SYNCHRONOUS_RETRY_PAUSE_SECONDS = 60
+PEOPLE_CURSOR_KEY = "traccar-person-devices-cursor"
+TRACKER_CURSOR_KEY = "traccar-tracker-devices-cursor"
+CURSOR_SECONDS = 24 * 3600
+MAX_TRACKER_CANDIDATES = 5000
 
 
 class TraccarDeviceNotRegistered(Exception):
@@ -41,62 +49,136 @@ def _ensure_device(traccar, name: str, identifier: str):
 
 
 def register_person_devices(person, traccar_factory=None) -> None:
-    """Idempotently make the person's app and simulator devices exist in Traccar, with the person's current name. Raises
-    on any failure; use ensure_person_devices where a failure must not propagate. ``traccar_factory`` (default
-    get_traccar_instance) lets the caller supply its own way of getting the client."""
+    """Idempotently make the person's app and simulator devices exist in Traccar, with the name of the ``person`` given.
+    Raises on any failure. This writes whatever it is given: callers that may hold a stale person must go through
+    ensure_person_devices, which re-reads the person under a lock."""
     traccar = (traccar_factory or get_traccar_instance)()
     _ensure_device(traccar, str(person), person.app_tracking_id)
     _ensure_device(traccar, str(person) + " simulator", person.simulator_tracking_id)
+
+
+def is_anonymised(person) -> bool:
+    """The markers display.services.account_deletion._anonymize_person leaves."""
+    email = person.email or ""
+    return email.startswith("internal_") and email.endswith("@airsports.no")
+
+
+OK, REFUSED, UNREACHABLE = "ok", "refused", "unreachable"
+
+
+def _attempt(person, traccar_factory=None) -> str:
+    """
+    Register the devices of the person with this pk, using ONLY the person's current state in the database.
+
+    The person row is read with ``select_for_update`` inside a transaction that stays open across the Traccar calls.
+    Account deletion changes or deletes the same row (``person.delete()`` or the anonymising ``person.save()``), and both
+    need the row lock, so the two cannot interleave:
+      * deletion first (uncommitted): our locking read waits, then sees the committed state, a deleted row (skipped) or an
+        anonymised one (skipped, nothing personal is sent to Traccar);
+      * us first: deletion waits for our commit (at most the Traccar timeout), then renames the devices itself in the
+        Person pre_save signal;
+      * the person was loaded long ago by the caller and the account was deleted in between: the stale instance is never
+        used for names, only its pk.
+    A rename of the person by someone else is handled the same way: we write the name that is current in the database.
+    """
+    with transaction.atomic():
+        fresh = type(person).objects.select_for_update().filter(pk=person.pk).first()
+        if fresh is None:
+            return OK  # deleted meanwhile: nothing to register
+        if is_anonymised(fresh) or fresh.is_test_flight_person or not fresh.app_tracking_id:
+            if not fresh.traccar_devices_registered:
+                type(person).objects.filter(pk=fresh.pk).update(traccar_devices_registered=True)
+            return OK
+        try:
+            register_person_devices(fresh, traccar_factory)
+        except TraccarDeviceNotRegistered:
+            logger.warning(f"Traccar refused the devices of {fresh}", exc_info=True)
+            return REFUSED
+        except Exception:
+            logger.warning(f"Could not register the Traccar devices of {fresh}", exc_info=True)
+            return UNREACHABLE
+        if not fresh.traccar_devices_registered:
+            # A queryset update: no Person signals, and nothing else of the row is touched.
+            type(person).objects.filter(pk=fresh.pk).update(traccar_devices_registered=True)
+    person.traccar_devices_registered = True
+    return OK
 
 
 def ensure_person_devices(person, traccar_factory=None) -> bool:
     """
     Register the person's devices and mark the person as done. Returns whether the devices are registered; on any
     failure (connection error, timeout, 401/403, 5xx) logs a warning, leaves the mark as it was and returns False. Never
-    raises. A person that never gets devices (a test-flight person) is left alone.
+    raises. A person that never gets devices (a test-flight person) is left alone. Always acts on the person's current
+    state in the database, see _attempt.
     """
     if person.is_test_flight_person or not person.app_tracking_id:
         return True
-    try:
-        register_person_devices(person, traccar_factory)
-    except Exception:
-        logger.warning(f"Could not register the Traccar devices of {person}", exc_info=True)
-        return False
-    if not person.traccar_devices_registered:
-        # A queryset update: no Person signals, and nothing else of the row is touched.
-        type(person).objects.filter(pk=person.pk).update(traccar_devices_registered=True)
-        person.traccar_devices_registered = True
-    return True
+    return _attempt(person, traccar_factory) == OK
 
 
 def ensure_pending_person_devices(people: Iterable, traccar_factory=None) -> None:
-    """For each person whose mark is False (one attribute read for everybody else), try to make it right."""
+    """
+    For the synchronous callers (the contestant save, the app's profile and current-flight requests): for each person
+    whose mark is False (one attribute read for everybody else) make one attempt, which waits for Traccar for at most the
+    facade's timeout. A failed attempt is remembered for SYNCHRONOUS_RETRY_PAUSE_SECONDS per person, so while Traccar is
+    down a pending person's requests do not each wait for a timeout; the periodic job (register_pending_people) is not
+    held back by this.
+    """
     for person in people:
-        if person is not None and not person.traccar_devices_registered:
-            ensure_person_devices(person, traccar_factory)
+        if person is None or person.traccar_devices_registered:
+            continue
+        key = f"traccar-person-devices-failed:{person.pk}"
+        if cache.get(key):
+            continue
+        if not ensure_person_devices(person, traccar_factory):
+            cache.set(key, True, SYNCHRONOUS_RETRY_PAUSE_SECONDS)
+
+
+def _rotated(items: list, cursor):
+    """The items after the cursor first, then those up to and including it (wrapping around)."""
+    if cursor is None:
+        return items
+    return [item for item in items if item > cursor] + [item for item in items if item <= cursor]
 
 
 def register_pending_people(limit: int = PENDING_PEOPLE_PER_RUN) -> tuple[int, int]:
-    """Register the devices of the people marked False, at most ``limit``, oldest first. Returns (registered, failed).
-    Cheap when there are none (one indexed query). Logs one warning summarising the failures."""
+    """
+    Register the devices of the people marked False, at most ``limit`` attempts per run. Returns (registered, failed).
+    Cheap when there are none (one indexed query). The run starts after the person the previous run ended on and wraps
+    around, so people that keep failing cannot starve those behind them. A refusal for one person (Traccar answered, but
+    not for this device) goes on to the next person; CONSECUTIVE_FAILURES_BEFORE_GIVING_UP failures of the "unreachable"
+    kind in a row end the run (Traccar is most likely down, and every attempt can cost a full timeout).
+    """
     from display.models import Person
 
-    registered = failed = consecutive_failures = 0
-    for person in Person.objects.filter(traccar_devices_registered=False).order_by("pk")[:limit]:
-        if ensure_person_devices(person):
+    pending = list(Person.objects.filter(traccar_devices_registered=False).order_by("pk").values_list("pk", flat=True))
+    if not pending:
+        return 0, 0
+    registered = failed = consecutive_failures = attempts = 0
+    last = None
+    for pk in _rotated(pending, cache.get(PEOPLE_CURSOR_KEY)):
+        if attempts >= limit:
+            break
+        person = Person.objects.filter(pk=pk).first()
+        if person is None:
+            continue
+        attempts += 1
+        last = pk
+        result = _attempt(person)
+        if result == OK:
             registered += 1
             consecutive_failures = 0
-        else:
-            failed += 1
-            consecutive_failures += 1
-            if consecutive_failures >= CONSECUTIVE_FAILURES_BEFORE_GIVING_UP:
-                break
+            continue
+        failed += 1
+        consecutive_failures = consecutive_failures + 1 if result == UNREACHABLE else 0
+        if consecutive_failures >= CONSECUTIVE_FAILURES_BEFORE_GIVING_UP:
+            break
+    if last is not None:
+        cache.set(PEOPLE_CURSOR_KEY, last, CURSOR_SECONDS)
     if failed:
         logger.warning(
-            f"Traccar devices: registered {registered} people, {failed} could not be registered and stay pending "
-            f"(stopped after {consecutive_failures} failures in a row)"
-            if consecutive_failures >= CONSECUTIVE_FAILURES_BEFORE_GIVING_UP
-            else f"Traccar devices: registered {registered} people, {failed} could not be registered and stay pending"
+            f"Traccar devices: registered {registered} people, {failed} could not be registered and stay pending"
+            + (f" (stopped after {consecutive_failures} unreachable in a row)" if consecutive_failures else "")
         )
     return registered, failed
 
@@ -123,17 +205,19 @@ def ensure_tracker_device(device_id: str, traccar_factory=None, remember: bool =
 
 
 def ensure_upcoming_tracker_devices(limit: int = PENDING_PEOPLE_PER_RUN) -> tuple[int, int]:
-    """Retry the hardware-tracker devices of the flights that are running or start within a day: the ones whose
-    registration failed when the contestant was saved have no mark of their own, and this is idempotent and cheap for the
-    ones that are fine (a remembered success). Returns (ok, failed)."""
+    """
+    Ensure the hardware-tracker devices of the flights that are running or start within a day. Devices whose success is
+    remembered (an hour) are skipped without counting against ``limit``, which bounds the attempts per run, and the run
+    starts after the device the previous run ended on, so every eligible device gets an attempt within a bounded number
+    of runs however many are already registered. Returns (ok, failed).
+    """
     import datetime
 
-    from display.models import Contestant
-    from display.models import TRACKING_DEVICE
+    from display.models import TRACKING_DEVICE, Contestant
     from display.utilities.tracking_definitions import TrackingService
 
     now = timezone.now()
-    device_ids = list(
+    device_ids = sorted(
         Contestant.objects.filter(
             tracking_service=TrackingService.TRACCAR,
             tracking_device=TRACKING_DEVICE,
@@ -143,10 +227,17 @@ def ensure_upcoming_tracker_devices(limit: int = PENDING_PEOPLE_PER_RUN) -> tupl
         )
         .exclude(tracker_device_id="")
         .values_list("tracker_device_id", flat=True)
-        .distinct()[:limit]
+        .distinct()[:MAX_TRACKER_CANDIDATES]
     )
-    ok = failed = consecutive_failures = 0
-    for device_id in device_ids:
+    ok = failed = consecutive_failures = attempts = 0
+    last = None
+    for device_id in _rotated(device_ids, cache.get(TRACKER_CURSOR_KEY)):
+        if cache.get(f"traccar-tracker-device-known:{device_id}"):
+            continue
+        if attempts >= limit:
+            break
+        attempts += 1
+        last = device_id
         if ensure_tracker_device(device_id, remember=True):
             ok += 1
             consecutive_failures = 0
@@ -155,6 +246,8 @@ def ensure_upcoming_tracker_devices(limit: int = PENDING_PEOPLE_PER_RUN) -> tupl
             consecutive_failures += 1
             if consecutive_failures >= CONSECUTIVE_FAILURES_BEFORE_GIVING_UP:
                 break
+    if last is not None:
+        cache.set(TRACKER_CURSOR_KEY, last, CURSOR_SECONDS)
     if failed:
         logger.warning(
             f"Traccar tracker devices: {ok} registered, {failed} could not be registered and will be retried"

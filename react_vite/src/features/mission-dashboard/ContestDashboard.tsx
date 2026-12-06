@@ -384,8 +384,6 @@ const ContestDashboard = () => {
                         editingContestTeam={editingContestTeam === 'new' ? undefined : editingContestTeam}
                         onCancel={() => setEditingContestTeam(null)}
                         onSaved={async savedTeam => {
-                            // Non-blocking: the team is registered, only the tracking set-up is pending.
-                            if (savedTeam.tracking_notice) setToastMessage([savedTeam.tracking_notice]);
                             // A full reload, not an optimistic local merge: an edit doesn't just
                             // replace the edited row's own ContestTeam (new id, old one deleted -
                             // see Contest.replace_team) - if the edited pilot/aeroplane/club
@@ -398,6 +396,10 @@ const ContestDashboard = () => {
                             // it reads from is actually fresh.
                             await refreshTeams();
                             setEditingContestTeam(null);
+                            // Non-blocking: the team is registered, only the tracking set-up is pending. Shown once the
+                            // dialog is closed and the list is fresh, so it is neither hidden behind the dialog nor
+                            // expired (5 s) while the list was reloading.
+                            if (savedTeam.tracking_notice) setToastMessage([savedTeam.tracking_notice]);
                             // The organizer may have just registered themselves (as pilot or
                             // copilot) via this admin flow - without this, the visitor-facing
                             // Register team button (driven by myContestTeams) would keep showing
