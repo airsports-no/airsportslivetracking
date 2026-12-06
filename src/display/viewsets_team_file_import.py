@@ -3,6 +3,8 @@ Import the teams of a contest from a CSV file (check, then import). See
 display.services.team_file_import for the rules; this only adds the endpoints to ContestViewSet.
 """
 
+import hashlib
+
 from django.http import HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -17,6 +19,13 @@ from display.services import team_file_import
 
 _FILE_REQUEST = inline_serializer(
     "TeamsFileUpload", fields={"file": serializers.FileField(help_text="The CSV file (UTF-8), at most 1 MB.")}
+)
+_IMPORT_REQUEST = inline_serializer(
+    "TeamsFileImportUpload",
+    fields={
+        "file": serializers.FileField(help_text="The same CSV file that was checked."),
+        "fingerprint": serializers.CharField(help_text="The fingerprint returned by the check of this file."),
+    },
 )
 _ROW = inline_serializer(
     "TeamsFileRow",
@@ -49,6 +58,9 @@ _RESPONSE = inline_serializer(
         "summary": _SUMMARY,
         "file_notices": serializers.ListField(child=serializers.CharField()),
         "rows": _ROW,
+        "fingerprint": serializers.CharField(
+            help_text="SHA-256 of the checked file; send it as the 'fingerprint' field when importing."
+        ),
     },
 )
 
@@ -62,14 +74,16 @@ class ContestTeamsFileImportMixin:
             raise drf_exceptions.ValidationError(
                 {"file": f"The file is larger than {team_file_import.MAX_FILE_BYTES // 1024 // 1024} MB."}
             )
+        content = upload.read(team_file_import.MAX_FILE_BYTES + 1)
         try:
-            return team_file_import.parse_team_file(upload.name, upload.read(team_file_import.MAX_FILE_BYTES + 1))
+            return team_file_import.parse_team_file(upload.name, content), hashlib.sha256(content).hexdigest()
         except team_file_import.TeamFileError as exc:
             raise drf_exceptions.ValidationError({"file": str(exc)})
 
     @staticmethod
-    def _payload(parsed, results):
+    def _payload(parsed, results, fingerprint):
         return {
+            "fingerprint": fingerprint,
             "summary": team_file_import.summarise(results),
             "file_notices": parsed.notices,
             "rows": [result.as_dict() for result in results],
@@ -91,16 +105,16 @@ class ContestTeamsFileImportMixin:
     )
     def check_teams_file(self, request, *args, **kwargs):
         contest = self.get_object()
-        parsed = self._parse_upload(request)
-        return Response(self._payload(parsed, team_file_import.check_rows(contest, parsed)))
+        parsed, fingerprint = self._parse_upload(request)
+        return Response(self._payload(parsed, team_file_import.check_rows(contest, parsed), fingerprint))
 
     @extend_schema(
-        request={"multipart/form-data": _FILE_REQUEST},
-        responses={200: _RESPONSE},
+        request={"multipart/form-data": _IMPORT_REQUEST},
+        responses={200: _RESPONSE, 409: OpenApiTypes.OBJECT},
         description=(
             "Imports the teams of a CSV file. The file is read and validated again here (nothing from an "
             "earlier check is trusted); every ready row becomes a team in its own transaction, the other rows "
-            "are skipped and listed with their reason. Fails with 400 when no row is ready."
+            "are skipped and listed with their reason. Fails with 400 when no row is ready and with 409 when the file is not the one that was checked (fingerprint)."
         ),
     )
     @action(
@@ -111,15 +125,25 @@ class ContestTeamsFileImportMixin:
     )
     def import_teams_file(self, request, *args, **kwargs):
         contest = self.get_object()
-        parsed = self._parse_upload(request)
+        parsed, fingerprint = self._parse_upload(request)
+        expected = str(request.data.get("fingerprint", "")).strip().lower()
+        if not expected:
+            raise drf_exceptions.ValidationError(
+                {"fingerprint": "The fingerprint of the checked file is missing. Check the file again."}
+            )
+        if expected != fingerprint:
+            return Response(
+                {"file": "This is not the file that was checked. Check the file again before importing."},
+                status=status.HTTP_409_CONFLICT,
+            )
         checked = team_file_import.check_rows(contest, parsed)
         if not any(result.status == "ready" for result in checked):
             return Response(
                 {"file": "No row in the file is ready to import. Run the check and fix the rows listed."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        results = team_file_import.import_rows(contest, parsed)
-        return Response(self._payload(parsed, results))
+        results = team_file_import.import_rows(contest, checked)
+        return Response(self._payload(parsed, results, fingerprint))
 
     @extend_schema(request=None, responses={(200, "text/csv"): OpenApiTypes.BINARY})
     @action(

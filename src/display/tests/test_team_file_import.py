@@ -208,6 +208,12 @@ class ValidatorTests(TestCase):
         self.assertEqual(result.data["tracking_data"]["tracker_device_id"], "")
         self.assertTrue(any("ignored" in notice for notice in result.notices))
 
+    def test_copilot_app_needs_a_copilot(self):
+        self.assert_error(good_row(1, tracking_device="copilot_app"), "no co-pilot")
+        full = dict(copilot_first_name="Cleo", copilot_last_name="Coe", copilot_email="cleo@example.org")
+        self.assertEqual(self.only(good_row(1, tracking_device="copilot_app", **full)).status, "ready")
+        self.assertEqual(self.only(good_row(1, tracking_device="either_app")).status, "ready")
+
     def test_copilot_all_or_none_and_not_the_pilot(self):
         self.assert_error(good_row(1, copilot_first_name="Cleo"), "all three")
         self.assert_error(
@@ -296,12 +302,17 @@ class EndpointTests(TestCase):
         self.outsider = User.objects.create_user(email="ep-outsider@example.org", password="x")
         self.base = f"/api/v1/contests/{self.contest.pk}"
 
-    def post(self, user, action, content, name="teams.csv"):
+    def post(self, user, action, content, name="teams.csv", fingerprint=None):
+        import hashlib
+
         client = APIClient()
         if user is not None:
             client.force_authenticate(user)
         upload = SimpleUploadedFile(name, content, content_type="text/csv")
-        return client.post(f"{self.base}/{action}/", {"file": upload}, format="multipart")
+        data = {"file": upload}
+        if action == "import_teams_file":
+            data["fingerprint"] = fingerprint if fingerprint is not None else hashlib.sha256(content).hexdigest()
+        return client.post(f"{self.base}/{action}/", data, format="multipart")
 
     def counts(self):
         return tuple(model.objects.count() for model in (Person, Aeroplane, Club, Crew, Team, ContestTeam))
@@ -385,6 +396,33 @@ class EndpointTests(TestCase):
         response = self.post(self.owner, "import_teams_file", csv_bytes(good_row(1, airspeed="x")))
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.counts(), before)
+
+    def test_check_returns_a_fingerprint_and_import_requires_the_same_file(self):
+        import hashlib
+
+        content = csv_bytes(good_row(1))
+        digest = hashlib.sha256(content).hexdigest()
+        self.assertEqual(self.post(self.owner, "check_teams_file", content).json()["fingerprint"], digest)
+        before = self.counts()
+        other = self.post(self.owner, "import_teams_file", csv_bytes(good_row(2)), fingerprint=digest)
+        self.assertEqual(other.status_code, 409)
+        self.assertIn("not the file that was checked", other.json()["file"])
+        self.assertEqual(self.post(self.owner, "import_teams_file", content, fingerprint="").status_code, 400)
+        self.assertEqual(self.counts(), before)
+        self.assertEqual(self.post(self.owner, "import_teams_file", content, fingerprint=digest).status_code, 200)
+
+    def test_readiness_is_evaluated_once_for_the_import(self):
+        content = csv_bytes(good_row(1))
+        real = tfi.check_rows
+        calls = []
+
+        def counting(*args, **kwargs):
+            calls.append(1)
+            return real(*args, **kwargs)
+
+        with mock.patch("display.services.team_file_import.check_rows", side_effect=counting):
+            self.assertEqual(self.post(self.owner, "import_teams_file", content).status_code, 200)
+        self.assertEqual(len(calls), 1)
 
     def test_reimport_duplicates_nothing(self):
         content = csv_bytes(good_row(1), good_row(2))

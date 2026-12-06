@@ -346,7 +346,8 @@ def _validate_fields(raw: dict, result: RowResult) -> None:
             result.notices.append("Tracker device id is ignored because the tracking device is not 'device'.")
         device_id = ""
         if tracking_device == TRACKING_COPILOT and copilot is None:
-            result.notices.append("The tracking device is the co-pilot's app, but the row has no co-pilot.")
+            # ContestTeam.clean() refuses this at import
+            errors.append("The tracking device is the co-pilot's app (copilot_app), but the row has no co-pilot.")
 
     if errors:
         return
@@ -505,9 +506,8 @@ def _import_one(contest: Contest, data: dict) -> None:
         )
 
 
-def import_rows(contest: Contest, parsed: ParsedFile) -> list[RowResult]:
-    """Re-validate the file and register every ready row, each team in its own transaction."""
-    results = check_rows(contest, parsed)
+def import_rows(contest: Contest, results: list[RowResult]) -> list[RowResult]:
+    """Register every ready row of one check_rows() evaluation, each team in its own transaction."""
     for result in results:
         if result.status != "ready":
             continue
