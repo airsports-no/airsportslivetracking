@@ -15,6 +15,7 @@ that says what a pilot, an organiser or an admin gets.
 
 ### 2026-12-06
 #### Backend
+- **The website sign-up (also in an app's web view) answers the same whether or not the address already has an account (no API change, no app release needed):** the confirmation page now says "If this address can be used, we have sent a message to it", and an address that already has an account is sent a short message (sign in, reset password, or a new verification link) instead of the page saying so; the apps sign up through Firebase directly and are unaffected.
 - **A person added by an organiser is created even when Traccar is down (no app release needed):** the person's Traccar devices are then registered later: by a periodic job (every 5 minutes), when a flight is given to the person, and when the app asks for its profile (`retrieve_profile`) or current flight (`get_current_app_navigation_task`, `get_current_sim_navigation_task`). For a pilot still waiting for registration these requests make one synchronous attempt that can take as long as the Traccar timeout; after a failed attempt no further synchronous attempt is made for that pilot for 60 seconds, so during a long outage at most one request a minute per pilot is slowed. Responses are unchanged: the internal `traccar_devices_registered` mark on `Person` (a migration) is excluded from the profile and team serialisers.
 
 ### 2026-12-05

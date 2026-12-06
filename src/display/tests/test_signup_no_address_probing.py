@@ -1,0 +1,157 @@
+"""
+The signup page answers a valid submission the same whether or not the address has an account, so it cannot be used to
+find out who is registered. An address that already has an account is sent a message instead (see
+display/services/signup_notices.py), at most once a day.
+"""
+
+import logging
+import time
+from unittest.mock import MagicMock, patch
+
+from django.core import mail, signing
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from firebase_admin import auth
+
+from display.services import signup_notices
+from display.utilities import signup_protection
+
+LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-probing-tests"}}
+
+
+@override_settings(CACHES=LOCMEM)
+class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.url = reverse("signup")
+        mail.outbox = []
+
+    def data(self, **overrides):
+        data = {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane.doe@example.com",
+            "country": "NO",
+            "password": "longenough",
+            "password_confirm": "longenough",
+            "form_started": signing.dumps(int(time.time()) - 30, salt=signup_protection.SALT),
+            "website": "",
+        }
+        data.update(overrides)
+        return data
+
+    def post(self, data, exists=False, verified=True, ip="203.0.113.7"):
+        """Posts the form; with exists=True Firebase says the address is taken. Returns response, create_user, delay."""
+        response_ok = MagicMock()
+        response_ok.json.return_value = {"idToken": "token"}
+        create_user = MagicMock()
+        if exists:
+            create_user.side_effect = auth.EmailAlreadyExistsError("EMAIL_EXISTS", None, None)
+        existing = MagicMock(email_verified=verified)
+        with (
+            patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
+            patch("firebase_admin.auth.create_user", create_user),
+            patch("firebase_admin.auth.get_user_by_email", return_value=existing),
+            patch("requests.post", return_value=response_ok),
+            patch("display.tasks.send_signup_notice_email_task.delay") as delay,
+        ):
+            response = self.client.post(self.url, data, REMOTE_ADDR=ip)
+        return response, create_user, delay
+
+    def test_a_new_and_a_registered_address_get_the_same_answer(self):
+        new, _, new_delay = self.post(self.data())
+        taken, _, taken_delay = self.post(self.data(), exists=True)
+        self.assertEqual(new.status_code, taken.status_code)
+        self.assertEqual(new.get("Location"), taken.get("Location"))
+        self.assertEqual(new.content, taken.content)
+        self.assertTemplateUsed(taken, "registration/signup_success.html")
+        self.assertNotContains(taken, "already exists")
+        new_delay.assert_not_called()
+        taken_delay.assert_called_once()
+
+    def test_the_unverified_account_gets_the_same_answer_too(self):
+        new, _, _ = self.post(self.data())
+        taken, _, _ = self.post(self.data(), exists=True, verified=False)
+        self.assertEqual((new.status_code, new.content), (taken.status_code, taken.content))
+
+    def test_a_verified_address_is_told_it_has_an_account_and_gets_no_new_one(self):
+        from display.tasks import send_signup_notice_email_task
+
+        _, create_user, delay = self.post(self.data(), exists=True, verified=True)
+        create_user.assert_called_once()
+        email, kind, login_url, reset_url = delay.call_args.args
+        self.assertEqual((email, kind), ("jane.doe@example.com", "account_exists"))
+        send_signup_notice_email_task(*delay.call_args.args)
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertEqual(message.to, ["jane.doe@example.com"])
+        self.assertIn("already have an account", message.body)
+        self.assertIn(login_url, message.alternatives[0][0])
+        self.assertIn(reset_url, message.alternatives[0][0])
+        self.assertTrue(login_url.startswith("http"))
+
+    def test_an_unverified_address_gets_a_verification_link_again(self):
+        from display.tasks import send_signup_notice_email_task
+
+        _, _, delay = self.post(self.data(), exists=True, verified=False)
+        self.assertEqual(delay.call_args.args[1], "verify_again")
+        with (
+            patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
+            patch("firebase_admin.auth.generate_email_verification_link", return_value="https://verify.example/abc"),
+        ):
+            send_signup_notice_email_task(*delay.call_args.args)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("https://verify.example/abc", mail.outbox[0].alternatives[0][0])
+
+    def test_a_failing_mail_does_not_raise(self):
+        from display.tasks import send_signup_notice_email_task
+
+        with patch("display.services.signup_notices.send_mail", side_effect=OSError("smtp down")):
+            send_signup_notice_email_task("jane.doe@example.com", "account_exists", "http://x/login", "http://x/reset")
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_a_second_attempt_within_a_day_sends_nothing_more_with_the_same_answer(self):
+        first, _, first_delay = self.post(self.data(), exists=True)
+        second, _, second_delay = self.post(self.data(email="Jane.Doe@Example.com"), exists=True)
+        first_delay.assert_called_once()
+        second_delay.assert_not_called()
+        self.assertEqual(first.status_code, second.status_code)
+
+    def test_the_notice_counts_against_the_rate_limit_like_a_signup(self):
+        for _ in range(5):
+            self.post(self.data(), exists=True, ip="203.0.113.98")
+        response, create_user, delay = self.post(self.data(), exists=True, ip="203.0.113.98")
+        create_user.assert_not_called()
+        delay.assert_not_called()
+        self.assertContains(response, "Too many sign-ups")
+
+    def test_no_address_is_part_of_a_cache_key(self):
+        self.post(self.data(), exists=True)
+        keys = list(cache._cache.keys())
+        self.assertTrue(any("signup-notice:" in key for key in keys))
+        self.assertFalse(any("jane" in key.lower() or "example.com" in key for key in keys))
+        self.assertEqual(
+            signup_notices.notice_cache_key("Jane.Doe@example.com"), signup_notices.notice_cache_key("jane.doe@example.com")
+        )
+
+    def test_the_address_is_not_logged_at_info_level(self):
+        with self.assertLogs("display", level="INFO") as logs:
+            logging.getLogger("display.views").info("marker")
+            self.post(self.data(), exists=True)
+            self.post(self.data(email="other.person@example.com"))
+        self.assertFalse(any("example.com" in line for line in logs.output))
+
+    def test_the_bot_checks_and_form_errors_are_unchanged(self):
+        response, create_user, delay = self.post(self.data(website="x"), exists=True)
+        create_user.assert_not_called()
+        delay.assert_not_called()
+        self.assertTemplateUsed(response, "registration/signup_success.html")
+        response, create_user, delay = self.post(self.data(form_started=signup_protection.new_form_token()), exists=True)
+        create_user.assert_not_called()
+        self.assertContains(response, "That was quick")
+        response, _, _ = self.post(self.data(password_confirm="different"), exists=True)
+        self.assertContains(response, "Passwords do not match")
+        response, _, _ = self.post(self.data(email="not-an-address"), exists=True)
+        self.assertTemplateUsed(response, "registration/signup.html")
+        delay.assert_not_called()

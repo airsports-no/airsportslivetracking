@@ -495,6 +495,25 @@ def send_squadron_invitation_email_task(invitation_pk: int):
 
 
 @app.task
+def send_signup_notice_email_task(email: str, kind: str, login_url: str, reset_url: str):
+    """The mail for somebody who signed up with an address that already has an account (see signup_notices)."""
+    from display.services.signup_notices import VERIFY_AGAIN, send_signup_notice
+
+    try:
+        verify_url = ""
+        if kind == VERIFY_AGAIN:
+            from firebase_admin import auth
+            from display.auth_backends import FirebaseMigrationBackend
+
+            FirebaseMigrationBackend()._initialize_firebase()
+            verify_url = auth.generate_email_verification_link(email)
+        send_signup_notice(email, kind, login_url, reset_url, verify_url)
+    except Exception:
+        # No address in the log: the person is not told whether this worked either
+        logger.exception("Failed sending a signup notice e-mail")
+
+
+@app.task
 def send_manager_notification_task(contestant_pk: int, kind: str):
     from display.services.manager_notifications import send_manager_notification
 

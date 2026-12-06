@@ -1423,6 +1423,35 @@ def firebase_password_reset(request):
     return render(request, "registration/password_reset_form.html", {"form": form})
 
 
+def _tell_existing_address(request, email: str) -> None:
+    """
+    Somebody signed up with an address that already has an account. The page they see is the same as for a new
+    address; the address itself is sent a short message (a new verification link when the account is unverified),
+    at most once a day. Nothing here may change what the person at the form sees, and the address is not logged.
+    """
+    from firebase_admin import auth
+    from display.services.signup_notices import ACCOUNT_EXISTS, VERIFY_AGAIN, claim_notice
+    from display.tasks import send_signup_notice_email_task
+
+    try:
+        kind = ACCOUNT_EXISTS
+        try:
+            if not auth.get_user_by_email(email).email_verified:
+                kind = VERIFY_AGAIN
+        except Exception:
+            logger.warning("[SignUp] Could not look up an existing account, sending the account notice")
+        if not claim_notice(email):
+            return
+        send_signup_notice_email_task.delay(
+            email,
+            kind,
+            request.build_absolute_uri(reverse("login")),
+            request.build_absolute_uri(reverse("password_reset")),
+        )
+    except Exception:
+        logger.exception("[SignUp] Could not queue the notice for an existing account")
+
+
 @allow_auth_popups
 def signup(request):
     """
@@ -1453,21 +1482,21 @@ def signup(request):
             ip = client_ip(request)
             if form.cleaned_data.get("website"):
                 # Filled in only by something that fills in every field: told it worked, and nothing is done.
-                logger.warning(f"[SignUp] Honeypot filled in from {ip}, signup for {email} ignored")
+                logger.warning(f"[SignUp] Honeypot filled in from {ip}, signup ignored")
                 return render(request, "registration/signup_success.html", {"email": email, "next": next_url})
             problem = token_problem(form.cleaned_data.get("form_started"))
             if problem == "too_fast":
-                logger.warning(f"[SignUp] Submitted too fast from {ip} for {email}")
+                logger.warning(f"[SignUp] Submitted too fast from {ip}")
                 form.add_error(None, "That was quick. Please check the details and press Sign Up again.")
             elif problem:
-                logger.warning(f"[SignUp] Form token {problem} from {ip} for {email}")
+                logger.warning(f"[SignUp] Form token {problem} from {ip}")
                 data = request.POST.copy()
                 data["form_started"] = new_form_token()
                 form = SignUpForm(data)
                 form.is_valid()
                 form.add_error(None, "The form had expired. Please press Sign Up again.")
             elif over_limit(ip):
-                logger.warning(f"[SignUp] Too many signups from {ip}, {email} refused")
+                logger.warning(f"[SignUp] Too many signups from {ip}, refused")
                 form.add_error(None, "Too many sign-ups from your network. Please try again later.")
             if form.errors:
                 return render(request, "registration/signup.html", {"form": form, "next": next_url, **social_login_context()})
@@ -1483,7 +1512,7 @@ def signup(request):
                     password=password,
                     display_name=f"{first_name} {last_name}".strip()
                 )
-                logger.info(f"[SignUp] Created Firebase user for {email}")
+                logger.debug("[SignUp] Created Firebase user")
 
                 # 3. Trigger Email Verification
                 # We need an idToken to trigger the verification email via REST API.
@@ -1507,9 +1536,9 @@ def signup(request):
                     }
                     verify_response = requests.post(verify_url, json=verify_payload, timeout=5)
                     verify_response.raise_for_status()
-                    logger.info(f"[SignUp] Verification email triggered for {email}")
+                    logger.debug("[SignUp] Verification email triggered")
                 else:
-                    logger.error(f"[SignUp] Failed to obtain idToken for {email} after creation.")
+                    logger.error("[SignUp] Failed to obtain idToken after creation.")
                     messages.error(request, "User created but verification email could not be sent. Please use 'Forgot Password' to verify your account.")
                     return redirect("login")
 
@@ -1521,13 +1550,13 @@ def signup(request):
                 return render(request, "registration/signup_success.html", {"email": email, "next": next_url})
 
             except Exception as e:
-                # Handle cases like Email already exists in Firebase
-                error_message = str(e)
-                if "EMAIL_EXISTS" in error_message or "already exists" in error_message.lower():
-                    messages.error(request, "An account with this email already exists.")
-                else:
-                    logger.error(f"[SignUp] Unexpected error during signup for {email}: {e}")
-                    messages.error(request, "An error occurred during signup. Please try again later.")
+                if isinstance(e, auth.EmailAlreadyExistsError) or "EMAIL_EXISTS" in str(e):
+                    # Answered exactly as a new account is, so the page cannot be used to find out whether an address
+                    # is registered: the address itself is told, once a day.
+                    _tell_existing_address(request, email)
+                    return render(request, "registration/signup_success.html", {"email": email, "next": next_url})
+                logger.error(f"[SignUp] Unexpected error during signup: {type(e).__name__}")
+                messages.error(request, "An error occurred during signup. Please try again later.")
     else:
         form = SignUpForm(initial={"form_started": new_form_token()})
 
