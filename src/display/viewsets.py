@@ -202,6 +202,7 @@ from display.services.capacity_enforcement import (
 )
 from display.services.contest_visibility import visible_contests, visible_navigation_tasks_q
 from display.viewsets_squadrons import ContestSquadronsMixin
+from display.viewsets_team_file_import import ContestTeamsFileImportMixin
 from display.services.series import assert_contest_can_be_private
 from display.services.contest_permissions import (
     list_contest_permission_grants,
@@ -1152,7 +1153,7 @@ TRACKING_SERVICE_UNREACHABLE_NOTICE = (
 )
 
 
-class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, ModelViewSet):
+class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, ContestTeamsFileImportMixin, ModelViewSet):
     """
     A contest is a high level wrapper for multiple tasks. It provides a lightweight view of a contest and is used by
     the front end to display the contest list.
