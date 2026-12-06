@@ -2783,6 +2783,8 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
     route = RouteSerialiser()
     time_zone = TimeZoneSerializerField(source="contest.time_zone", read_only=True)
     contest = serializers.PrimaryKeyRelatedField(read_only=True)
+    # The scheduling page prints it in the heading of the start list; nothing else in the payload changed
+    contest_name = serializers.CharField(source="contest.name", read_only=True)
     score_sorting_direction = serializers.ReadOnlyField()
     user_has_change_permission = SerializerMethodField("get_user_has_change_permission")
     flown_contestants_count = serializers.SerializerMethodField()

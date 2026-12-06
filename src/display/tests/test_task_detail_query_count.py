@@ -119,6 +119,12 @@ class TestQueryCount(QueryBase):
 
 
 class TestSameAnswer(QueryBase):
+    def test_the_detail_names_the_contest_for_the_start_list(self, *_args):
+        self.add_flights(1)
+        data, _, _ = self.fetch()
+        self.assertEqual("Safety Contest", data["contest_name"])
+        self.assertTrue(data["user_has_change_permission"])
+
     def test_the_bulk_answer_equals_what_each_flight_works_out_for_itself(self, *_args):
         self.add_flights(4)
         flights = list(Contestant.objects.filter(navigation_task=self.navigation_task).order_by("pk"))
