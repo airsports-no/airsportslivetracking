@@ -82,6 +82,11 @@ def _compile_contestant_configuration(contestant: Contestant, declaration_input,
         # DB's fresh config against that stale declaration_payload, then "wins" and overwrites
         # the just-persisted declaration back to the stale value on disk.
         contestant.contestanttaskconfiguration = config
+    else:
+        # Nothing to compile (a task without a subtype, no declaration), but the post_save signal has read the
+        # configuration on its way to the websocket broadcast and cached what was there before this save: forget it, so
+        # what is serialised next is read again and is what the next request reads.
+        contestant._state.fields_cache.pop("contestanttaskconfiguration", None)
 
 
 def create_contestant_with_related_state(navigation_task, validated_data: dict, gate_times: dict | None = None, declaration_input=None) -> Contestant:
