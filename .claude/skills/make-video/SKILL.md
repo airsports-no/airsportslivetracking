@@ -216,6 +216,11 @@ A task keeps the route it was made with, and Reload route is refused once it has
 of route changes. On the live map, click a pilot's log line to jump to that moment, zoom once, then press Play. Do not
 say a line about a PDF page over the whole page: zoom to the part first, or the caption covers it.
 
+The tool's PDF view does not draw some images (the Hangar Flyer's QR code, a fax-compressed bitmap): the PDF itself
+is fine. Check a PDF that looks wrong with `gs -sDEVICE=png16m` before reporting a product bug, and frame the gap out.
+A long organiser video's first cut ran well over length: budget about 30 percent less narration than the storyboard
+suggests.
+
 **Hide a page load** by highlighting the button in the tied line, then `startHidden()`, the click, a wait for the next
 page, `endHidden()`. A `startHidden()` after the click still shows the white page. Before 08:00, use yesterday for an
 entry whose generated flight must already be over. A phone clip must show where the pilot taps: the recorder logs every tap
