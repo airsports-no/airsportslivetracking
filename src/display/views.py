@@ -1426,21 +1426,25 @@ def firebase_password_reset(request):
 def _tell_existing_address(request, email: str) -> None:
     """
     Somebody signed up with an address that already has an account. The page they see is the same as for a new
-    address; the address itself is sent a short message (a new verification link when the account is unverified),
-    at most once a day. Nothing here may change what the person at the form sees, and the address is not logged.
+    address; the address itself is sent a short message, at most once a day: for a verified account how to sign in, for
+    one never verified a link where the owner of the address chooses a password (the password the sign-up form was
+    given is never used, so whoever made the earlier sign-up does not get the account). Nothing here may change what
+    the person at the form sees, and the address is not logged.
     """
     from firebase_admin import auth
-    from display.services.signup_notices import ACCOUNT_EXISTS, VERIFY_AGAIN, claim_notice
+    from display.services.signup_notices import ACCOUNT_EXISTS, FINISH_SETUP, claim_notice, release_notice
     from display.tasks import send_signup_notice_email_task
 
+    token = None
     try:
         kind = ACCOUNT_EXISTS
         try:
             if not auth.get_user_by_email(email).email_verified:
-                kind = VERIFY_AGAIN
+                kind = FINISH_SETUP
         except Exception:
             logger.warning("[SignUp] Could not look up an existing account, sending the account notice")
-        if not claim_notice(email):
+        token = claim_notice(email)
+        if not token:
             return
         send_signup_notice_email_task.delay(
             email,
@@ -1448,8 +1452,11 @@ def _tell_existing_address(request, email: str) -> None:
             request.build_absolute_uri(reverse("login")),
             request.build_absolute_uri(reverse("password_reset")),
         )
-    except Exception:
-        logger.exception("[SignUp] Could not queue the notice for an existing account")
+    except Exception as exc:
+        logger.error("[SignUp] Could not queue the notice for an existing account: %s", type(exc).__name__)
+        if token:
+            # Not queued: let a later attempt try again instead of waiting out the day
+            release_notice(email, token)
 
 
 @allow_auth_popups

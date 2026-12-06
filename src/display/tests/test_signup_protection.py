@@ -9,7 +9,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 from django.core import signing
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
@@ -18,7 +18,10 @@ from utilities.mock_utilities import TraccarMock
 from display.utilities import signup_protection
 from display.utilities.person_provisioning import split_display_name
 
-LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-protection-tests"}}
+LOCMEM = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-protection-tests"},
+    "durable": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-protection-durable"},
+}
 
 
 class TestSplitDisplayName(SimpleTestCase):
@@ -64,6 +67,7 @@ class TestClientIp(SimpleTestCase):
 class TestRateLimit(SimpleTestCase):
     def setUp(self):
         cache.clear()
+        caches["durable"].clear()
 
     def test_the_sixth_signup_within_the_hour_from_one_address_is_refused(self):
         results = [signup_protection.over_limit("203.0.113.50") for _ in range(6)]
@@ -79,6 +83,7 @@ class TestRateLimit(SimpleTestCase):
 class TestSignupView(TestCase):
     def setUp(self):
         cache.clear()
+        caches["durable"].clear()
         self.url = reverse("signup")
 
     def data(self, **overrides):

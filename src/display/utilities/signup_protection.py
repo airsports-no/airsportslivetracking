@@ -10,7 +10,7 @@ import time
 from typing import Optional
 
 from django.core import signing
-from django.core.cache import cache
+from django.core.cache import caches
 
 logger = logging.getLogger(__name__)
 
@@ -55,16 +55,21 @@ def client_ip(request) -> str:
     return request.META.get("REMOTE_ADDR", "")
 
 
+def _cache():
+    """The cache the tracker-processor does not clear on start (settings.CACHES["durable"])."""
+    return caches["durable"]
+
+
 def over_limit(ip: str) -> bool:
     """Counts a signup started from this address, and says whether it is one too many."""
     exceeded = False
     for window, limit in LIMITS:
         key = f"signup-attempts:{window}:{ip}"
-        cache.add(key, 0, window)
+        _cache().add(key, 0, window)
         try:
-            count = cache.incr(key)
+            count = _cache().incr(key)
         except ValueError:  # expired between add and incr
-            cache.set(key, 1, window)
+            _cache().set(key, 1, window)
             count = 1
         if count > limit:
             exceeded = True

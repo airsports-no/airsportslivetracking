@@ -9,7 +9,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 from django.core import mail, signing
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from firebase_admin import auth
@@ -17,13 +17,17 @@ from firebase_admin import auth
 from display.services import signup_notices
 from display.utilities import signup_protection
 
-LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-probing-tests"}}
+LOCMEM = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-probing-tests"},
+    "durable": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-probing-durable"},
+}
 
 
 @override_settings(CACHES=LOCMEM)
 class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
     def setUp(self):
         cache.clear()
+        caches["durable"].clear()
         self.url = reverse("signup")
         mail.outbox = []
 
@@ -82,7 +86,7 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
         create_user.assert_called_once()
         email, kind, login_url, reset_url = delay.call_args.args
         self.assertEqual((email, kind), ("jane.doe@example.com", "account_exists"))
-        send_signup_notice_email_task(*delay.call_args.args)
+        send_signup_notice_email_task.run(*delay.call_args.args)
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(message.to, ["jane.doe@example.com"])
@@ -91,24 +95,95 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
         self.assertIn(reset_url, message.alternatives[0][0])
         self.assertTrue(login_url.startswith("http"))
 
-    def test_an_unverified_address_gets_a_verification_link_again(self):
+    def test_an_unverified_address_is_sent_a_link_to_choose_its_own_password_not_a_verification_link(self):
         from display.tasks import send_signup_notice_email_task
 
         _, _, delay = self.post(self.data(), exists=True, verified=False)
-        self.assertEqual(delay.call_args.args[1], "verify_again")
+        self.assertEqual(delay.call_args.args[1], "finish_setup")
         with (
             patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
-            patch("firebase_admin.auth.generate_email_verification_link", return_value="https://verify.example/abc"),
+            patch("firebase_admin.auth.generate_password_reset_link", return_value="https://reset.example/abc"),
+            patch("firebase_admin.auth.generate_email_verification_link") as verification_link,
         ):
-            send_signup_notice_email_task(*delay.call_args.args)
+            send_signup_notice_email_task.run(*delay.call_args.args)
+        verification_link.assert_not_called()
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("https://verify.example/abc", mail.outbox[0].alternatives[0][0])
+        self.assertIn("https://reset.example/abc", mail.outbox[0].alternatives[0][0])
+        self.assertIn("Choose a password", mail.outbox[0].alternatives[0][0])
+
+    def test_a_failure_before_sending_is_retried_and_the_log_has_no_address(self):
+        from celery.exceptions import Retry
+
+        from display.tasks import send_signup_notice_email_task
+
+        with (
+            patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
+            patch("firebase_admin.auth.generate_password_reset_link", side_effect=RuntimeError("for jane.doe@example.com")),
+            patch.object(send_signup_notice_email_task, "retry", side_effect=Retry()) as retry,
+            self.assertLogs("display.tasks", level="ERROR") as logs,
+        ):
+            with self.assertRaises(Retry):
+                send_signup_notice_email_task.run("jane.doe@example.com", "finish_setup", "http://x/l", "http://x/r")
+        retry.assert_called_once()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(any("example.com" in line for line in logs.output))
+
+    def test_a_refused_recipient_is_not_retried_and_not_logged_with_its_address(self):
+        import smtplib
+
+        from display.tasks import send_signup_notice_email_task
+
+        refused = smtplib.SMTPRecipientsRefused({"jane.doe@example.com": (550, b"no")})
+        with (
+            patch("display.services.signup_notices.send_mail", side_effect=refused),
+            patch.object(send_signup_notice_email_task, "retry") as retry,
+            self.assertLogs("display.tasks", level="ERROR") as logs,
+        ):
+            send_signup_notice_email_task.run("jane.doe@example.com", "account_exists", "http://x/l", "http://x/r")
+        retry.assert_not_called()
+        self.assertFalse(any("example.com" in line for line in logs.output))
+        self.assertTrue(any("SMTPRecipientsRefused" in line for line in logs.output))
+
+    def test_a_claim_survives_the_processor_clearing_the_default_cache(self):
+        self.post(self.data(), exists=True)
+        cache.clear()
+        _, _, delay = self.post(self.data(), exists=True)
+        delay.assert_not_called()
+
+    def test_a_rejected_enqueue_gives_the_claim_back_so_a_later_attempt_sends(self):
+        response_ok = MagicMock()
+        with (
+            patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
+            patch("firebase_admin.auth.create_user", side_effect=auth.EmailAlreadyExistsError("EMAIL_EXISTS", None, None)),
+            patch("firebase_admin.auth.get_user_by_email", return_value=MagicMock(email_verified=True)),
+            patch("requests.post", return_value=response_ok),
+            patch("display.tasks.send_signup_notice_email_task.delay", side_effect=OSError("broker down")),
+        ):
+            rejected = self.client.post(self.url, self.data(), REMOTE_ADDR="203.0.113.7")
+        self.assertTemplateUsed(rejected, "registration/signup_success.html")
+        _, _, delay = self.post(self.data())  # new account: no notice, only checking the claim is free
+        _, _, delay = self.post(self.data(), exists=True)
+        delay.assert_called_once()
+
+    def test_giving_back_a_claim_leaves_another_attempts_claim(self):
+        first = signup_notices.claim_notice("a@example.com")
+        signup_notices.release_notice("a@example.com", "someone-else")
+        self.assertIsNone(signup_notices.claim_notice("a@example.com"))
+        signup_notices.release_notice("a@example.com", first)
+        self.assertIsNotNone(signup_notices.claim_notice("a@example.com"))
+
+    def test_the_rate_limit_is_kept_in_the_durable_cache(self):
+        signup_protection.over_limit("203.0.113.60")
+        cache.clear()
+        for _ in range(4):
+            self.assertFalse(signup_protection.over_limit("203.0.113.60"))
+        self.assertTrue(signup_protection.over_limit("203.0.113.60"))
 
     def test_a_failing_mail_does_not_raise(self):
         from display.tasks import send_signup_notice_email_task
 
         with patch("display.services.signup_notices.send_mail", side_effect=OSError("smtp down")):
-            send_signup_notice_email_task("jane.doe@example.com", "account_exists", "http://x/login", "http://x/reset")
+            send_signup_notice_email_task.run("jane.doe@example.com", "account_exists", "http://x/login", "http://x/reset")
         self.assertEqual(len(mail.outbox), 0)
 
     def test_a_second_attempt_within_a_day_sends_nothing_more_with_the_same_answer(self):
@@ -128,7 +203,7 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
 
     def test_no_address_is_part_of_a_cache_key(self):
         self.post(self.data(), exists=True)
-        keys = list(cache._cache.keys())
+        keys = list(caches["durable"]._cache.keys())
         self.assertTrue(any("signup-notice:" in key for key in keys))
         self.assertFalse(any("jane" in key.lower() or "example.com" in key for key in keys))
         self.assertEqual(

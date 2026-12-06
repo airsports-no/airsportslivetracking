@@ -5,9 +5,11 @@ whether or not the address is registered, so this e-mail is how a person who for
 
 import hashlib
 import logging
+import uuid
+from typing import Optional
 
 import html2text
-from django.core.cache import cache
+from django.core.cache import caches
 from django.core.mail import send_mail
 from django.template import Context, Template
 
@@ -17,7 +19,7 @@ from display.utilities.welcome_emails import FOOTER, HEADER
 logger = logging.getLogger(__name__)
 
 ACCOUNT_EXISTS = "account_exists"
-VERIFY_AGAIN = "verify_again"
+FINISH_SETUP = "finish_setup"
 # At most one such e-mail per address in this time, so signing up with somebody's address cannot be used to flood them.
 NOTICE_INTERVAL_SECONDS = 24 * 3600
 
@@ -36,16 +38,16 @@ so no new one was made.</p>
 e-mail: nothing has changed on your account.</p>
 """
 
-VERIFY_AGAIN_EMAIL = f"""
-<h1 {_HEADING}>Verify your e-mail address</h1>
+FINISH_SETUP_EMAIL = f"""
+<h1 {_HEADING}>Finish setting up your account</h1>
 
-<p>Someone, probably you, tried to sign up at Air Sports Live Tracking with this e-mail address. The address has not been
-verified yet. Follow the link to verify it and activate the account.</p>
+<p>Someone, probably you, tried to sign up at Air Sports Live Tracking with this e-mail address. There is already a
+sign-up for it that has not been completed. To use it, choose your own password with the link below: any password set
+earlier stops working.</p>
 
-<p style="margin:22px 0;"><a href="{{{{ verify_url }}}}" {_BUTTON}>Verify the address</a></p>
+<p style="margin:22px 0;"><a href="{{{{ reset_url }}}}" {_BUTTON}>Choose a password</a></p>
 
-<p>If you have forgotten your password, you can <a href="{{{{ reset_url }}}}">reset it</a>. If it was not you, you can ignore this
-e-mail.</p>
+<p>If it was not you, you can ignore this e-mail.</p>
 """
 
 
@@ -54,20 +56,34 @@ def notice_cache_key(email: str) -> str:
     return "signup-notice:" + hashlib.sha256(email.strip().lower().encode()).hexdigest()
 
 
-def claim_notice(email: str) -> bool:
-    """True the first time within the interval for this address (and records it), False after that."""
-    return bool(cache.add(notice_cache_key(email), 1, NOTICE_INTERVAL_SECONDS))
+def _cache():
+    """Not the default cache: the tracker-processor clears that on every start, which would end the 24 hours early."""
+    return caches["durable"]
 
 
-def send_signup_notice(email: str, kind: str, login_url: str, reset_url: str, verify_url: str = "") -> None:
-    if kind == VERIFY_AGAIN:
-        subject = "Verify your e-mail address for Air Sports Live Tracking"
-        body = VERIFY_AGAIN_EMAIL
+def claim_notice(email: str) -> Optional[str]:
+    """A token the first time within the interval for this address (and records it), None after that."""
+    token = uuid.uuid4().hex
+    return token if _cache().add(notice_cache_key(email), token, NOTICE_INTERVAL_SECONDS) else None
+
+
+def release_notice(email: str, token: str) -> None:
+    """Gives back a claim this attempt made, when its mail was definitely not queued. Another attempt's claim stays."""
+    key = notice_cache_key(email)
+    if _cache().get(key) == token:
+        _cache().delete(key)
+
+
+def send_signup_notice(email: str, kind: str, login_url: str, reset_url: str) -> None:
+    """reset_url: for finish_setup the one-time link for choosing a password, otherwise the site's reset page."""
+    if kind == FINISH_SETUP:
+        subject = "Finish setting up your Air Sports Live Tracking account"
+        body = FINISH_SETUP_EMAIL
     else:
         subject = "You already have an account at Air Sports Live Tracking"
         body = ACCOUNT_EXISTS_EMAIL
     html = Template(HEADER + body + EMAIL_SIGNATURE + FOOTER).render(
-        Context({"login_url": login_url, "reset_url": reset_url, "verify_url": verify_url})
+        Context({"login_url": login_url, "reset_url": reset_url})
     )
     converter = html2text.HTML2Text()
     converter.ignore_images = True

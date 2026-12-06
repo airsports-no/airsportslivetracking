@@ -494,23 +494,32 @@ def send_squadron_invitation_email_task(invitation_pk: int):
         logger.exception(f"Failed sending the squadron invitation e-mail for invitation {invitation_pk}")
 
 
-@app.task
-def send_signup_notice_email_task(email: str, kind: str, login_url: str, reset_url: str):
-    """The mail for somebody who signed up with an address that already has an account (see signup_notices)."""
-    from display.services.signup_notices import VERIFY_AGAIN, send_signup_notice
+@app.task(bind=True, max_retries=3)
+def send_signup_notice_email_task(self, email: str, kind: str, login_url: str, reset_url: str):
+    """
+    The mail for somebody who signed up with an address that already has an account (see signup_notices). A failure
+    before anything was sent (the link could not be made) is retried; a failure of the mail itself is not, because the
+    server may have accepted it. Only exception types are logged: their messages can contain the address.
+    """
+    from display.services.signup_notices import FINISH_SETUP, send_signup_notice
 
-    try:
-        verify_url = ""
-        if kind == VERIFY_AGAIN:
+    if kind == FINISH_SETUP:
+        try:
             from firebase_admin import auth
             from display.auth_backends import FirebaseMigrationBackend
 
             FirebaseMigrationBackend()._initialize_firebase()
-            verify_url = auth.generate_email_verification_link(email)
-        send_signup_notice(email, kind, login_url, reset_url, verify_url)
-    except Exception:
-        # No address in the log: the person is not told whether this worked either
-        logger.exception("Failed sending a signup notice e-mail")
+            reset_url = auth.generate_password_reset_link(email)
+        except Exception as exc:
+            logger.error("Could not make the link for a signup notice: %s", type(exc).__name__)
+            try:
+                raise self.retry(countdown=60 * 2**self.request.retries, exc=exc)
+            except self.MaxRetriesExceededError:
+                return
+    try:
+        send_signup_notice(email, kind, login_url, reset_url)
+    except Exception as exc:
+        logger.error("Failed sending a signup notice e-mail: %s", type(exc).__name__)
 
 
 @app.task
