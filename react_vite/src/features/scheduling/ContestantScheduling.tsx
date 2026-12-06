@@ -109,6 +109,15 @@ const ContestantScheduling = () => {
     // A run is made in two steps: the server works out what it would do (nothing is written), and a run that deletes or moves
     // flights waits for the organiser to confirm that list. The fingerprint of the checked plan is sent with the real run, which
     // the server refuses when what it would delete is no longer what was shown.
+    // The server would not do what was shown (something changed in between): it says what it would do now, and that is what
+    // is put in front of the organiser to confirm, instead of an error.
+    const showChangedPlan = (error: any, formData: any): boolean => {
+        if (!(error instanceof ScheduleApiError) || error.code !== 'plan_changed' || !error.plan) return false;
+        setPendingRun({ formData, plan: error.plan, notes: [], warnings: [] });
+        showToast(error.messages[0], 'warning');
+        return true;
+    };
+
     const showRefusal = (error: any) => {
         if (error instanceof ScheduleApiError) {
             setFieldErrors(error.fieldErrors);
@@ -149,7 +158,7 @@ const ContestantScheduling = () => {
                 }
             }
         } catch (error: any) {
-            showRefusal(error);
+            if (!showChangedPlan(error, formData)) showRefusal(error);
         } finally {
             setScheduling(false);
         }
@@ -160,10 +169,13 @@ const ContestantScheduling = () => {
         setScheduling(true);
         try {
             showResult(await confirmRun(callSchedule, pendingRun));
-        } catch (error: any) {
-            showRefusal(error);
-        } finally {
             setPendingRun(null);
+        } catch (error: any) {
+            if (!showChangedPlan(error, pendingRun.formData)) {
+                showRefusal(error);
+                setPendingRun(null);
+            }
+        } finally {
             setScheduling(false);
         }
     };

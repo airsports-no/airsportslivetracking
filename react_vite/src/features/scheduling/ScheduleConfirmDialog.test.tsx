@@ -55,8 +55,10 @@ describe('ScheduleConfirmDialog', () => {
         container.remove();
     });
 
-    const render = (pending: PendingRun | null, onConfirm = vi.fn(), onCancel = vi.fn()) => {
-        act(() => root.render(<ScheduleConfirmDialog pending={pending} timeZone="UTC" onConfirm={onConfirm} onCancel={onCancel} />));
+    const render = (pending: PendingRun | null, onConfirm = vi.fn(), onCancel = vi.fn(), busy = false) => {
+        act(() =>
+            root.render(<ScheduleConfirmDialog pending={pending} timeZone="UTC" busy={busy} onConfirm={onConfirm} onCancel={onCancel} />)
+        );
         return { onConfirm, onCancel };
     };
 
@@ -96,6 +98,30 @@ describe('ScheduleConfirmDialog', () => {
         expect(onCancel).toHaveBeenCalledTimes(1);
         act(() => button('Delete 1 flight and schedule').click());
         expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('is named by its heading', () => {
+        render(pendingRun({ deletions: [deletion(1, 3, 'Anna Able')] }));
+        const dialog = container.querySelector('dialog')!;
+        const heading = container.querySelector(`#${dialog.getAttribute('aria-labelledby')}`)!;
+        expect(heading.textContent).toBe('Check what this run does');
+    });
+
+    it('is not closed by Escape while the run is being made, and is before that', () => {
+        const { onCancel } = render(pendingRun({ deletions: [deletion(1, 3, 'Anna Able')] }), vi.fn(), vi.fn(), true);
+        const dialog = container.querySelector('dialog')!;
+        const busyEvent = new Event('cancel', { cancelable: true });
+        act(() => {
+            dialog.dispatchEvent(busyEvent);
+        });
+        expect(onCancel).not.toHaveBeenCalled();
+        expect(busyEvent.defaultPrevented).toBe(true);
+
+        const { onCancel: onCancelIdle } = render(pendingRun({ deletions: [deletion(1, 3, 'Anna Able')] }));
+        act(() => {
+            container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true }));
+        });
+        expect(onCancelIdle).toHaveBeenCalledTimes(1);
     });
 
     it('says which flights have flown and are left alone', () => {

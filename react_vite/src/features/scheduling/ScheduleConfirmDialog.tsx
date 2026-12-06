@@ -52,9 +52,23 @@ const ScheduleConfirmDialog: React.FC<ScheduleConfirmDialogProps> = ({ pending, 
     const warnings = pending?.warnings ?? [];
 
     return (
-        <dialog ref={dialogRef} className="modal" onCancel={onCancel} data-testid="schedule-confirm">
+        <dialog
+            ref={dialogRef}
+            className="modal"
+            aria-labelledby="schedule-confirm-title"
+            onCancel={event => {
+                // Escape: not while the run is being made (the buttons are disabled then too), or the dialog would close on a
+                // run that goes on and apply its changes after the organiser believes it was cancelled
+                if (busy) {
+                    event.preventDefault();
+                    return;
+                }
+                onCancel();
+            }}
+            data-testid="schedule-confirm"
+        >
             <div className="modal-box max-w-2xl">
-                <h3 className="font-bold text-lg">Check what this run does</h3>
+                <h3 id="schedule-confirm-title" className="font-bold text-lg">Check what this run does</h3>
                 <p className="text-sm opacity-70">Nothing has been changed yet. Times are in {timeZone}.</p>
 
                 {deletions.length > 0 && (
