@@ -1,6 +1,8 @@
 import datetime
 import logging
+import math
 import os
+import time
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -24,6 +26,8 @@ class TeamDefinition:
         start_time: Optional[datetime.datetime],
         label: Optional[str] = None,
         hint_start_time: Optional[datetime.datetime] = None,
+        air_speed: Optional[float] = None,
+        resource_only: bool = False,
     ):
         """
 
@@ -37,7 +41,12 @@ class TeamDefinition:
         :param aircraft_registration:
         :param label: How the team is named to the user in messages (for example "Stella Stall (#3)").
         :param hint_start_time: The take-off time the team has now; the solver starts its search from it, so a re-run
-            with nothing changed is fast. Ignored for frozen teams.
+            with nothing changed is fast, and the second phase keeps the flight as close to it as it can. Ignored for
+            frozen teams.
+        :param air_speed: Used to order flights that have no current time: the slower take off first.
+        :param resource_only: A flight the run does not move that only keeps its aircraft, crew and tracker busy (for
+            example one that landed shortly before the first possible take-off). It is not part of the overtaking
+            rules and not of the length of the schedule.
         """
         self.pk = pk
         self.flight_time = int(np.ceil(flight_time))
@@ -51,6 +60,8 @@ class TeamDefinition:
         self.frozen = frozen
         self.label = label or f"team {pk}"
         self.hint_start_time = hint_start_time
+        self.air_speed = air_speed
+        self.resource_only = resource_only
 
     def get_tracker_id(self):
         return f"{self.tracker_id.replace(':', '_')}_{self.tracker_service}"
@@ -87,6 +98,14 @@ class Solver:
     # Stop as soon as the schedule is proven to be at most this fraction longer than the best possible one. Measured
     # on 30-100 teams: the schedule length at 5-20 s is within 1 % of what 60 s finds.
     RELATIVE_GAP_LIMIT = 0.01
+    # Share of the time budget the first phase (shortest schedule) may use; the second phase (least change) gets what
+    # is left, so a first phase that ends early gives its time to the second.
+    PHASE_ONE_SHARE = 0.6
+    # Fixed so that the same input gives the same schedule.
+    RANDOM_SEED = 1
+    # CP-SAT's deterministic time is not seconds; this converts the time budget into the limit of deterministic work
+    # (measured on this problem: about one unit per wall-clock second per worker).
+    DETERMINISTIC_TIME_PER_SECOND = 1.0
 
     def __init__(
         self,
@@ -120,35 +139,65 @@ class Solver:
         self.objective_value = self.objective_bound = None
 
     def time_to_slot(self, takeoff_time: datetime.datetime) -> int:
-        return int(((takeoff_time - self.first_takeoff_time).total_seconds() / 60) / self.minutes_per_slot)
+        return math.floor(((takeoff_time - self.first_takeoff_time).total_seconds() / 60) / self.minutes_per_slot)
+
+    @property
+    def scheduled_teams(self) -> List[TeamDefinition]:
+        """The teams the run schedules or that count for the overtaking rules (all but the resource-only flights)."""
+        return [team for team in self.teams if not team.resource_only]
+
+    def _build_model(self):
+        """The constraints (resources, overtaking); the objectives are added by the phases."""
+        model = cp_model.CpModel()
+        start_vars = self.__create_start_variables(model)
+        scheduled = self.scheduled_teams
+        latest_finish = model.NewIntVar(
+            min(team.flight_time for team in scheduled), self.contest_duration, "latest_finish"
+        )
+        model.AddMaxEquality(latest_finish, [start_vars[team.pk] + team.flight_time for team in scheduled])
+        self.__add_resource_no_overlap_constraints(model, start_vars)
+        before = self.__add_precedence_constraints(model, start_vars)
+        return model, start_vars, latest_finish, before
+
+    def _parameters(self, seconds: float, workers: int) -> cp_model.CpSolver:
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = max(seconds, 0.1)
+        solver.parameters.random_seed = self.RANDOM_SEED
+        solver.parameters.num_search_workers = workers
+        if workers > 1:
+            # Parallel search, but reproducible: the workers are interleaved in fixed batches and the search stops after
+            # an amount of deterministic work, not of wall-clock time (the wall-clock limit above is only the backstop).
+            solver.parameters.interleave_search = True
+            solver.parameters.max_deterministic_time = max(seconds, 0.1) * self.DETERMINISTIC_TIME_PER_SECOND
+        else:
+            solver.parameters.max_deterministic_time = max(seconds, 0.1) * self.DETERMINISTIC_TIME_PER_SECOND
+        return solver
 
     def schedule_teams(self) -> List[TeamDefinition]:
         """
+        Two phases, so that a re-run does not reshuffle everybody:
 
-        :return: Dictionary where the keys are team pk and the values are takeoff times
+        1. minimise the last landing (the length of the schedule);
+        2. keep that length, and minimise the change from the current schedule (the sum over the flights that have a
+           take-off time now of how far they move); the flights without one are put slowest first (lower air speed
+           takes off earlier, ties by the order they were given in), which is a secondary objective: it never makes
+           the schedule longer or moves another flight.
+
+        The same input gives the same schedule (fixed seed, deterministic search limits).
+
+        :return: the teams with their start times; empty when no schedule was found (see optimisation_messages)
         """
-        model = cp_model.CpModel()
-        start_vars = self.__create_start_variables(model)
-
-        finish_exprs = [start_vars[team.pk] + team.flight_time for team in self.teams]
-        latest_finish = model.NewIntVar(
-            min(team.flight_time for team in self.teams), self.contest_duration, "latest_finish"
-        )
-        model.AddMaxEquality(latest_finish, finish_exprs)
+        if not self.scheduled_teams:
+            return self.teams
+        started = time.monotonic()
+        model, start_vars, latest_finish, before = self._build_model()
         model.Minimize(latest_finish)
-
-        self.__add_resource_no_overlap_constraints(model, start_vars)
-        self.__add_precedence_constraints(model, start_vars)
         self.__add_hints(model, start_vars)
 
-        solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = self.max_solve_seconds
+        phase_one_seconds = self.max_solve_seconds * self.PHASE_ONE_SHARE
+        solver = self._parameters(phase_one_seconds, min(8, os.cpu_count() or 1))
         solver.parameters.relative_gap_limit = self.RELATIVE_GAP_LIMIT
-        # CP-SAT defaults to single-threaded search; proving optimality (not just finding a
-        # feasible schedule) on this problem shape benefits substantially from parallel search
-        # portfolios sharing learned clauses.
-        solver.parameters.num_search_workers = min(8, os.cpu_count() or 1)
-        logger.debug("Running CP-SAT solve")
+        logger.debug("Running CP-SAT solve, phase 1")
         status = solver.Solve(model)
 
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -165,7 +214,9 @@ class Solver:
                     f"lower bound {self.objective_bound:g} min)"
                 )
                 self.notes.append("The schedule satisfies every rule, but it was not proven to be the shortest possible.")
-            return self.__generate_takeoff_times_from_solution(solver, start_vars)
+            slots = {team.pk: solver.Value(start_vars[team.pk]) for team in self.teams}
+            slots = self.__minimise_change(slots, int(round(self.objective_value)), self.max_solve_seconds - (time.monotonic() - started))
+            return self.__generate_takeoff_times_from_solution(slots)
 
         if status == cp_model.INFEASIBLE:
             conflicts = self.describe_locked_conflicts()
@@ -191,6 +242,63 @@ class Solver:
                 f"The scheduler could not build a schedule (solver status: {status_name})."
             )
         return []
+
+    def __minimise_change(self, slots: Dict[int, int], length: int, seconds: float) -> Dict[int, int]:
+        """
+        Phase 2: with the last landing no later than [length], move the flights as little as possible from the
+        schedule they have now, and order the flights that have none slowest first. [slots] (phase 1's schedule) is the
+        fallback and the starting point; it is returned when nothing better is found in [seconds].
+        """
+        movable = [t for t in self.scheduled_teams if not t.frozen]
+        if not movable or seconds < 0.5:
+            return slots
+        model, start_vars, latest_finish, before = self._build_model()
+        model.Add(latest_finish <= length)
+
+        horizon = self.contest_duration
+        moved = []
+        for team in movable:
+            if team.hint_start_time is None:
+                continue
+            current = self.time_to_slot(team.hint_start_time)
+            distance = model.NewIntVar(0, 2 * horizon + abs(current), f"moved_{team.pk}")
+            model.AddAbsEquality(distance, start_vars[team.pk] - current)
+            moved.append(distance)
+
+        # Flights without a current time: the preferred order is slowest first, ties by the order given.
+        fresh = [t for t in movable if t.hint_start_time is None]
+        preferred = {
+            team.pk: rank
+            for rank, team in enumerate(
+                sorted(
+                    fresh,
+                    key=lambda t: (
+                        t.air_speed if t.air_speed is not None else -t.flight_time,
+                        -t.flight_time,
+                        t.pk,
+                    ),
+                )
+            )
+        }
+        inversions = []
+        for (first_pk, second_pk), first_is_earlier in before.items():
+            if first_pk in preferred and second_pk in preferred:
+                # first_is_earlier: the first of the pair takes off before the second
+                inversions.append(first_is_earlier.Not() if preferred[first_pk] < preferred[second_pk] else first_is_earlier)
+        weight = len(inversions) + 1
+        model.Minimize(weight * sum(moved) + sum(inversions))
+
+        for team in self.teams:
+            if not team.frozen:
+                model.AddHint(start_vars[team.pk], slots[team.pk])
+
+        solver = self._parameters(seconds, 1)
+        logger.debug("Running CP-SAT solve, phase 2")
+        status = solver.Solve(model)
+        logger.debug(f"CP-SAT phase 2 status: {solver.StatusName(status)}")
+        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            return {team.pk: solver.Value(start_vars[team.pk]) for team in self.teams}
+        return slots
 
     @staticmethod
     def is_proven_optimal(status: int, objective: Optional[float], bound: Optional[float]) -> bool:
@@ -225,7 +333,9 @@ class Solver:
                 sa, sb = self.time_to_slot(a.start_time), self.time_to_slot(b.start_time)
                 both = f"{a.label} and {b.label} are both locked"
                 gap = sb - sa
-                if gap < self.minimum_start_interval:
+                if a.resource_only or b.resource_only:
+                    pass  # only the resources count for these, not the overtaking rules
+                elif gap < self.minimum_start_interval:
                     messages.append(
                         f"{both} and take off {minutes(gap)} apart; the start interval is "
                         f"{minutes(self.minimum_start_interval)}."
@@ -263,7 +373,7 @@ class Solver:
         """Start the search from the current schedule: when nothing changed it is already a solution."""
         max_start = self.contest_duration - min(team.flight_time for team in self.teams)
         for team in self.teams:
-            if team.frozen or team.hint_start_time is None:
+            if team.frozen or team.resource_only or team.hint_start_time is None:
                 continue
             slot = self.time_to_slot(team.hint_start_time)
             if 0 <= slot <= max_start:
@@ -285,11 +395,9 @@ class Solver:
             start_vars[team.pk] = model.NewIntVar(lower_bound, upper_bound, f"start_{team.pk}")
         return start_vars
 
-    def __generate_takeoff_times_from_solution(
-        self, solver: cp_model.CpSolver, start_vars: Dict[int, cp_model.IntVar]
-    ) -> List[TeamDefinition]:
+    def __generate_takeoff_times_from_solution(self, slots: Dict[int, int]) -> List[TeamDefinition]:
         for team in self.teams:
-            slot = solver.Value(start_vars[team.pk])
+            slot = slots[team.pk]
             self.team_map[team.pk].start_time = self.first_takeoff_time + datetime.timedelta(
                 minutes=slot * self.minutes_per_slot
             )
@@ -349,7 +457,9 @@ class Solver:
                 ]
                 model.AddNoOverlap(intervals)
 
-    def __add_precedence_constraints(self, model: cp_model.CpModel, start_vars: Dict[int, cp_model.IntVar]):
+    def __add_precedence_constraints(
+        self, model: cp_model.CpModel, start_vars: Dict[int, cp_model.IntVar]
+    ) -> Dict[tuple, cp_model.IntVar]:
         """
         No-overtaking: for every pair of teams (independent of shared resources - all
         contestants in one navigation task fly the same route), whichever one starts first must
@@ -362,11 +472,14 @@ class Solver:
         the bug where the "roughly equal speed" case dropped this flight-time-difference
         correction term and could silently erode the configured finish-line buffer.
         """
-        for i in range(len(self.teams)):
-            team = self.teams[i]
-            for j in range(i + 1, len(self.teams)):
-                other_team = self.teams[j]
+        teams = self.scheduled_teams
+        before = {}
+        for i in range(len(teams)):
+            team = teams[i]
+            for j in range(i + 1, len(teams)):
+                other_team = teams[j]
                 team_first = model.NewBoolVar(f"before_{team.pk}_{other_team.pk}")
+                before[(team.pk, other_team.pk)] = team_first
                 gap_if_team_first = max(
                     self.minimum_start_interval,
                     (team.flight_time - other_team.flight_time) + self.minimum_finish_interval,
@@ -381,3 +494,4 @@ class Solver:
                 model.Add(start_vars[team.pk] >= start_vars[other_team.pk] + gap_if_other_first).OnlyEnforceIf(
                     team_first.Not()
                 )
+        return before
