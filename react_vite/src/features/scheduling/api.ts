@@ -135,20 +135,22 @@ export const scheduleContestants = async (
     return response.json();
 };
 
-export const fetchContestTeams = async (contestPk: number) => {
-    const url = reverse("contestteams-list", contestPk);
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error("Failed to fetch contest teams");
+/** A request the server refused for who the user is: 401 or 403 (not signed in, or no permission). */
+export class ApiAccessError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+        super(message);
+        this.name = "ApiAccessError";
+        this.status = status;
     }
-    return response.json();
-};
+}
 
-export const fetchTeam = async (teamId: number) => {
-    const url = reverse("teams-detail", teamId);
+/** The contest's teams, each with its team in full (members, aircraft), in one request. */
+export const fetchContestTeams = async (contestPk: number) => {
+    const url = `${reverse("contestteams-list", contestPk)}?nested=true`;
     const response = await fetch(url);
     if (!response.ok) {
-        throw new Error(`Failed to fetch team ${teamId}`);
+        throw new ApiAccessError(response.status, "Failed to fetch contest teams");
     }
     return response.json();
 };
@@ -157,7 +159,7 @@ export const fetchNavigationTask = async (contestPk: number, navigationTaskPk: n
     const url = reverse("navigationtasks-detail", contestPk, navigationTaskPk);
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) {
-        throw new Error("Failed to fetch navigation task");
+        throw new ApiAccessError(response.status, "Failed to fetch navigation task");
     }
     return response.json();
 };
