@@ -4,6 +4,9 @@
  * contestant's own page is where one is deleted.
  */
 export const hasFlown = (contestant: any): boolean => {
+    // has_flown is the server's own rule (also a score, an uploaded track or received positions); the track flags are what an
+    // older response, or one that was not made for the page, carries.
+    if (contestant?.has_flown) return true;
     const track = contestant?.contestanttrack;
     return Boolean(
         track &&

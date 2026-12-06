@@ -228,6 +228,100 @@ class TestPreviewAndConfirmation(SchedulingSafetyBase):
         self.assertEqual(2, plan["deletions"][0]["contestant_number"])
 
 
+class TestOneSearchForACheckAndItsRun(SchedulingSafetyBase):
+    def test_the_run_after_a_check_applies_the_checked_times_without_searching_again(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        plan = self.preview(contest_teams=[self.teams[0].pk, self.teams[1].pk], next_takeoff_time=(FIRST + minutes(40)).isoformat())
+
+        with patch("display.contestant_scheduling.schedule_contestants.Solver", side_effect=AssertionError("searched again")):
+            response = self.post(
+                contest_teams=[self.teams[0].pk, self.teams[1].pk],
+                next_takeoff_time=(FIRST + minutes(40)).isoformat(),
+                fingerprint=plan["fingerprint"],
+            )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        for item in plan["retimed"]:
+            self.assertEqual(
+                datetime.datetime.fromisoformat(item["new_takeoff_time"]),
+                Contestant.objects.get(pk=item["contestant"]).takeoff_time,
+            )
+
+    def test_a_change_between_the_check_and_the_run_is_searched_again(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        plan = self.preview(next_takeoff_time=(FIRST + minutes(40)).isoformat())
+        # Another setting is another problem: the stored answer is not used
+        with patch("display.contestant_scheduling.schedule_contestants.Solver", side_effect=AssertionError("searched")):
+            response = self.post(
+                next_takeoff_time=(FIRST + minutes(40)).isoformat(),
+                minutes_between_contestants_at_start=9,
+                fingerprint=plan["fingerprint"],
+            )
+        # The solver was called (the stand-in refuses), so the stored answer was not used
+        self.assertEqual(status.HTTP_500_INTERNAL_SERVER_ERROR, response.status_code)
+
+
+class TestHasFlownIsOnTheTaskData(SchedulingSafetyBase):
+    def detail(self):
+        url = reverse("navigationtasks-detail", kwargs={"contest_pk": self.contest.pk, "pk": self.navigation_task.pk})
+        return self.client.get(url).json()
+
+    def test_a_flight_with_a_score_or_an_uploaded_track_is_marked(self, *_args):
+        scored = self.make_flight(self.teams[0], FIRST + minutes(10), 1)
+        ScoreLogEntry.objects.create(contestant=scored, time=FIRST + minutes(20), points=10)
+        started = self.make_flight(self.teams[1], FIRST + minutes(60), 2)
+        track = started.contestanttrack
+        track.calculator_started = True
+        track.save()
+        idle = self.make_flight(self.teams[2], FIRST + minutes(120), 3)
+
+        flown = {c["id"]: c["has_flown"] for c in self.detail()["contestant_set"]}
+
+        self.assertEqual({scored.pk: True, started.pk: True, idle.pk: False}, flown)
+
+    def test_it_costs_the_same_number_of_queries_for_a_few_flights_as_for_many(self, *_args):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.make_flight(self.teams[0], FIRST + minutes(10), 1)
+        with CaptureQueriesContext(connection) as few:
+            self.detail()
+        for number in range(2, 8):
+            self.make_flight(self.teams[number % 3], FIRST + minutes(200 + 5 * number), number)
+        with CaptureQueriesContext(connection) as many:
+            self.detail()
+        flown_queries = lambda captured: [q for q in captured.captured_queries if "scorelogentry" in q["sql"].lower()]  # noqa: E731
+        self.assertEqual(len(flown_queries(few)), len(flown_queries(many)))
+
+    def test_the_preview_says_which_flights_have_flown_and_are_left_alone(self, *_args):
+        flight = self.make_flight(self.teams[0], FIRST + minutes(10), 1)
+        ScoreLogEntry.objects.create(contestant=flight, time=FIRST + minutes(20), points=10)
+
+        plan = self.preview(contest_teams=[self.teams[1].pk])
+
+        self.assertEqual([flight.pk], [item["contestant"] for item in plan["kept_flown"]])
+
+
+class TestQuickAddIsDeliberate(SchedulingSafetyBase):
+    def test_a_quick_add_flight_is_locked_and_survives_a_run_of_its_team(self, *_args):
+        starting_point = FIRST + minutes(200)
+        quick_url = reverse(
+            "navigationtasks-quick-add-contestant", kwargs={"contest_pk": self.contest.id, "pk": self.navigation_task.id}
+        )
+        response = self.client.post(
+            quick_url, {"contest_team": self.teams[0].pk, "starting_point_time": starting_point.isoformat()}, format="json"
+        )
+        self.assertEqual(status.HTTP_201_CREATED, response.status_code, response.content)
+        added = Contestant.objects.get(pk=response.data["id"])
+        self.assertTrue(added.schedule_locked)
+
+        plan = self.preview(contest_teams=[self.teams[0].pk])
+
+        self.assertEqual([], plan["deletions"])
+        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+        self.assertEqual(starting_point - minutes(5), Contestant.objects.get(pk=added.pk).takeoff_time)
+
+
 class TestFlightsThatAreProtected(SchedulingSafetyBase):
     def test_a_flight_the_pilot_booked_is_kept_and_is_a_constraint(self, *_args):
         booked = create_self_managed_contestant(

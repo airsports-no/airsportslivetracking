@@ -20,10 +20,12 @@ from typing import Optional
 from django.core.cache import cache
 from django.core.mail import send_mail
 from django.db import transaction
-from django.utils.html import escape
+from django.template import Context, Template
 
 from display.models import Contestant
+from display.utilities.email_templates import EMAIL_SIGNATURE, PLAIN_SIGNATURE, TAKEOFF_TIME_CHANGED_EMAIL
 from display.utilities.simulator_policy import SIMULATOR_ONLY
+from display.utilities.welcome_emails import FOOTER, HEADER
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +126,7 @@ def send_change_message(
     task = contestant.navigation_task
     contest = task.contest
     link = task.tracking_link
+    has_new_order = False
     if (had_flight_order or contestant.self_registered) and not contestant.awaits_required_declaration and pilot.email:
         from display.models import EmailMapLink
         from display.tasks import generate_and_maybe_notify_flight_order
@@ -133,29 +136,41 @@ def send_change_message(
         flight_order = EmailMapLink.objects.filter(contestant=contestant).order_by("-created_at").first()
         if flight_order is not None:
             link = flight_order.get_absolute_url()
+            has_new_order = True
 
     old_text, new_text = _local(contestant, old_takeoff), _local(contestant, contestant.takeoff_time)
     sent = False
     if pilot.email:
-        subject = f"Your take-off time has changed: {task.name} ({contest.name})"
-        text = (
-            f"Hi {pilot.first_name},\n\n"
-            f"The take-off time of your flight in {task.name} ({contest.name}) has changed.\n\n"
-            f"Was: {old_text}\nNow: {new_text}\n"
-            f"Tracking window opens: {_local(contestant, contestant.tracker_start_time)}\n\n"
-            f"Your flight order and the new times: {link}\n\n"
-            "If you cannot fly at the new time, contact the organisers."
-        )
-        html = (
-            f"<p>Hi {escape(pilot.first_name)},</p>"
-            f"<p>The take-off time of your flight in <strong>{escape(task.name)}</strong> ({escape(contest.name)}) has changed.</p>"
-            f"<p>Was: <strong>{escape(old_text)}</strong><br>Now: <strong>{escape(new_text)}</strong><br>"
-            f"Tracking window opens: {escape(_local(contestant, contestant.tracker_start_time))}</p>"
-            f'<p><a href="{escape(link)}">Your flight order and the new times</a></p>'
-            "<p>If you cannot fly at the new time, contact the organisers.</p>"
+        # The product's flight order e-mail: the same header, signature, footer and send_mail path as EmailMapLink.send_email
+        html = Template(HEADER + TAKEOFF_TIME_CHANGED_EMAIL).render(
+            Context(
+                {
+                    "first_name": pilot.first_name,
+                    "task": task.name,
+                    "contest": contest.name,
+                    "old_time": old_text,
+                    "new_time": new_text,
+                    "tracking_start": _local(contestant, contestant.tracker_start_time),
+                    "url": link,
+                    "link_text": "Open your new flight order" if has_new_order else "See the task",
+                }
+            )
         )
         try:
-            send_mail(subject, text, None, recipient_list=[pilot.email], html_message=html)
+            send_mail(
+                f"Your take-off time has changed: {task.name} ({contest.name})",
+                f"Hi {pilot.first_name},\n\n"
+                f"The take-off time of your flight in {task.name} ({contest.name}) has changed.\n\n"
+                f"Was: {old_text}\nNow: {new_text}\n"
+                f"Tracking window opens: {_local(contestant, contestant.tracker_start_time)}\n\n"
+                f"{'Your new flight order' if has_new_order else 'The task'}: {link}\n\n"
+                "The flight order you received earlier shows the old time and no longer works. "
+                "If you cannot fly at the new time, contact the organisers.\n"
+                f"{PLAIN_SIGNATURE}",
+                None,  # defaults to the system from address, as for flight orders
+                recipient_list=[pilot.email],
+                html_message=html + EMAIL_SIGNATURE + FOOTER,
+            )
             sent = True
         except Exception:
             logger.exception("Could not e-mail the changed take-off time of contestant %s", contestant.pk)

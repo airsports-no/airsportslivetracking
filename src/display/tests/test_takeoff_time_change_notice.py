@@ -198,6 +198,12 @@ class TestTheMessage(NoticeBase):
         self.assertIn(self.navigation_task.name, message.body)
         self.assertIn(self.link.get_absolute_url(), message.body)
         generate.assert_called_once()
+        # The product's branded template, as the flight order e-mail: header, signature and footer, and an HTML part
+        html, mimetype = message.alternatives[0]
+        self.assertEqual("text/html", mimetype)
+        self.assertIn("Team Air Sports Live Tracking", html)
+        self.assertIn(self.link.get_absolute_url(), html)
+        self.assertIn("Your take-off time for", html)
 
     def test_the_pilot_also_gets_an_app_notification(self, *_args):
         _sent, _generate, push = self.send()

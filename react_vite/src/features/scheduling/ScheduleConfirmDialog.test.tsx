@@ -98,6 +98,16 @@ describe('ScheduleConfirmDialog', () => {
         expect(onConfirm).toHaveBeenCalledTimes(1);
     });
 
+    it('says which flights have flown and are left alone', () => {
+        render(
+            pendingRun({
+                deletions: [deletion(1, 3, 'Anna Able')],
+                kept_flown: [{ contestant: 8, label: 'Ed Eden (#8)', takeoff_time: '2026-12-20T09:00:00Z' }],
+            })
+        );
+        expect(container.querySelector('[data-testid="schedule-confirm-flown"]')!.textContent).toContain('Ed Eden (#8)');
+    });
+
     it('says which flights the pilots booked are kept', () => {
         render(pendingRun({ kept_self_booked: [{ contestant: 9, label: 'Di Dunn (#9)', takeoff_time: '2026-12-20T11:00:00Z' }] }));
         expect(container.querySelector('[data-testid="schedule-confirm-kept"]')!.textContent).toContain('Di Dunn (#9)');
