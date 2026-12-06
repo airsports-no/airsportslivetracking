@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-06
+#### Backend
+- **A new person is created even when Traccar is down (no API change):** the person's Traccar devices are now registered when the app first asks for its profile (`retrieve_profile`) or current flight (`get_current_app_navigation_task`, `get_current_sim_navigation_task`) if creating the person could not reach Traccar, so a pilot an organiser added during a Traccar outage can track as soon as the app signs in.
+
 ### 2026-12-05
 #### Backend
 - **The original task types no longer carry the word "Legacy" in their names (no API change, no app release needed):** `task_subtype_definition.display_name` (task and contestant data, Now endpoint `task_type`), `task_information.subtype_display_name` and the explanation's `task_type_name` now read "Precision navigation", "ANR corridor", "Air Sports Race", "Air Sports Challenge", "Poker run" and "Landing" instead of "Legacy precision navigation" etc.; the keys (`legacy_precision` ...) are unchanged, so an app that shows the name shows the new one and an app that compares keys is unaffected. The released app's "Register today" list shows "family · type" unless the two are equal ignoring case (and hid a type name starting with "Legacy "), so until the app is updated to drop a type that merely extends the family it reads e.g. "Precision · Precision navigation" where it showed only the family; Air Sports Race, Air Sports Challenge, Poker run and Landing are unchanged. Nothing breaks and no API value was changed to work around it. The default scorecards of that task type are renamed to "Air Sports Challenge 2025 (Annex 9)" and "Air Sports Challenge 2023" (the `name` field; `shortcut_name`, the key, is unchanged). The `task_templates` endpoint keeps its group key `Legacy` (and `CIMA`) and gains an additive `group_label` ("Standard", "CIMA") for display.

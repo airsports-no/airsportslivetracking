@@ -639,6 +639,42 @@ def generate_random_string(length) -> str:
     return "".join(choice(ascii_uppercase + ascii_lowercase + digits) for i in range(length))
 
 
+PERSON_DEVICES_ENSURED_SECONDS = 6 * 3600
+PERSON_DEVICES_RETRY_BACKOFF_SECONDS = 60
+
+
+def ensure_person_traccar_devices(person: Person) -> bool:
+    """
+    Make sure the person's app and simulator devices exist in Traccar. Person creation registers them, but that is
+    skipped (with a warning) when Traccar is unreachable or rejects the login, so this is called where the app asks for
+    its profile or current flight, i.e. before it can send positions. Cheap on the usual path (a cache flag for a few
+    hours) and never raises: a failure is logged and not retried for a minute. Returns whether the devices exist.
+    """
+    if person.is_test_flight_person or not person.app_tracking_id:
+        return True
+    ensured_key = f"person-traccar-devices-ensured:{person.pk}:{person.app_tracking_id}"
+    failed_key = f"person-traccar-devices-failed:{person.pk}"
+    if cache.get(ensured_key):
+        return True
+    if cache.get(failed_key):
+        return False
+    try:
+        traccar = get_traccar_instance()
+        for name, identifier in (
+            (str(person), person.app_tracking_id),
+            (str(person) + " simulator", person.simulator_tracking_id),
+        ):
+            device, _ = traccar.get_or_create_device(name, identifier)
+            if device is None:
+                raise RuntimeError(f"Traccar did not create the device {identifier}")
+    except Exception:
+        logger.warning(f"Could not ensure the Traccar devices for {person}", exc_info=True)
+        cache.set(failed_key, True, PERSON_DEVICES_RETRY_BACKOFF_SECONDS)
+        return False
+    cache.set(ensured_key, True, PERSON_DEVICES_ENSURED_SECONDS)
+    return True
+
+
 @receiver(pre_save, sender=Person)
 def register_personal_tracker(sender, instance: Person, **kwargs):
     instance.validate()
@@ -664,25 +700,34 @@ def register_personal_tracker(sender, instance: Person, **kwargs):
         instance.simulator_tracking_id = simulator_random_string
         logger.debug(f"Assigned random string {instance.app_tracking_id} to person {instance}")
         if not instance.is_test_flight_person:  # nobody sends positions for a test pilot: no devices
-            traccar = get_traccar_instance()
-            device, created = traccar.get_or_create_device(str(instance), instance.app_tracking_id)
-            logger.debug(f"Traccar device {device} was created: {created}")
-            if created and original_tracking_id is not None and original_tracking_id != instance.app_tracking_id:
-                original_device = traccar.get_device(original_tracking_id)
-                if original_device is not None:
-                    logger.debug(f"Clearing original device {original_device}")
-                    traccar.delete_device(original_device["id"])
-            device, created = traccar.get_or_create_device(str(instance) + " simulator", instance.simulator_tracking_id)
-            logger.debug(f"Traccar device {device} was created: {created}")
-            if (
-                created
-                and simulator_original_tracking_id is not None
-                and simulator_original_tracking_id != instance.simulator_tracking_id
-            ):
-                original_device = traccar.get_device(simulator_original_tracking_id)
-                if original_device is not None:
-                    logger.debug(f"Clearing original device {original_device}")
-                    traccar.delete_device(original_device["id"])
+            try:
+                traccar = get_traccar_instance()
+                device, created = traccar.get_or_create_device(str(instance), instance.app_tracking_id)
+                logger.debug(f"Traccar device {device} was created: {created}")
+                if created and original_tracking_id is not None and original_tracking_id != instance.app_tracking_id:
+                    original_device = traccar.get_device(original_tracking_id)
+                    if original_device is not None:
+                        logger.debug(f"Clearing original device {original_device}")
+                        traccar.delete_device(original_device["id"])
+                device, created = traccar.get_or_create_device(str(instance) + " simulator", instance.simulator_tracking_id)
+                logger.debug(f"Traccar device {device} was created: {created}")
+                if (
+                    created
+                    and simulator_original_tracking_id is not None
+                    and simulator_original_tracking_id != instance.simulator_tracking_id
+                ):
+                    original_device = traccar.get_device(simulator_original_tracking_id)
+                    if original_device is not None:
+                        logger.debug(f"Clearing original device {original_device}")
+                        traccar.delete_device(original_device["id"])
+            except Exception:
+                # Traccar being down or rejecting our login must not stop the person (and the team they are being
+                # added to) from being created. The devices are registered later by ensure_person_traccar_devices,
+                # when the app asks for its profile or its current flight.
+                logger.warning(
+                    f"Could not register the Traccar devices for new person {instance}, will retry when the app asks",
+                    exc_info=True,
+                )
     else:
         original = Person.objects.get(pk=instance.pk)
         # Update traccar device names

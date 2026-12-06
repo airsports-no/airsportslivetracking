@@ -13,6 +13,7 @@ import redis
 import rest_framework.exceptions as drf_exceptions
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
+from display.signals import ensure_person_traccar_devices
 from display.services.received_positions import last_received_position_time
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -679,12 +680,15 @@ class UserPersonViewSet(GenericViewSet):
     @action(detail=False, methods=["get"])
     def retrieve_profile(self, request, *args, **kwargs):
         instance = self.get_object()
+        # The app learns its tracking id here; register its Traccar devices now if creating the person could not.
+        ensure_person_traccar_devices(instance)
         serializer = self.get_serializer(instance)
         return Response(serializer.data)
 
     @action(detail=False, methods=["get"])
     def get_current_sim_navigation_task(self, request, *args, **kwargs):
         person = self.get_object()
+        ensure_person_traccar_devices(person)
         contestants_data = Contestant.get_contestant_for_device_at_time(
             TrackingService.TRACCAR, person.simulator_tracking_id, datetime.datetime.now(datetime.timezone.utc)
         )
@@ -693,6 +697,7 @@ class UserPersonViewSet(GenericViewSet):
     @action(detail=False, methods=["get"])
     def get_current_app_navigation_task(self, request, *args, **kwargs):
         person = self.get_object()
+        ensure_person_traccar_devices(person)
         contestants_data = Contestant.get_contestant_for_device_at_time(
             TrackingService.TRACCAR, person.app_tracking_id, datetime.datetime.now(datetime.timezone.utc)
         )
