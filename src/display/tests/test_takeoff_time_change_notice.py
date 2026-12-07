@@ -5,6 +5,7 @@ and the Celery task and the push are patched.
 """
 
 import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core import mail
@@ -286,7 +287,7 @@ class TestEveryChangeInAnHourIsTold(NoticeBase):
         flight_pk = flight.pk
         made = []
 
-        def make_flight_order(contestant_pk, email, first_name, transmit_immediately=False):
+        def make_flight_order(contestant_pk, email, first_name, transmit_immediately=False, reuse_existing=False):
             made.append(contestant_pk)
             EmailMapLink.objects.create(contestant_id=contestant_pk, orders=b"order")
 
@@ -350,7 +351,10 @@ class TestEveryChangeInAnHourIsTold(NoticeBase):
 
 
 class TestOneWorkerMakesTheFlightOrder(NoticeBase):
-    """Two workers for two changes of one flight: the flight order one of them e-mailed is not deleted by the other."""
+    """
+    Two workers for one flight: the flight order one of them e-mailed is not deleted by the other. The protection is the
+    contestant's row lock in the database, not the cache (which the position processor clears when it starts).
+    """
 
     def setUp(self):
         super().setUp()
@@ -359,50 +363,53 @@ class TestOneWorkerMakesTheFlightOrder(NoticeBase):
         type(self.flight).objects.filter(pk=self.flight.pk).update(takeoff_time=self.old + minutes(25))
         self.flight.refresh_from_db()
         EmailMapLink.objects.filter(contestant=self.flight).delete()
-        self.addCleanup(cache.delete, f"takeoff_time_flight_order_owner:{self.flight.pk}")
 
-    def test_a_worker_that_finds_the_order_made_meanwhile_does_not_make_another(self, *_args):
-        made = []
+    def generate(self, **kwargs):
+        from display import tasks
 
-        def make_flight_order(contestant_pk, email, first_name, transmit_immediately=False):
-            made.append(contestant_pk)
-            EmailMapLink.objects.create(contestant_id=contestant_pk, orders=b"order")
+        # (the task closes stale connections after a long generation: not inside the test's own transaction)
+        with patch.object(tasks, "append_cache_dict"), patch.object(tasks, "connections", SimpleNamespace(all=lambda: [])):
+            tasks.generate_and_maybe_notify_flight_order(self.flight.pk, "pilot@example.com", "Pilot", False, **kwargs)
 
-        # The other worker owns the claim while this one starts, and has made the order by the time it is released
-        cache.set(f"takeoff_time_flight_order_owner:{self.flight.pk}", "someone-else", 60)
-        waits = []
-
-        def other_worker_finishes(seconds):
-            waits.append(seconds)
+    def test_an_order_made_by_another_worker_meanwhile_is_kept_even_when_the_cache_is_cleared(self, *_args):
+        def slow_generation(contestant):
+            # While this worker generates, another one makes (and e-mails) its order, and the cache is cleared
             EmailMapLink.objects.create(contestant=self.flight, orders=b"theirs")
-            cache.delete(f"takeoff_time_flight_order_owner:{self.flight.pk}")
+            cache.clear()
+            return b"mine"
 
-        with patch.object(notices.time, "sleep", side_effect=other_worker_finishes), patch(
-            "display.tasks.generate_and_maybe_notify_flight_order", side_effect=make_flight_order
-        ), patch("display.services.push_notifications.send_to_person", return_value=1):
-            sent = notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c1")
+        with patch(
+            "display.flight_order_and_maps.generate_flight_orders.generate_flight_orders", side_effect=slow_generation
+        ):
+            self.generate(reuse_existing=True)
 
-        self.assertTrue(sent)
-        self.assertEqual([], made, "the order the other worker made is used, not replaced")
-        self.assertEqual(1, len(waits))
-        self.assertEqual(1, EmailMapLink.objects.filter(contestant=self.flight).count())
-        link = EmailMapLink.objects.get(contestant=self.flight)
-        self.assertIn(link.get_absolute_url(), mail.outbox[-1].body)
+        links = EmailMapLink.objects.filter(contestant=self.flight)
+        self.assertEqual([b"theirs"], [bytes(link.orders) for link in links])
 
-    def test_a_claim_that_is_never_released_does_not_block_for_ever_and_is_not_overridden(self, *_args):
-        cache.set(f"takeoff_time_flight_order_owner:{self.flight.pk}", "dead-worker", 600)
-        with patch.object(notices, "FLIGHT_ORDER_CLAIM_WAIT_SECONDS", 0), patch(
-            "display.tasks.generate_and_maybe_notify_flight_order"
-        ) as generate, patch("display.services.push_notifications.send_to_person", return_value=1):
-            sent = notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c2")
-        self.assertTrue(sent)  # the message goes out, with the task's page
-        generate.assert_not_called()
-        self.assertEqual("dead-worker", cache.get(f"takeoff_time_flight_order_owner:{self.flight.pk}"))
+    def test_an_order_is_replaced_when_the_caller_did_not_ask_to_reuse(self, *_args):
+        EmailMapLink.objects.create(contestant=self.flight, orders=b"old")
+        with patch(
+            "display.flight_order_and_maps.generate_flight_orders.generate_flight_orders", return_value=b"new"
+        ):
+            self.generate()
+        self.assertEqual([b"new"], [bytes(link.orders) for link in EmailMapLink.objects.filter(contestant=self.flight)])
 
-    def test_the_claim_is_released_after_making_the_order(self, *_args):
+    def test_the_notice_asks_for_the_order_to_be_reused(self, *_args):
         with patch("display.tasks.generate_and_maybe_notify_flight_order") as generate, patch(
             "display.services.push_notifications.send_to_person", return_value=1
         ):
-            notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c3")
+            notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c1")
         generate.assert_called_once()
-        self.assertIsNone(cache.get(f"takeoff_time_flight_order_owner:{self.flight.pk}"))
+        self.assertTrue(generate.call_args.kwargs["reuse_existing"])
+
+    def test_a_pilot_name_with_markup_is_escaped_in_the_html_of_the_mail(self, *_args):
+        pilot = self.flight.team.crew.member1
+        pilot.first_name = "<img src=x onerror=alert(1)>"
+        pilot.save()
+        with patch("display.tasks.generate_and_maybe_notify_flight_order"), patch(
+            "display.services.push_notifications.send_to_person", return_value=1
+        ):
+            notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c2")
+        html = mail.outbox[-1].alternatives[0][0]
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("&lt;img src=x", html)

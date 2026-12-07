@@ -267,12 +267,16 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     # finishes first (and the flight is found missing here) or waits until the track is saved (and then sees a flight
     # that has flown). Held for the writes only, not for the parsing above or the processing below.
     with transaction.atomic():
-        if not Contest.objects.select_for_update().filter(pk=contestant_object.navigation_task.contest_id).exists() or not (
-            Contestant.objects.filter(pk=contestant_object.pk).exists()
-        ):
+        if not Contest.objects.select_for_update().filter(pk=contestant_object.navigation_task.contest_id).exists():
+            raise GpxImportError("The contest no longer exists, so the track was not imported")
+        try:
+            # The timing as it is now (a scheduling run may have moved the flight while the file was being read): the finish
+            # time below is derived from it
+            contestant_object.refresh_from_db(fields=["takeoff_time", "tracker_start_time", "finished_by_time"])
+        except Contestant.DoesNotExist:
             raise GpxImportError(
                 "The flight no longer exists (it was deleted, for example by a scheduling run), so the track was not imported"
-            )
+            ) from None
         if contestant_object.finished_by_time > now:
             contestant_object.finished_by_time = max(contestant_object.takeoff_time + datetime.timedelta(seconds=1), now)
             contestant_object.save(update_fields=["finished_by_time"])

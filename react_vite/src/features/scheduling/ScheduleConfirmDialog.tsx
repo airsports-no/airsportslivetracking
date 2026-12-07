@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { formatPlanTime, hasSeconds } from './scheduleRun';
+import { formatPlanTime, hasSeconds, offsetsDiffer } from './scheduleRun';
 
 /** What a run would do, as the server's preview (a dry run) returns it. */
 export interface SchedulePlan {
@@ -97,10 +97,12 @@ const ScheduleConfirmDialog: React.FC<ScheduleConfirmDialogProps> = ({ pending, 
                             {retimed.map(item => {
                                 // 10:00:50 -> 10:00:00 must not read 10:00 -> 10:00
                                 const seconds = hasSeconds(item.old_takeoff_time) || hasSeconds(item.new_takeoff_time);
+                                // 02:30 -> 02:30 on the night the clocks go back: say which one
+                                const offset = offsetsDiffer(item.old_takeoff_time, item.new_takeoff_time, timeZone);
                                 return (
                                     <li key={item.contestant}>
-                                        #{item.contestant_number} {item.label}: {formatPlanTime(item.old_takeoff_time, timeZone, seconds)}
-                                        {' '}&rarr; <strong>{formatPlanTime(item.new_takeoff_time, timeZone, seconds)}</strong>
+                                        #{item.contestant_number} {item.label}: {formatPlanTime(item.old_takeoff_time, timeZone, seconds, offset)}
+                                        {' '}&rarr; <strong>{formatPlanTime(item.new_takeoff_time, timeZone, seconds, offset)}</strong>
                                     </li>
                                 );
                             })}

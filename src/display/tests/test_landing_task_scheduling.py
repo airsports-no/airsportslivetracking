@@ -207,3 +207,49 @@ class TestLandingTaskRun(APITestCase):
         self.assertEqual(TAKEOFF + datetime.timedelta(minutes=20), self.takeoffs()[flight.pk])
         self.assertEqual(1, self.task.contestant_set.count())
         self.assertNotEqual(plan["fingerprint"], response.data["plan"]["fingerprint"])
+
+    def test_the_preview_warns_about_a_flight_of_the_same_pilot_in_another_task_over_the_whole_window(self, *_args):
+        other = NavigationTask.objects.create(
+            name="Other Landing Task",
+            contest=self.contest,
+            route=Route.objects.create(name="Other Route", waypoints=[], takeoff_gates=[], landing_gates=[]),
+            original_scorecard=Scorecard.get_originals().get(shortcut_name="Landing"),
+            start_time=START,
+            finish_time=FINISH,
+            wind_speed=0,
+            wind_direction=0,
+            minutes_to_starting_point=5,
+            minutes_to_landing=5,
+        )
+        Contestant.objects.create(
+            navigation_task=other,
+            team=self.teams[0].team,
+            contestant_number=1,
+            takeoff_time=TAKEOFF,
+            tracker_start_time=START,
+            finished_by_time=FINISH,
+            air_speed=70,
+            minutes_to_starting_point=5,
+            wind_speed=0,
+            wind_direction=0,
+        )
+
+        response = self.post(dry_run=True)
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertTrue(any("Other Landing Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
+
+        # A viewer who may not open that task is told only that there is another flight
+        NavigationTask.objects.filter(pk=other.pk).update(is_public=False)
+        stranger = get_user_model().objects.create(email="landing-viewer@example.com")
+        assign_perm("view_contest", stranger, self.contest)
+        assign_perm("change_contest", stranger, self.contest)
+        other_contest = Contest.objects.create(
+            name="Hidden", time_zone="Europe/Oslo", start_time=START, finish_time=FINISH, location="60.0,11.0", is_public=False
+        )
+        NavigationTask.objects.filter(pk=other.pk).update(contest=other_contest)
+        self.client.force_login(stranger)
+        restricted = self.post(dry_run=True)
+        joined = " ".join(restricted.data["warnings"])
+        self.assertNotIn("Other Landing Task", joined)
+        self.assertIn("do not have access", joined)

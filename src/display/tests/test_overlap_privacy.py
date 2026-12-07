@@ -158,3 +158,27 @@ class TestTheOverlapFieldsOfAContestantKeepOtherTasksPrivate(PrivacyBase):
         flight = self.contestant()
         overlaps = self.serialiser(self.stranger).get_overlapping_tasks(flight)
         self.assertIsNone(overlaps[0]["task_name"])
+
+    def test_a_name_with_markup_is_escaped_in_the_html_warning(self, *_args):
+        # The task detail renders these warnings as HTML: whatever a pilot has entered as a name must not become markup
+        person = self.teams[0].team.crew.member1
+        person.first_name = "<img src=x onerror=alert(1)>"
+        person.save()
+        self.secret_flight()
+        flight = self.contestant()
+        warnings = [str(w) for w in self.serialiser(self.user).get_overlap_warnings(flight)]
+        self.assertTrue(any("do not have access" in w for w in warnings), warnings)
+        joined = " | ".join(warnings)
+        self.assertNotIn("<img", joined)
+        self.assertIn("&lt;img src=x", joined)
+
+    def test_the_scheduling_response_gives_a_name_with_markup_as_plain_text(self, *_args):
+        # The scheduling page renders warnings as text nodes, so they are not HTML-escaped on the server (that would show "&lt;")
+        person = self.teams[0].team.crew.member1
+        person.first_name = "<b>Bold</b>"
+        person.save()
+        self.secret_flight()
+        response = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertNothingSecret(response.data["warnings"])
+        self.assertNotIn("&lt;", " ".join(response.data["warnings"]))

@@ -24,8 +24,8 @@ export const checkThenRun = async (call: ScheduleCall, formData: any): Promise<C
 export const confirmRun = (call: ScheduleCall, pending: PendingRun): Promise<any> =>
     call({ ...pending.formData, fingerprint: pending.plan.fingerprint });
 
-/** A time of the plan as the organiser reads it: in the task's time zone, with seconds when [withSeconds]. */
-export const formatPlanTime = (value: string, timeZone: string, withSeconds = false): string =>
+/** A time of the plan as the organiser reads it: in the task's time zone, with seconds and/or the UTC offset when asked. */
+export const formatPlanTime = (value: string, timeZone: string, withSeconds = false, withOffset = false): string =>
     new Date(value).toLocaleString([], {
         timeZone,
         month: 'numeric',
@@ -33,7 +33,16 @@ export const formatPlanTime = (value: string, timeZone: string, withSeconds = fa
         hour: '2-digit',
         minute: '2-digit',
         ...(withSeconds ? { second: '2-digit' as const } : {}),
+        ...(withOffset ? { timeZoneName: 'shortOffset' as const } : {}),
     });
 
 /** Whether a time of the plan is not on a whole minute (a change is then shown to the second, both times). */
 export const hasSeconds = (value: string): boolean => new Date(value).getUTCSeconds() !== 0;
+
+const offsetOf = (value: string, timeZone: string): string =>
+    new Intl.DateTimeFormat('en', { timeZone, timeZoneName: 'shortOffset' })
+        .formatToParts(new Date(value))
+        .find((part) => part.type === 'timeZoneName')?.value ?? '';
+
+/** Whether two times are in different UTC offsets in the task's zone (the clocks changed between them): then both show it. */
+export const offsetsDiffer = (a: string, b: string, timeZone: string): boolean => offsetOf(a, timeZone) !== offsetOf(b, timeZone);

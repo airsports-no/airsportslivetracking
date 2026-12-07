@@ -3,7 +3,7 @@ import datetime
 import dateutil
 from django.db import transaction
 
-from display.models import ContestantTaskConfiguration, ContestTeam, Contestant
+from display.models import Contest, ContestantTaskConfiguration, ContestTeam, Contestant
 from display.services.contestant_task_compiler import ContestantTaskCompiler
 
 
@@ -127,6 +127,10 @@ def update_contestant_with_related_state(instance: Contestant, validated_data: d
     # only afterwards mirror the resolved tracking/speed defaults back onto
     # ContestTeam.
     with transaction.atomic():
+        # The contest's lock, the one a scheduling run takes before it reads its planning inputs again and writes, and the flight
+        # as it is now: a run that moved it since the request loaded it must not have its times overwritten from the old copy.
+        Contest.objects.select_for_update().get(pk=instance.navigation_task.contest_id)
+        instance.refresh_from_db()
         for field_name, value in normalized_data.items():
             setattr(instance, field_name, value)
         # Serializer/view callers pass gate_times=None when they intend to

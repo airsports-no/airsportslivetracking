@@ -50,7 +50,7 @@ const UpcomingFlightCard: React.FC<UpcomingFlightCardProps> = ({ flight, contest
                                                     <ul className="list-disc list-inside">
                                                         {flight.overlapping_tasks.map((task, idx) => (
                                                             <li key={idx}>
-                                                                {task.task_id == null ? (
+                                                                {task.task_id == null || task.contest_id == null ? (
                                                                     <span>Another task you do not have access to ({task.reason})</span>
                                                                 ) : (
                                                                     <a href={generatePath('NAVIGATION_TASK_DETAIL', { contestId: task.contest_id, navigationTaskId: task.task_id })} className="link" target="_blank" rel="noopener noreferrer">

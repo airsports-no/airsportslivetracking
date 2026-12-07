@@ -150,6 +150,32 @@ describe('ScheduleConfirmDialog', () => {
         expect(text).toMatch(/10:00:00/);
     });
 
+    it('shows the UTC offset of both times when the clocks changed between them', () => {
+        act(() =>
+            root.render(
+                <ScheduleConfirmDialog
+                    pending={pendingRun({
+                        retimed: [{ contestant: 5, label: 'Cy', contestant_number: 5, old_takeoff_time: '2026-10-25T00:30:00Z', new_takeoff_time: '2026-10-25T01:30:00Z' }],
+                    })}
+                    timeZone="Europe/Oslo"
+                    busy={false}
+                    onConfirm={vi.fn()}
+                    onCancel={vi.fn()}
+                />,
+            ),
+        );
+        const text = container.querySelector('[data-testid="schedule-confirm-retimed"]')!.textContent!;
+        expect(text).toMatch(/GMT\+2/);
+        expect(text).toMatch(/GMT\+1/);
+    });
+
+    it('shows a warning that contains markup as text, never as markup', () => {
+        const dangerous = '<img src=x onerror=alert(1)> Pilot (#1)';
+        render({ ...pendingRun({ retimed: [] }), warnings: [dangerous] });
+        expect(container.querySelector('img')).toBeNull();
+        expect(container.textContent).toContain(dangerous);
+    });
+
     it('keeps whole minutes as minutes', () => {
         render(
             pendingRun({

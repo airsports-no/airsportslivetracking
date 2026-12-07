@@ -123,19 +123,39 @@ class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
         shown = {item["contestant"]: item["old_takeoff_time"] for item in response.data["plan"]["retimed"]}
         self.assertEqual(moved.isoformat(), shown[flight.pk])
 
-    def test_the_new_plan_comes_with_its_own_warnings(self, *_args):
-        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
-        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
-        late = (base.TASK_FINISH - minutes(10)).isoformat()
-        checked = self.preview(next_takeoff_time=late)
+    def other_task(self):
+        with open("display/tests/NM.csv", "r") as file:
+            editable_route, _ = EditableRoute.create_from_csv("Other", file.readlines()[1:])
+            route = editable_route.create_precision_route(True, self.scorecard)
+        return NavigationTask.create(
+            name="Other Task",
+            original_scorecard=self.scorecard,
+            contest=self.contest,
+            route=route,
+            start_time=base.TASK_START.isoformat(),
+            finish_time=base.TASK_FINISH.isoformat(),
+        )
 
-        with _ChangeBeforeTheLock(lambda: Contestant.objects.filter(pk=flight.pk).update(takeoff_time=FIRST + minutes(1))).patch():
-            response = self.post(next_takeoff_time=late, fingerprint=checked["fingerprint"])
+    def test_a_plan_that_changed_before_the_confirmation_is_refused_with_the_warnings_of_the_new_plan(self, *_args):
+        # Not under the lock: the check of the confirmation itself (the fingerprint no longer fits) carries the warnings
+        ContestTeam.objects.filter(pk=self.teams[0].pk).update(tracking_device="device", tracker_device_id="SHARED-1")
+        other_task = self.other_task()
+        dry = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
+        checked = dry.data["plan"]
+        self.assertFalse(any("Other Task" in warning for warning in dry.data["warnings"]), dry.data["warnings"])
+        self.make_flight(
+            self.teams[1],
+            FIRST + minutes(5),
+            1,
+            navigation_task=other_task,
+            tracking_device="device",
+            tracker_device_id="SHARED-1",
+        )
+
+        response = self.post(contest_teams=[self.teams[0].pk], fingerprint="not-what-was-checked")
 
         self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
-        self.assertTrue(
-            any("land after the task's finish time" in warning for warning in response.data["warnings"]), response.data["warnings"]
-        )
+        self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
 
     def test_a_run_that_deletes_everything_is_also_checked_under_the_lock(self, *_args):
         self.assertEqual(status.HTTP_200_OK, self.post().status_code)
@@ -175,22 +195,22 @@ class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
 
 
 class TestThePreviewAndTheRunAgree(FollowupBase):
-    """The check keeps the final take-off times (to the second), and the run rebuilds its plan from them: no 409 for an unchanged input."""
+    """The check shows the final take-off times (whole minutes), and the run rebuilds its plan from them: no 409 for an unchanged input."""
 
-    def test_a_flight_kept_at_its_seconds_next_to_a_locked_flight_is_the_same_plan_in_the_run(self, *_args):
+    def test_a_flight_at_a_time_with_seconds_is_shown_as_re_timed_to_the_whole_minute_in_check_and_run(self, *_args):
         locked = self.make_flight(self.teams[2], FIRST + datetime.timedelta(seconds=50), 7, schedule_locked=True)
-        kept = FIRST + minutes(5) + datetime.timedelta(seconds=50)  # exactly the 5 minute start interval after the locked one
-        flight = self.make_flight(self.teams[0], kept, 1)
+        off_the_minute = FIRST + minutes(5) + datetime.timedelta(seconds=50)
+        flight = self.make_flight(self.teams[0], off_the_minute, 1)
 
         plan = self.preview(contest_teams=[self.teams[0].pk])
-        self.assertEqual([], plan["retimed"], "a valid time to the second is not changed")
+        self.assertEqual([(FIRST + minutes(6)).isoformat()], [item["new_takeoff_time"] for item in plan["retimed"]])
         response = self.post(contest_teams=[self.teams[0].pk], fingerprint=plan["fingerprint"])
 
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()
         locked.refresh_from_db()
-        self.assertEqual(kept, flight.takeoff_time)
-        self.assertEqual(FIRST + datetime.timedelta(seconds=50), locked.takeoff_time)
+        self.assertEqual(FIRST + minutes(6), flight.takeoff_time)
+        self.assertEqual(FIRST + datetime.timedelta(seconds=50), locked.takeoff_time, "a locked flight keeps its seconds")
 
     def test_a_flight_moved_after_a_locked_one_at_a_second_offset_lands_on_the_next_whole_minute_in_check_and_run(self, *_args):
         self.make_flight(self.teams[2], FIRST + datetime.timedelta(seconds=50), 7, schedule_locked=True)

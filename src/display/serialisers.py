@@ -904,7 +904,7 @@ class NavigationTasksSummaryParticipationSerialiser(serializers.ModelSerializer)
         future_contestants = navigation_task.contestant_set.filter(
             team__crew__member1=person, finished_by_time__gt=datetime.datetime.now(datetime.timezone.utc)
         )
-        serialiser = ContestantSerialiser(future_contestants, many=True, read_only=True)
+        serialiser = ContestantSerialiser(future_contestants, many=True, read_only=True, context=self.context)
         return serialiser.data
 
     def get_past_contestants(self, navigation_task):
@@ -912,7 +912,7 @@ class NavigationTasksSummaryParticipationSerialiser(serializers.ModelSerializer)
         past_contestants = navigation_task.contestant_set.filter(
             team__crew__member1=person, finished_by_time__lte=datetime.datetime.now(datetime.timezone.utc)
         )
-        serialiser = ContestantSerialiser(past_contestants, many=True, read_only=True)
+        serialiser = ContestantSerialiser(past_contestants, many=True, read_only=True, context=self.context)
         return serialiser.data
 
 

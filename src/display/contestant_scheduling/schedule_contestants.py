@@ -243,6 +243,7 @@ def schedule_landing_task(
     returns the plan and writes nothing; a real run is made inside one transaction, under the contest's lock, and only when
     the flights it was planned from are still as they were (see _InputsChanged).
     """
+    next_takeoff_time = _up_to_the_minute(next_takeoff_time)
     window_start, window_end = navigation_task.start_time, navigation_task.finish_time
     if not (window_start <= next_takeoff_time <= window_end):
         zone = navigation_task.contest.time_zone
@@ -262,10 +263,36 @@ def schedule_landing_task(
     retimed, created, fixed, takeoff = inputs.retimed, inputs.created, inputs.fixed, inputs.takeoff
     plan = _make_plan([], retimed, created, fixed, include_self_booked)
     notes = [LANDING_NOTE]
+
+    def plan_warnings() -> List[str]:
+        # Every flight is tracked for the whole window of the task
+        rows = [
+            _OverlapRow(
+                _flight_label(flight.existing),
+                flight.existing.team,
+                window_start,
+                window_end,
+                _own_tracker_id(flight.existing),
+                flight.existing.tracking_service,
+            )
+            for flight, _takeoff in retimed
+        ] + [
+            _OverlapRow(
+                _team_label(flight.contest_team),
+                flight.contest_team.team,
+                window_start,
+                window_end,
+                flight.contest_team.get_tracker_id(),
+                flight.contest_team.tracking_service,
+            )
+            for flight, _takeoff in created
+        ]
+        return _planned_overlap_warnings(navigation_task, rows, viewer)
+
     if dry_run:
-        return ScheduleResult(True, [], notes, [], plan=plan)
+        return ScheduleResult(True, [], notes, plan_warnings(), plan=plan)
     # Re-timing existing flights needs the confirmation of what was shown
-    _check_confirmation(plan, confirmed_fingerprint, require=True)
+    _check_confirmation(plan, confirmed_fingerprint, require=True, warnings=plan_warnings)
 
     try:
         with transaction.atomic():
@@ -439,11 +466,15 @@ def _inputs_hash(navigation_task: NavigationTask, flights: List[Contestant], sel
     teams = [
         [ct.pk, ct.air_speed, ct.tracking_service, ct.tracker_device_id, ct.tracking_device, team_row(ct.team)] for ct in selected
     ]
+    # The task itself (its window, wind and route) is read from the database every time: the check under the lock then sees a
+    # change made since the plan was made
+    navigation_task.refresh_from_db()
     task = [
         navigation_task.wind_speed,
         navigation_task.wind_direction,
         navigation_task.minutes_to_starting_point,
         navigation_task.minutes_to_landing,
+        navigation_task.route_id,
         navigation_task.start_time.isoformat(),
         navigation_task.finish_time.isoformat(),
     ]
@@ -501,6 +532,12 @@ class SchedulePlan:
             "fingerprint": self.fingerprint,
             "needs_confirmation": self.needs_confirmation,
         }
+
+
+def _up_to_the_minute(moment: datetime.datetime) -> datetime.datetime:
+    """The scheduler only writes whole minutes: the first take-off time asked for, rounded up (never earlier than asked)."""
+    floored = moment.replace(second=0, microsecond=0)
+    return floored if floored == moment else floored + datetime.timedelta(minutes=1)
 
 
 def _whole_second_utc(moment: datetime.datetime) -> datetime.datetime:
@@ -827,7 +864,9 @@ def _make_plan(
     return plan
 
 
-def _check_confirmation(plan: SchedulePlan, confirmed_fingerprint: Optional[str], require: bool = False) -> None:
+def _check_confirmation(
+    plan: SchedulePlan, confirmed_fingerprint: Optional[str], require: bool = False, warnings=None
+) -> None:
     """
     A run that deletes (or, with require, one that moves flights) needs the fingerprint of the plan that was shown; one that is
     sent must match the plan this run makes: the deletions, the times of every flight it moves or makes, and the flights it
@@ -839,6 +878,7 @@ def _check_confirmation(plan: SchedulePlan, confirmed_fingerprint: Optional[str]
                 "This run would not do what was shown to you (something changed in between). Look at what it does now and "
                 "confirm it again.",
                 plan,
+                warnings() if warnings else [],
             )
     elif plan.deletions or (require and plan.needs_confirmation):
         raise SchedulePlanChanged(
@@ -846,6 +886,7 @@ def _check_confirmation(plan: SchedulePlan, confirmed_fingerprint: Optional[str]
             f"{f', {len(plan.deletions)} of them deleting them' if plan.deletions else ''}. Check the run first and "
             "confirm what it lists.",
             plan,
+            warnings() if warnings else [],
         )
 
 
@@ -1000,6 +1041,7 @@ def schedule_and_create_contestants_navigation_tasks(
     """
     if next_takeoff_time is None:
         next_takeoff_time = first_takeoff_time
+    next_takeoff_time = _up_to_the_minute(next_takeoff_time)
     if tracker_switch_time < tracker_leadtime_minutes:
         # Equal is fine (the solver keeps the larger of the two apart); the form and the API check this first.
         raise ValidationError(
@@ -1114,7 +1156,7 @@ def schedule_and_create_contestants_navigation_tasks(
             + "."
         )
 
-    if dry_run:
+    def plan_warnings() -> List[str]:
         rows = [
             (
                 flight.definition.label,
@@ -1123,10 +1165,29 @@ def schedule_and_create_contestants_navigation_tasks(
             )
             for flight, takeoff in retimed + created
         ]
-        warnings = _late_flight_warnings(navigation_task, rows)
-        warnings.extend(_planned_overlap_warnings(navigation_task, retimed + created, tracker_leadtime_minutes, viewer))
-        return ScheduleResult(True, [], notes, warnings, plan=plan)
-    _check_confirmation(plan, confirmed_fingerprint)
+        found = _late_flight_warnings(navigation_task, rows)
+        found.extend(
+            _planned_overlap_warnings(
+                navigation_task,
+                [
+                    _OverlapRow(
+                        flight.definition.label,
+                        flight.contest_team.team,
+                        tracking_window.tracker_start_time(takeoff, tracker_leadtime_minutes),
+                        tracking_window.finished_by_time(takeoff + datetime.timedelta(minutes=flight.definition.flight_time)),
+                        getattr(flight.definition, "tracker_id", None),
+                        flight.definition.tracker_service,
+                    )
+                    for flight, takeoff in retimed + created
+                ],
+                viewer,
+            )
+        )
+        return found
+
+    if dry_run:
+        return ScheduleResult(True, [], notes, plan_warnings(), plan=plan)
+    _check_confirmation(plan, confirmed_fingerprint, warnings=plan_warnings)
 
     # 4. Make it.
     try:
@@ -1307,12 +1368,19 @@ def _late_flight_warnings(
     return warnings
 
 
-def _planned_overlap_warnings(
-    navigation_task: NavigationTask,
-    planned: List[Tuple[_Flight, datetime.datetime]],
-    lead_minutes: int,
-    viewer=EVERYONE,
-) -> List[str]:
+@dataclass
+class _OverlapRow:
+    """A flight a plan would make, as far as clashes with other tasks are concerned."""
+
+    label: str
+    team: object
+    start: datetime.datetime  # tracker start
+    end: datetime.datetime  # finished by
+    tracker_id: Optional[str]
+    tracker_service: str
+
+
+def _planned_overlap_warnings(navigation_task: NavigationTask, planned: List[_OverlapRow], viewer=EVERYONE) -> List[str]:
     """
     The clashes with other tasks a plan would make, for the preview: the same aircraft, pilot, copilot or tracker in a
     flight of another task whose tracking window overlaps the planned one. (After the run the saved flights are checked
@@ -1323,21 +1391,18 @@ def _planned_overlap_warnings(
 
     time_zone = navigation_task.contest.time_zone
     warnings = []
-    for flight, takeoff in planned:
-        definition = flight.definition
-        start = tracking_window.tracker_start_time(takeoff, lead_minutes)
-        end = tracking_window.finished_by_time(takeoff + datetime.timedelta(minutes=definition.flight_time))
-        crew = flight.contest_team.team.crew
-        who = Q(team__aeroplane=flight.contest_team.team.aeroplane)
+    for row in planned:
+        crew = row.team.crew
+        who = Q(team__aeroplane=row.team.aeroplane)
         for person in (crew.member1, crew.member2):
             if person is not None:
                 who |= Q(team__crew__member1=person) | Q(team__crew__member2=person)
         # The same physical tracker, whoever flies with it: the identity the saved flights are checked by (Contestant.
         # get_overlapping_tasks: the tracking service and the device id)
-        if getattr(definition, "tracker_id", None):
-            who |= Q(tracking_service=definition.tracker_service, tracker_device_id=definition.tracker_id)
+        if row.tracker_id:
+            who |= Q(tracking_service=row.tracker_service, tracker_device_id=row.tracker_id)
         others = (
-            Contestant.objects.filter(who, tracker_start_time__lte=end, finished_by_time__gte=start)
+            Contestant.objects.filter(who, tracker_start_time__lte=row.end, finished_by_time__gte=row.start)
             .exclude(navigation_task=navigation_task)
             .select_related("navigation_task__contest")
         )
@@ -1357,10 +1422,10 @@ def _planned_overlap_warnings(
                 continue
             seen.add(other.navigation_task_id)
             warnings.append(
-                f"{definition.label}: also used in the task \"{other.navigation_task.name}\" of the contest "
+                f"{row.label}: also used in the task \"{other.navigation_task.name}\" of the contest "
                 f"\"{other.navigation_task.contest.name}\" at {other.takeoff_time.astimezone(time_zone):%H:%M} "
                 f"({time_zone})."
             )
         if hidden:
-            warnings.append(_hidden_overlap_warning(definition.label, "this aircraft, pilot, copilot or tracker"))
+            warnings.append(_hidden_overlap_warning(row.label, "this aircraft, pilot, copilot or tracker"))
     return warnings

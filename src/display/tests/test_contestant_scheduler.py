@@ -14,7 +14,7 @@ class TestContestantScheduler(TestCase):
             TeamDefinition(0, 5, "something1", "traccar", "aircraft_one", 1, 2, False, None),
             TeamDefinition(1, 5, "something2", "traccar", "aircraft_one", 3, 4, False, None),
         ]
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)  # the solver works on whole minutes
         solver = Solver(now, teams, minimum_start_interval=0, aircraft_switch_time=0)
         team_definitions = solver.schedule_teams()
         self.assertTrue(solver.optimal_solution)
@@ -30,7 +30,7 @@ class TestContestantScheduler(TestCase):
             TeamDefinition(0, 2, "something", "traccar", "aircraft_one", 1, 2, False, None),
             TeamDefinition(1, 5, "something2", "traccar", "aircraft_two", 3, 4, False, None),
         ]
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)  # the solver works on whole minutes
         solver = Solver(now, teams, minimum_start_interval=2, minimum_finish_interval=5)
         team_definitions = solver.schedule_teams()
         self.assertTrue(solver.optimal_solution)
@@ -43,7 +43,7 @@ class TestContestantScheduler(TestCase):
             TeamDefinition(0, 5, "something", "traccar", "aircraft_one", 1, 2, False, None),
             TeamDefinition(1, 6, "something2", "traccar", "aircraft_two", 3, 4, False, None),
         ]
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)  # the solver works on whole minutes
         solver = Solver(now, teams, minimum_start_interval=0, minimum_finish_interval=3)
         team_definitions = solver.schedule_teams()
         self.assertTrue(solver.optimal_solution)
@@ -56,7 +56,7 @@ class TestContestantScheduler(TestCase):
             TeamDefinition(0, 5, "something", "traccar", "aircraft_one", 1, 2, False, None),
             TeamDefinition(1, 5, "something", "traccar", "aircraft_two", 3, 4, False, None),
         ]
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)  # the solver works on whole minutes
         solver = Solver(
             now,
             teams,
@@ -82,7 +82,7 @@ class TestContestantScheduler(TestCase):
             TeamDefinition(0, 5, "something", "traccar", "aircraft_one", 1, 2, False, None),
             TeamDefinition(1, 5, "something", "traccar", "aircraft_two", 1, None, False, None),
         ]
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)  # the solver works on whole minutes
         solver = Solver(
             now,
             teams,

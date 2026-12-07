@@ -101,14 +101,16 @@ class TestSchedulerStability(TestCase):
         self.assertGreaterEqual(team.start_time, self.START + datetime.timedelta(minutes=89, seconds=30))
         self.assertEqual(self.START + datetime.timedelta(minutes=90), team.start_time)
 
-    def test_the_current_schedule_is_returned_to_the_second(self):
+    def test_a_current_schedule_with_seconds_is_returned_on_whole_minutes(self):
         current = {
             0: self.START + datetime.timedelta(seconds=50),
             1: self.START + datetime.timedelta(minutes=5, seconds=50),
         }
         teams = [self.team(pk, current=current[pk]) for pk in (0, 1)]
         solved = self.solve(teams)
-        self.assertEqual(current, solved)
+        for moment in solved.values():
+            self.assertEqual((0, 0), (moment.second, moment.microsecond))
+        self.assertGreaterEqual(abs((solved[1] - solved[0]).total_seconds()), 300)
 
     def test_seconds_are_not_kept_inside_the_computed_part_of_a_fixed_flights_tracker_window(self):
         # The fixed flight takes off at 12:00 (computed tracker window from 11:45), its stored window starts at 11:55. The

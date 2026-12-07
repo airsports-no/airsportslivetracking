@@ -2797,7 +2797,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 flight_mode=flight_mode,
             )
             send_self_registration_flight_order(contestant, request.user.email, request.user.first_name)
-            return Response(ContestantSerialiser(contestant).data, status=status.HTTP_201_CREATED)
+            return Response(ContestantSerialiser(contestant, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
     @action(
         detail=True,
@@ -3012,24 +3012,28 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             if data.get("shift_times") and data.get("time_shift_minutes") is not None
             else None
         )
-        contestants = navigation_task.contestant_set.select_related("contestanttrack").filter(
-            pk__in=data["contestant_ids"]
-        )
         updated = 0
-        for contestant in contestants:
-            if is_calculator_running(contestant.pk) or is_dispatch_pending(contestant.pk):
-                continue
-            if data.get("update_wind"):
-                contestant.wind_speed = data.get("wind_speed")
-                contestant.wind_direction = data.get("wind_direction")
-                contestant.predefined_gate_times = None
-            if delta is not None:
-                contestant.tracker_start_time += delta
-                contestant.takeoff_time += delta
-                contestant.finished_by_time += delta
-                contestant.predefined_gate_times = None
-            contestant.save()
-            updated += 1
+        # The contest's lock, the one a scheduling run takes before it reads its planning inputs again and writes: a shift is
+        # either seen by that run (and the run asks for confirmation again) or made after it
+        with transaction.atomic():
+            Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
+            contestants = navigation_task.contestant_set.select_related("contestanttrack").filter(
+                pk__in=data["contestant_ids"]
+            )
+            for contestant in contestants:
+                if is_calculator_running(contestant.pk) or is_dispatch_pending(contestant.pk):
+                    continue
+                if data.get("update_wind"):
+                    contestant.wind_speed = data.get("wind_speed")
+                    contestant.wind_direction = data.get("wind_direction")
+                    contestant.predefined_gate_times = None
+                if delta is not None:
+                    contestant.tracker_start_time += delta
+                    contestant.takeoff_time += delta
+                    contestant.finished_by_time += delta
+                    contestant.predefined_gate_times = None
+                contestant.save()
+                updated += 1
         return Response({"updated": updated})
 
     @action(detail=True, methods=["post"])
@@ -4524,7 +4528,7 @@ class ContestantViewSet(ModelViewSet):
         if contestant.schedule_locked:
             contestant.schedule_locked = False
             contestant.save(update_fields=["schedule_locked"])
-        return Response(ContestantSerialiser(contestant).data)
+        return Response(ContestantSerialiser(contestant, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def recalculate_with_start_time(self, request, pk=None, **kwargs):

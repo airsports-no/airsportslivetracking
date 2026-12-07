@@ -123,6 +123,24 @@ class TestNavigationTaskAndContestantManagementRestActions(APITestCase):
         self.assertEqual(c1.wind_speed, 12.5)
         self.assertEqual(c1.wind_direction, 270)
 
+    def test_batch_update_contestants_takes_the_contest_lock_before_it_saves(self, *args):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        c1 = self._make_contestant(1)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(
+                self._url("batch-update-contestants"),
+                {"contestant_ids": [c1.pk], "shift_times": True, "time_shift_minutes": 15},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        statements = [query["sql"] for query in queries]
+        locked = [i for i, sql in enumerate(statements) if "FOR UPDATE" in sql.upper() and "display_contest" in sql]
+        saved = [i for i, sql in enumerate(statements) if sql.upper().startswith("UPDATE") and "display_contestant" in sql]
+        self.assertTrue(locked and saved, statements)
+        self.assertLess(locked[0], saved[0])
+
     @patch("display.viewsets.is_calculator_running", return_value=True)
     def test_batch_update_contestants_skips_currently_running_calculator(self, _mock_running, *args):
         c1 = self._make_contestant(1)

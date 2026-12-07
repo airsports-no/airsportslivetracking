@@ -3,6 +3,7 @@ Importing a GPX track takes the contest's lock (the one a scheduling run's write
 finds out when the flight was deleted meanwhile instead of reporting a saved track.
 """
 
+import datetime
 from unittest.mock import patch
 
 from django.db import connection
@@ -50,3 +51,11 @@ class TestGpxImportLock(base.SchedulingSafetyBase):
         self.assertIn("no longer exists", str(caught.exception))
         self.assertFalse(ContestantUploadedTrack.objects.filter(contestant_id=pk).exists())
         self.processor.assert_not_called()
+
+    def test_a_flight_the_scheduler_moved_meanwhile_gets_its_finish_time_from_the_moved_take_off(self, *_args):
+        flight = self.make_flight(self.teams[0], base.FIRST + base.minutes(10), 1)
+        moved = base.FIRST + base.minutes(90)
+        # The scheduler's write, after this copy of the flight was loaded
+        Contestant.objects.filter(pk=flight.pk).update(takeoff_time=moved, finished_by_time=moved + base.minutes(60))
+        playback.insert_gpx_file(flight, GPX)
+        self.assertEqual(moved + datetime.timedelta(seconds=1), Contestant.objects.get(pk=flight.pk).finished_by_time)

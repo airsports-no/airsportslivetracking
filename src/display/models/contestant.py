@@ -724,8 +724,13 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             ("Copilot collision", "the copilot"),
         ):
             if reason in hidden_reasons:
+                # format_html: the contestant's name is entered by the pilot and the warning is shown as HTML
                 warnings.append(
-                    f"Another flight you do not have access to uses {what} of contestant {self} at an overlapping time."
+                    format_html(
+                        "Another flight you do not have access to uses {} of contestant {} at an overlapping time.",
+                        what,
+                        self,
+                    )
                 )
 
         return warnings

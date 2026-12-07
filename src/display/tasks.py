@@ -6,7 +6,7 @@ from typing import Optional
 import redis_lock
 from django.core.cache import cache
 from django.core.files.base import ContentFile
-from django.db import connections
+from django.db import connections, transaction
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -362,8 +362,14 @@ def append_cache_dict(cache_key, dict_key, value):
 
 @app.task
 def generate_and_maybe_notify_flight_order(
-    contestant_pk: int, email: str, first_name: str, transmit_immediately: bool = False
+    contestant_pk: int, email: str, first_name: str, transmit_immediately: bool = False, reuse_existing: bool = False
 ):
+    """
+    Makes the flight order of a flight (replacing the one there is) and, with transmit_immediately, e-mails it.
+
+    With reuse_existing a flight order that was made by another worker meanwhile (which may have been e-mailed already) is not
+    replaced: the replacing is done under the contestant's row lock, and the worker that finds one there keeps it.
+    """
     from display.services.flight_order_status import (
         MARKER_DONE,
         MARKER_FAILED,
@@ -396,8 +402,18 @@ def generate_and_maybe_notify_flight_order(
             orders = generate_flight_orders(contestant)
             for c in connections.all():
                 c.close_if_unusable_or_obsolete()
-            contestant.emailmaplink_set.all().delete()
-            mail_link = EmailMapLink.objects.create(contestant=contestant, orders=bytes(orders))
+            with transaction.atomic():
+                # Short, and the database's own lock: it holds whatever the cache does, and for as long as it takes
+                Contestant.objects.select_for_update().get(pk=contestant.pk)
+                if reuse_existing and contestant.emailmaplink_set.exists():
+                    mail_link = None
+                else:
+                    contestant.emailmaplink_set.all().delete()
+                    mail_link = EmailMapLink.objects.create(contestant=contestant, orders=bytes(orders))
+            if mail_link is None:
+                # Another worker made it meanwhile (and may have e-mailed it): it stays, nothing is replaced
+                record_flight_order_state(contestant.pk, MARKER_DONE)
+                return
             queued_since = read_flight_order_state(contestant.pk)
             if (
                 queued_since
