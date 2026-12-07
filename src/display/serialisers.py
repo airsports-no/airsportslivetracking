@@ -904,7 +904,7 @@ class NavigationTasksSummaryParticipationSerialiser(serializers.ModelSerializer)
         future_contestants = navigation_task.contestant_set.filter(
             team__crew__member1=person, finished_by_time__gt=datetime.datetime.now(datetime.timezone.utc)
         )
-        serialiser = ContestantSerialiser(future_contestants, many=True, read_only=True)
+        serialiser = ContestantSerialiser(future_contestants, many=True, read_only=True, context=self.context)
         return serialiser.data
 
     def get_past_contestants(self, navigation_task):
@@ -912,7 +912,7 @@ class NavigationTasksSummaryParticipationSerialiser(serializers.ModelSerializer)
         past_contestants = navigation_task.contestant_set.filter(
             team__crew__member1=person, finished_by_time__lte=datetime.datetime.now(datetime.timezone.utc)
         )
-        serialiser = ContestantSerialiser(past_contestants, many=True, read_only=True)
+        serialiser = ContestantSerialiser(past_contestants, many=True, read_only=True, context=self.context)
         return serialiser.data
 
 
@@ -2277,20 +2277,26 @@ class ContestantSerialiser(serializers.ModelSerializer):
     overlap_warnings = SerializerMethodField("get_overlap_warnings", read_only=True)
     overlapping_tasks = SerializerMethodField("get_overlapping_tasks", read_only=True)
 
+    def _viewer(self):
+        """Whoever the answer is for; without a request nobody (so that nothing about other tasks is given away)."""
+        request = self.context.get("request")
+        return getattr(request, "user", None)
+
     def get_overlapping_tasks(self, contestant) -> list[dict]:
-        overlaps = contestant.get_overlapping_tasks()
+        overlaps = contestant.get_overlapping_tasks(viewer=self._viewer(), restrict=True)
         return [
             {
-                "task_id": item["task"].pk,
-                "task_name": item["task"].name,
-                "contest_id": item["task"].contest.pk,
+                "task_id": item["task"].pk if item["visible"] else None,
+                "task_name": item["task"].name if item["visible"] else None,
+                "contest_id": item["task"].contest.pk if item["visible"] else None,
                 "reason": ", ".join(sorted(item["reasons"])),
+                "visible": item["visible"],
             }
             for item in overlaps
         ]
 
     def get_overlap_warnings(self, contestant) -> list[str]:
-        return contestant.get_overlap_warnings()
+        return contestant.get_overlap_warnings(viewer=self._viewer(), restrict=True)
 
     def get_contest_id(self, contestant) -> int:
         return contestant.navigation_task.contest.pk
@@ -2492,6 +2498,19 @@ class ContestantNestedTeamSerialiser(ContestantSerialiser):
 class ContestantNestedTeamSerialiserWithContestantTrack(ContestantNestedTeamSerialiser):
     contestanttrack = ContestantTrackSerialiser(read_only=True)
     compiled_effective_route_payload = serializers.SerializerMethodField()
+    has_flown = serializers.SerializerMethodField(
+        help_text="The flight has started, or has a track, a score or a gate passing: the scheduler never moves or deletes "
+        "it and the scheduling timeline does not offer to remove it."
+    )
+
+    def get_has_flown(self, obj) -> bool:
+        # Worked out once for the whole task (a few queries however many flights it has), then looked up per flight.
+        from display.contestant_scheduling.schedule_contestants import flown_contestant_ids
+
+        flown = self.context.setdefault("_flown_contestant_ids", {})
+        if obj.navigation_task_id not in flown:
+            flown[obj.navigation_task_id] = flown_contestant_ids(obj.navigation_task)
+        return obj.pk in flown[obj.navigation_task_id]
 
     def get_compiled_effective_route_payload(self, obj) -> dict:
         config = getattr(obj, "contestanttaskconfiguration", None)

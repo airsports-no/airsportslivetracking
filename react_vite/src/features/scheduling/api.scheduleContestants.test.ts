@@ -69,3 +69,28 @@ describe('the reason a scheduling run gives', () => {
         expect(error.message).toBe('Failed to schedule contestants');
     });
 });
+
+describe('a refusal because the run would not do what was shown', () => {
+    it('carries the code and the plan the run would make now', () => {
+        const error = parseScheduleError({
+            status: 'error',
+            code: 'plan_changed',
+            messages: ['This run would not do what was shown to you.'],
+            plan: { fingerprint: 'new', deletions: [], retimed: [], created: [], kept_self_booked: [], needs_confirmation: true },
+        });
+        expect(error.code).toBe('plan_changed');
+        expect(error.plan.fingerprint).toBe('new');
+        expect(error.messages[0]).toContain('would not do what was shown');
+    });
+
+    it('carries the warnings of the new plan', () => {
+        const error = parseScheduleError({
+            status: 'error',
+            code: 'plan_changed',
+            messages: ['Something changed.'],
+            plan: { fingerprint: 'new' },
+            warnings: ['1 flight is scheduled to land after the task\'s finish time'],
+        });
+        expect(error.warnings).toEqual(['1 flight is scheduled to land after the task\'s finish time']);
+    });
+});

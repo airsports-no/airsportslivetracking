@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchTeam, fetchContestant, deleteContestant } from './api';
@@ -7,6 +7,8 @@ import Timeline from './Timeline';
 import ContestantTimetable from './ContestantTimetable';
 import { clearFieldErrors } from './schedulingDefaults';
 import ScheduleFeedbackPanel, { ScheduleFeedback } from './ScheduleFeedbackPanel';
+import ScheduleConfirmDialog, { PendingRun } from './ScheduleConfirmDialog';
+import { checkThenRun, confirmRun } from './scheduleRun';
 import { Loading } from '../route-editor/components/basicComponents';
 import { useToast } from '../competition-map/hooks/useToast';
 import './print.css';
@@ -23,7 +25,11 @@ const ContestantScheduling = () => {
     const [isInfoCollapsed, setIsInfoCollapsed] = useState(false);
     const [feedback, setFeedback] = useState<ScheduleFeedback | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
     const { showToast, ToastContainer, toasts, removeToast } = useToast();
+    // The task this page shows now: an answer that was asked for on another task is not put on this one
+    const taskKey = `${contestId}:${navigationTaskId}`;
+    const currentTaskKey = useRef(taskKey);
 
     const loadData = async (silent = false) => {
         if (!silent) setLoading(true);
@@ -57,7 +63,13 @@ const ContestantScheduling = () => {
     };
 
     useEffect(() => {
+        currentTaskKey.current = taskKey;
         setFirstTakeoffTime(null);
+        // What belongs to the previous task (a run waiting for confirmation, its result, its field errors) goes
+        setPendingRun(null);
+        setFeedback(null);
+        setFieldErrors({});
+        setScheduling(false);
         loadData(false);
     }, [contestId, navigationTaskId]);
 
@@ -103,35 +115,87 @@ const ContestantScheduling = () => {
         refreshCapacityPreview(selectedContestTeamIds, firstTakeoffIso);
     }, [navigationTask, contestTeams, firstTakeoffTime]);
 
+    // A run is made in two steps: the server works out what it would do (nothing is written), and a run that deletes or moves
+    // flights waits for the organiser to confirm that list. The fingerprint of the checked plan is sent with the real run, which
+    // the server refuses when what it would delete is no longer what was shown.
+    // The server would not do what was shown (something changed in between): it says what it would do now, and that is what
+    // is put in front of the organiser to confirm, instead of an error.
+    const showChangedPlan = (error: any, formData: any): boolean => {
+        if (!(error instanceof ScheduleApiError) || error.code !== 'plan_changed' || !error.plan) return false;
+        // The warnings are those of the new plan, not of the one that was shown
+        setPendingRun({ formData, plan: error.plan, notes: [], warnings: error.warnings ?? [] });
+        showToast(error.messages[0], 'warning');
+        return true;
+    };
+
+    const showRefusal = (error: any) => {
+        if (error instanceof ScheduleApiError) {
+            setFieldErrors(error.fieldErrors);
+            const onlyFieldErrors = Object.keys(error.fieldErrors).length > 0;
+            if (onlyFieldErrors) {
+                showToast('Some of the settings are not valid. Correct the marked fields.', 'error');
+            } else {
+                setFeedback({ kind: 'error', messages: error.messages });
+                showToast(error.messages[0], 'error');
+            }
+        } else {
+            showToast(error.message, 'error');
+        }
+    };
+
+    const callSchedule = (payload: any) => scheduleContestants(Number(contestId), Number(navigationTaskId), payload);
+
+    const showResult = (result: any) => {
+        if (result.status === 'success') {
+            showToast('Scheduling successful', 'success');
+            loadData(true); // Reload to get new contestants
+        }
+        // One panel for everything the run has to say, instead of a toast per warning.
+        setFeedback({ kind: 'result', notes: result.notes ?? [], warnings: result.warnings ?? [] });
+    };
+
     const handleSchedule = async (formData: any) => {
+        const startedOn = taskKey;
+        const stillHere = () => currentTaskKey.current === startedOn;
         setScheduling(true);
         setFeedback(null);
         setFieldErrors({});
         try {
             if (contestId && navigationTaskId) {
-                const result = await scheduleContestants(Number(contestId), Number(navigationTaskId), formData);
-                if (result.status === 'success') {
-                    showToast('Scheduling successful', 'success');
-                    loadData(true); // Reload to get new contestants
+                const checked = await checkThenRun(callSchedule, formData);
+                if (!stillHere()) return;
+                if (checked.pending) {
+                    setPendingRun(checked.pending);
+                } else {
+                    showResult(checked.result);
                 }
-                // One panel for everything the run has to say, instead of a toast per warning.
-                setFeedback({ kind: 'result', notes: result.notes ?? [], warnings: result.warnings ?? [] });
             }
         } catch (error: any) {
-            if (error instanceof ScheduleApiError) {
-                setFieldErrors(error.fieldErrors);
-                const onlyFieldErrors = Object.keys(error.fieldErrors).length > 0;
-                if (onlyFieldErrors) {
-                    showToast('Some of the settings are not valid. Correct the marked fields.', 'error');
-                } else {
-                    setFeedback({ kind: 'error', messages: error.messages });
-                    showToast(error.messages[0], 'error');
-                }
-            } else {
-                showToast(error.message, 'error');
+            if (!stillHere()) return;
+            if (!showChangedPlan(error, formData)) showRefusal(error);
+        } finally {
+            if (stillHere()) setScheduling(false);
+        }
+    };
+
+    const handleConfirmRun = async () => {
+        if (!pendingRun) return;
+        const startedOn = taskKey;
+        const stillHere = () => currentTaskKey.current === startedOn;
+        setScheduling(true);
+        try {
+            const result = await confirmRun(callSchedule, pendingRun);
+            if (!stillHere()) return;
+            showResult(result);
+            setPendingRun(null);
+        } catch (error: any) {
+            if (!stillHere()) return;
+            if (!showChangedPlan(error, pendingRun.formData)) {
+                showRefusal(error);
+                setPendingRun(null);
             }
         } finally {
-            setScheduling(false);
+            if (stillHere()) setScheduling(false);
         }
     };
 
@@ -227,6 +291,13 @@ const ContestantScheduling = () => {
     return (
         <div className="container mx-auto p-4" data-theme="aviation">
             <ToastContainer toasts={toasts} removeToast={removeToast} />
+            <ScheduleConfirmDialog
+                pending={pendingRun}
+                timeZone={timeZone}
+                busy={scheduling}
+                onConfirm={handleConfirmRun}
+                onCancel={() => setPendingRun(null)}
+            />
             <div className="flex justify-between items-center mb-4">
                 <div className="flex items-center gap-4">
                     <Link
@@ -275,11 +346,12 @@ const ContestantScheduling = () => {
                                     <li><strong>Locked Flights (🔒 / 📡):</strong> 
                                         <ul className="list-disc list-inside ml-4 mt-1">
                                             <li><strong>Manual Lock (🔒):</strong> Double-click a flight in the timeline to lock/unlock. These are never moved or deleted by the scheduler.</li>
-                                            <li><strong>Tracking Started (📡):</strong> Flights where the calculator has started are automatically locked. They cannot be moved, but they can be deleted if necessary.</li>
+                                            <li><strong>Tracking Started (📡):</strong> Flights where the calculator has started, or that have a track or a score, are never moved or deleted by a run. They cannot be moved or removed on the timeline either; use the contestant's own page to delete one.</li>
                                             <li><strong>Declaration (🔒):</strong> On tasks that need a declaration, a flight with a complete declaration locks itself.</li>
                                         </ul>
                                     </li>
-                                    <li><strong>Unlocked Flights:</strong> Flights in the scheduling window will be overwritten. If a team is not selected, their unlocked future flight will be removed.</li>
+                                    <li><strong>Unlocked Flights:</strong> Flights in the scheduling window are re-timed (they keep their own speed, wind and tracker, and their number). If a team is not selected, its unlocked flight is deleted, and so are the extra flights of a selected team. <strong>Run Scheduler</strong> first shows what it would delete, re-time and create, and asks you to confirm before it changes anything.</li>
+                                    <li><strong>Flights booked by the pilots:</strong> A flight a pilot booked themselves is kept as it is and counts as a fixed flight, unless you tick "Also reschedule flights pilots booked themselves".</li>
                                     <li><strong>Manual Adjustment:</strong> After the automatic scheduling process, you can click and drag a contestant along the timeline to change its scheduling manually.</li>
                                     <li><strong>Initial Scheduling:</strong> Set <strong>Takeoff Time</strong>, select all teams that will be flying, and press "Run Scheduler". This will populate all contestants.</li>
                                     <li><strong>Updates During Competition:</strong> If changes are needed (e.g. delays or roster changes):
@@ -324,7 +396,7 @@ const ContestantScheduling = () => {
                         <div className="card bg-base-100 shadow-xl h-[700px]">
                             <div className="card-body flex flex-col h-full">
                                 <h2 className="card-title">Timeline</h2>
-                                <p className="text-sm text-gray-500 mb-2">Select a flight, then drag it to move it. Double-click a flight to lock or unlock it (padlock). A flight is also locked when tracking has started (it can then be deleted but not moved) and, on tasks that need a declaration, when a complete declaration is saved. Select a flight and press Delete to remove it.</p>
+                                <p className="text-sm text-gray-500 mb-2">Select a flight, then drag it to move it. Double-click a flight to lock or unlock it (padlock). A flight is also locked when tracking has started and, on tasks that need a declaration, when a complete declaration is saved. Select an unlocked flight and press Delete to remove it; you are asked to confirm. A flight that has started, or has a track or a score, cannot be removed here.</p>
                                 <div className="flex-grow">
                                     <Timeline 
                                         navigationTask={navigationTask} 

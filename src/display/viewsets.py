@@ -39,7 +39,8 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ModelViewSet, ReadOnlyModelViewSet, ViewSet
 
-from display.contestant_scheduling.schedule_contestants import run_schedule
+from display.contestant_scheduling.schedule_contestants import SchedulePlanChanged, run_schedule
+from display.services import tracking_window
 from display.filters import ContestFilter, NavigationTaskFilter
 from display.flight_order_and_maps.effective_route_rendering import get_effective_route_waypoints
 from display.flight_order_and_maps.map_plotter import build_effective_route_distance
@@ -368,6 +369,26 @@ class ScheduleContestantsSerializer(serializers.Serializer):
     minutes_for_tracker_switch = _whole_minutes_field(0, 1440, 15)
     minutes_for_crew_switch = _whole_minutes_field(0, 1440, 15)
     tracker_lead_time_minutes = _whole_minutes_field(0, 1440, 15)
+    include_self_booked = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Also reschedule (and, when its team is not ticked, delete) flights the pilots booked themselves. "
+        "Without it they are kept and count as fixed flights. Navigation tasks only: a landing task ignores it.",
+    )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Navigation tasks: do not write anything, return what the run would delete, re-time and create, with its "
+        "fingerprint. A landing task has no preview: a dry run writes nothing and returns no plan.",
+    )
+    fingerprint = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Navigation tasks: the fingerprint of the plan a dry run returned. A run that deletes or re-times flights is "
+        "refused (409) without it, and any run is refused when the plan it makes is not the one that was checked. A landing "
+        "task ignores it and is run at once.",
+    )
 
     def validate_contest_teams(self, value):
         return _normalize_contest_team_ids(value)
@@ -2689,21 +2710,40 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 minimum_finish_interval=params["minutes_between_contestants_at_finish"],
                 crew_switch_time=params["minutes_for_crew_switch"],
                 next_takeoff_time=params["next_takeoff_time"],
+                include_self_booked=params["include_self_booked"],
+                dry_run=params["dry_run"],
+                confirmed_fingerprint=params["fingerprint"],
+                viewer=request.user,
+                require_confirmation=True,
             )
 
             if result.success:
                 return Response(
                     {
-                        "status": "success",
+                        "status": "preview" if params["dry_run"] else "success",
                         "messages": result.notes,
                         "notes": result.notes,
                         "warnings": result.warnings,
+                        "plan": result.plan.as_dict() if result.plan is not None else None,
                     }
                 )
             return Response({"status": "error", "messages": result.messages}, status=status.HTTP_400_BAD_REQUEST)
 
         except drf_exceptions.ValidationError:
             raise
+        except SchedulePlanChanged as exc:
+            return Response(
+                {
+                    "status": "error",
+                    "code": "plan_changed",
+                    "messages": [str(exc)],
+                    # What the run would do now, to be looked at and confirmed instead
+                    "plan": exc.plan.as_dict() if exc.plan is not None else None,
+                    # The warnings of that plan, not of the one that was shown
+                    "warnings": exc.warnings,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
         except DjangoValidationError as exc:
             # A rule deeper down (the scheduler, Contestant.clean) refused: tell the user why.
             return Response({"status": "error", "messages": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
@@ -2760,7 +2800,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 flight_mode=flight_mode,
             )
             send_self_registration_flight_order(contestant, request.user.email, request.user.first_name)
-            return Response(ContestantSerialiser(contestant).data, status=status.HTTP_201_CREATED)
+            return Response(ContestantSerialiser(contestant, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
     @action(
         detail=True,
@@ -2975,24 +3015,28 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             if data.get("shift_times") and data.get("time_shift_minutes") is not None
             else None
         )
-        contestants = navigation_task.contestant_set.select_related("contestanttrack").filter(
-            pk__in=data["contestant_ids"]
-        )
         updated = 0
-        for contestant in contestants:
-            if is_calculator_running(contestant.pk) or is_dispatch_pending(contestant.pk):
-                continue
-            if data.get("update_wind"):
-                contestant.wind_speed = data.get("wind_speed")
-                contestant.wind_direction = data.get("wind_direction")
-                contestant.predefined_gate_times = None
-            if delta is not None:
-                contestant.tracker_start_time += delta
-                contestant.takeoff_time += delta
-                contestant.finished_by_time += delta
-                contestant.predefined_gate_times = None
-            contestant.save()
-            updated += 1
+        # The contest's lock, the one a scheduling run takes before it reads its planning inputs again and writes: a shift is
+        # either seen by that run (and the run asks for confirmation again) or made after it
+        with transaction.atomic():
+            Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
+            contestants = navigation_task.contestant_set.select_related("contestanttrack").filter(
+                pk__in=data["contestant_ids"]
+            )
+            for contestant in contestants:
+                if is_calculator_running(contestant.pk) or is_dispatch_pending(contestant.pk):
+                    continue
+                if data.get("update_wind"):
+                    contestant.wind_speed = data.get("wind_speed")
+                    contestant.wind_direction = data.get("wind_direction")
+                    contestant.predefined_gate_times = None
+                if delta is not None:
+                    contestant.tracker_start_time += delta
+                    contestant.takeoff_time += delta
+                    contestant.finished_by_time += delta
+                    contestant.predefined_gate_times = None
+                contestant.save()
+                updated += 1
         return Response({"updated": updated})
 
     @action(detail=True, methods=["post"])
@@ -3023,7 +3067,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             tracker_start_time = starting_point_time - datetime.timedelta(hours=1)
             takeoff_time = tracker_start_time
         else:
-            tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
+            tracker_start_time = tracking_window.tracker_start_time(takeoff_time)
 
         contestant = Contestant(
             team=contest_team.team,
@@ -3040,6 +3084,9 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             tracking_service=contest_team.tracking_service,
             tracking_device=contest_team.tracking_device,
             tracker_device_id=contest_team.tracker_device_id,
+            # A deliberate, organiser-made flight: a scheduling run keeps it and plans around it. Double-click it on the
+            # scheduling timeline to unlock it when the scheduler may move it.
+            schedule_locked=True,
         )
 
         if adaptive_start:
@@ -3053,11 +3100,11 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 final_time_abs = starting_point_time + datetime.timedelta(hours=1) + duration_delta
             else:
                 final_time_abs = starting_point_time + datetime.timedelta(hours=1)
-            contestant.finished_by_time = final_time_abs + datetime.timedelta(
-                minutes=navigation_task.minutes_to_landing + 2
+            contestant.finished_by_time = tracking_window.finished_by_time(
+                final_time_abs + datetime.timedelta(minutes=navigation_task.minutes_to_landing)
             )
         else:
-            contestant.finished_by_time = contestant.landing_time + datetime.timedelta(minutes=5)
+            contestant.finished_by_time = tracking_window.finished_by_time(contestant.landing_time)
 
         max_finished_by_time = contestant.tracker_start_time + datetime.timedelta(hours=24)
         if contestant.finished_by_time > max_finished_by_time:
@@ -4484,7 +4531,7 @@ class ContestantViewSet(ModelViewSet):
         if contestant.schedule_locked:
             contestant.schedule_locked = False
             contestant.save(update_fields=["schedule_locked"])
-        return Response(ContestantSerialiser(contestant).data)
+        return Response(ContestantSerialiser(contestant, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def recalculate_with_start_time(self, request, pk=None, **kwargs):

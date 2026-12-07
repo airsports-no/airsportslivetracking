@@ -41,7 +41,7 @@ export interface ContestantRow {
   wind_speed: number;
   wind_direction: number;
   overlap_warnings: string[];
-  overlapping_tasks: { task_id: number; task_name: string; contest_id: number; reason: string }[];
+  overlapping_tasks: { task_id: number | null; task_name: string | null; contest_id: number | null; reason: string; visible?: boolean }[];
   declaration_status: { required: boolean; complete: boolean; errors: string[] };
   compiled_effective_route_payload?: { waypoint_names?: string[] };
 }

@@ -453,21 +453,85 @@ def validate_contestant(sender, instance: Contestant, **kwargs):
     instance.clean()
 
 
+FIELDS_ON_THE_FLIGHT_ORDER = (
+    "takeoff_time",
+    "tracker_start_time",
+    "finished_by_time",
+    "minutes_to_starting_point",
+    "adaptive_start",
+    "air_speed",
+    "wind_speed",
+    "wind_direction",
+)
+
+
+def _same_moment(a, b) -> bool:
+    if isinstance(a, datetime.datetime) and isinstance(b, datetime.datetime):
+        return a.replace(microsecond=0) == b.replace(microsecond=0)
+    return a == b
+
+
+def _flight_order_fields_changed(previous: Contestant, current: Contestant, gate_times_submitted: bool = False) -> bool:
+    """
+    What a flight order shows has changed, so one made before is out of date. Once the calculator has started the finished-by
+    time is moved by the calculator itself when the flight ends: that does not make the flight order out of date.
+    """
+    track = getattr(previous, "contestanttrack", None)
+    started = track is not None and track.calculator_started
+    # The times a caller has put on the flight (a starting point override, a gate time) are on the flight order too; times the
+    # calculator itself works out (an adaptive start) are not a change a caller made
+    if gate_times_submitted and (previous.predefined_gate_times or None) != (current.predefined_gate_times or None):
+        return True
+    return any(
+        not _same_moment(getattr(previous, name), getattr(current, name))
+        for name in FIELDS_ON_THE_FLIGHT_ORDER
+        if not (started and name == "finished_by_time")
+    )
+
+
 @receiver(pre_save, sender=Contestant)
 def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, **kwargs):
-    if instance.pk:
-        if previous_version := Contestant.objects.filter(pk=instance.pk).first():
-            if (
-                previous_version.starting_point_time != instance.starting_point_time
-                or previous_version.wind_speed != instance.wind_speed
-                or previous_version.wind_direction != instance.wind_direction
-                or previous_version.air_speed != instance.air_speed
-            ):
-                logger.debug(
-                    f"Key parameters changed for contestant {instance}, deleting previous flight orders and resetting gate times"
-                )
-                instance.predefined_gate_times = None
-                previous_version.emailmaplink_set.all().delete()
+    """
+    A flight order shows the take-off time, the times of the gates and the wind and speed they were planned with, so one made
+    for other values must not stay downloadable (the pilot's e-mailed link serves it). The stored fields are compared, not the
+    times read from the compiled configuration: that is still the old one while the flight is being saved.
+    """
+    gate_times_submitted = instance.__dict__.pop("_gate_times_submitted", False)
+    if not instance.pk:
+        return
+    previous = Contestant.objects.filter(pk=instance.pk).first()
+    if previous is None:
+        return
+    if not _flight_order_fields_changed(previous, instance, gate_times_submitted):
+        return
+    logger.debug(f"Key parameters changed for contestant {instance}, deleting previous flight orders and resetting gate times")
+    previous.emailmaplink_set.all().delete()
+    # Gate times planned for the old take-off follow the flight when only the take-off time moved; any other change
+    # (speed, wind, starting point) makes them wrong, and they are worked out again.
+    # Times the caller has put on the flight in this save (the contestant form and the API submit gate_times, which sets
+    # predefined_gate_times before the save) are what was asked for and are kept. Only times that are the ones stored, that
+    # nobody submitted, follow the take-off or are worked out again.
+    stored = previous.predefined_gate_times
+    # The gate_times setter says so (also when the times equal the stored ones); a value put on the field directly is
+    # recognised by differing from the stored one.
+    submitted = gate_times_submitted or instance.predefined_gate_times != stored
+    shifted = None
+    plan_fields = ("air_speed", "wind_speed", "wind_direction", "minutes_to_starting_point", "adaptive_start")
+    # An adaptive-start flight that has not crossed the starting line has placeholder times anchored at midnight, whatever its
+    # take-off time is: they do not follow it
+    placeholder_times = previous.adaptive_start and previous._actual_starting_line_crossing_time() is None
+    if stored and all(getattr(previous, name) == getattr(instance, name) for name in plan_fields):
+        if placeholder_times:
+            # Kept as they are, neither moved along nor thrown away
+            shifted = dict(stored)
+        else:
+            try:
+                shift = instance.takeoff_time - previous.takeoff_time
+                shifted = {gate: moment + shift for gate, moment in stored.items()}
+            except (TypeError, AttributeError):
+                shifted = None
+    if not submitted:
+        instance.predefined_gate_times = shifted
 
 
 @receiver(pre_save, sender=ContestantTaskConfiguration)

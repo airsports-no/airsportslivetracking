@@ -2,8 +2,9 @@ import datetime
 
 import dateutil
 from django.db import transaction
+from django.http import Http404
 
-from display.models import ContestantTaskConfiguration, ContestTeam, Contestant
+from display.models import Contest, ContestantTaskConfiguration, ContestTeam, Contestant
 from display.services.contestant_task_compiler import ContestantTaskCompiler
 
 
@@ -82,6 +83,11 @@ def _compile_contestant_configuration(contestant: Contestant, declaration_input,
         # DB's fresh config against that stale declaration_payload, then "wins" and overwrites
         # the just-persisted declaration back to the stale value on disk.
         contestant.contestanttaskconfiguration = config
+    else:
+        # Nothing to compile (a task without a subtype, no declaration), but the post_save signal has read the
+        # configuration on its way to the websocket broadcast and cached what was there before this save: forget it, so
+        # what is serialised next is read again and is what the next request reads.
+        contestant._state.fields_cache.pop("contestanttaskconfiguration", None)
 
 
 def create_contestant_with_related_state(navigation_task, validated_data: dict, gate_times: dict | None = None, declaration_input=None) -> Contestant:
@@ -122,6 +128,14 @@ def update_contestant_with_related_state(instance: Contestant, validated_data: d
     # only afterwards mirror the resolved tracking/speed defaults back onto
     # ContestTeam.
     with transaction.atomic():
+        # The contest's lock, the one a scheduling run takes before it reads its planning inputs again and writes, and the flight
+        # as it is now: a run that moved it since the request loaded it must not have its times overwritten from the old copy.
+        Contest.objects.select_for_update().get(pk=instance.navigation_task.contest_id)
+        try:
+            instance.refresh_from_db()
+        except Contestant.DoesNotExist:
+            # Deleted while this waited for the lock (a confirmed scheduling run, for example): a missing flight, not a 500
+            raise Http404("The flight no longer exists (it was deleted meanwhile).") from None
         for field_name, value in normalized_data.items():
             setattr(instance, field_name, value)
         # Serializer/view callers pass gate_times=None when they intend to

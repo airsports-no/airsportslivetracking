@@ -10,8 +10,9 @@ from display.calculators.contestant_processor import ContestantProcessor
 from display.utilities.calculator_termination_utilities import cancel_termination_request
 from display.utilities.coordinate_utilities import calculate_speed_between_points, calculate_bearing
 
+from django.db import transaction
 from django.db.models import F
-from display.models import Contestant, ContestantUploadedTrack
+from display.models import Contest, Contestant, ContestantUploadedTrack
 
 import os
 
@@ -204,10 +205,6 @@ class GpxImportError(ValueError):
 
 def insert_gpx_file(contestant_object: "Contestant", file):
     now = datetime.datetime.now(datetime.timezone.utc)
-    if contestant_object.finished_by_time > now:
-        contestant_object.finished_by_time = max(contestant_object.takeoff_time + datetime.timedelta(seconds=1), now)
-        contestant_object.save(update_fields=["finished_by_time"])
-
     try:
         gpx = gpxpy.parse(file)
         logger.debug("Successfully parsed GPX file")
@@ -266,13 +263,30 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     #         contestant_object.finished_by_time = max(contestant_object.takeoff_time + datetime.timedelta(seconds=1), now)
     #         contestant_object.save(update_fields=["finished_by_time"])
 
-    try:
-        contestant_object.contestantuploadedtrack.delete()
-        logger.debug("Deleted existing uploaded track")
-    except:
-        pass
-    contestant_object.contestantreceivedposition_set.all().delete()
-    ContestantUploadedTrack.objects.create(contestant=contestant_object, track=positions)
+    # The same contest lock as a scheduling run's write and a calculator start take: a run that is deleting this flight either
+    # finishes first (and the flight is found missing here) or waits until the track is saved (and then sees a flight
+    # that has flown). Held for the writes only, not for the parsing above or the processing below.
+    with transaction.atomic():
+        if not Contest.objects.select_for_update().filter(pk=contestant_object.navigation_task.contest_id).exists():
+            raise GpxImportError("The contest no longer exists, so the track was not imported")
+        try:
+            # The timing as it is now (a scheduling run may have moved the flight while the file was being read): the finish
+            # time below is derived from it
+            contestant_object.refresh_from_db(fields=["takeoff_time", "tracker_start_time", "finished_by_time"])
+        except Contestant.DoesNotExist:
+            raise GpxImportError(
+                "The flight no longer exists (it was deleted, for example by a scheduling run), so the track was not imported"
+            ) from None
+        if contestant_object.finished_by_time > now:
+            contestant_object.finished_by_time = max(contestant_object.takeoff_time + datetime.timedelta(seconds=1), now)
+            contestant_object.save(update_fields=["finished_by_time"])
+        try:
+            contestant_object.contestantuploadedtrack.delete()
+            logger.debug("Deleted existing uploaded track")
+        except:
+            pass
+        contestant_object.contestantreceivedposition_set.all().delete()
+        ContestantUploadedTrack.objects.create(contestant=contestant_object, track=positions)
     logger.debug("Created new uploaded track with {} positions".format(len(positions)))
     if len(positions) == 0:
         logger.debug("No positions, returning")

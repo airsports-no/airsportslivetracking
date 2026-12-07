@@ -80,12 +80,15 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
     const [trackerSwitchTime, setTrackerSwitchTime] = React.useState('15');
     const [crewSwitchTime, setCrewSwitchTime] = React.useState('15');
     const [trackerLeadTime, setTrackerLeadTime] = React.useState('15');
+    const [includeSelfBooked, setIncludeSelfBooked] = React.useState(false);
     const [nextTakeoffTime, setNextTakeoffTime] = useState<Date | null>(null);
     // Decided once per page visit (see the effects below); a lock toggle or a drag must not bring them back.
     const takeoffInitialised = React.useRef(false);
     const teamSelection = React.useRef<TeamSelection | null>(null);
 
     const timeZone = navigationTask?.time_zone || 'UTC';
+    // A landing task is run at once; the option below has no effect on it
+    const isLanding = !!navigationTask?.scorecard?.task_type?.includes('landing');
 
     const formatInTimeZone = (date: Date | null, tz: string) => {
         if (!date) return '';
@@ -224,6 +227,7 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
             minutes_for_tracker_switch: asNumber(trackerSwitchTime),
             minutes_for_crew_switch: asNumber(crewSwitchTime),
             tracker_lead_time_minutes: asNumber(trackerLeadTime),
+            include_self_booked: includeSelfBooked,
         });
     };
 
@@ -380,6 +384,26 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                     help="How many minutes before take-off tracking starts for the crew. At most the tracker switch time."
                     value={trackerLeadTime} onChange={setTrackerLeadTime} error={fieldErrors.tracker_lead_time_minutes} onEdit={() => onFieldChange?.('tracker_lead_time_minutes')} />
             </div>
+
+            {!isLanding && (
+                <label className="flex items-start cursor-pointer justify-start gap-3 text-left" htmlFor="schedule-include_self_booked">
+                    <input
+                        id="schedule-include_self_booked"
+                        name="include_self_booked"
+                        type="checkbox"
+                        className="checkbox checkbox-sm mt-0.5"
+                        checked={includeSelfBooked}
+                        onChange={e => setIncludeSelfBooked(e.target.checked)}
+                    />
+                    <span className="label-text text-sm">
+                        Also reschedule flights pilots booked themselves
+                        <span className="block text-xs opacity-70">
+                            Without this they are kept as they are and count as fixed flights. With it they are moved like the others, and
+                            deleted when their team is not ticked.
+                        </span>
+                    </span>
+                </label>
+            )}
 
             <button type="submit" className="btn btn-primary w-full" disabled={isLoading || wouldExceed}>
                 {isLoading ? <span className="loading loading-spinner"></span> : 'Run Scheduler'}

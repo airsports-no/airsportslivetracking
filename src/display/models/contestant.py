@@ -104,6 +104,29 @@ class ContestantQuerySet(QuerySet):
         )
 
 
+def tracker_identity_q(tracker_ids, tracking_service) -> Q:
+    """
+    The flights that are followed by any of [tracker_ids] in [tracking_service]: by the physical tracker with that id, or by the
+    app of the pilot or the copilot with it as their tracking id. One definition for the termination of concurrent flights,
+    the overlap check of saved flights and the overlap check of the scheduling preview.
+    """
+    # Mirrors Contestant.get_tracker_ids(): the physical tracker; the pilot's app and the copilot's, if there is one (also
+    # when only the pilot is tracked); the copilot's app alone
+    return Q(
+        Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
+        | Q(
+            tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
+            team__crew__member1__app_tracking_id__in=tracker_ids,
+        )
+        | Q(
+            tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
+            team__crew__member2__app_tracking_id__in=tracker_ids,
+        )
+        | Q(tracking_device=TRACKING_COPILOT, team__crew__member2__app_tracking_id__in=tracker_ids),
+        tracking_service=tracking_service,
+    )
+
+
 class Contestant(models.Model):
     """
     The contestant model represents an instance of a team competing in a navigation task. It keeps track of all timing
@@ -494,11 +517,14 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         return calculate_ground_speed_combined(bearing, self.air_speed, self.wind_speed, self.wind_direction)
 
-    def get_overlapping_tasks(self, other_tasks_only: bool = False) -> list[dict]:
+    def get_overlapping_tasks(self, other_tasks_only: bool = False, viewer=None, restrict: bool = False) -> list[dict]:
         """
         Other contestants that use the same tracker, aircraft or crew member at an overlapping time, grouped by task.
         With other_tasks_only the flights of this contestant's own task are left out (the scheduler has just separated
         those by its own rules).
+
+        With restrict, every item says whether [viewer] (None or an anonymous user: nobody) may open the other task
+        ("visible"); for one that may not, callers must not name the task, its contest or its times.
         """
         overlaps = []
 
@@ -511,7 +537,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
 
         tracker_q = Q(pk__in=[])
         if tracker_ids:
-            tracker_q = Q(tracking_service=self.tracking_service, tracker_device_id__in=tracker_ids)
+            tracker_q = tracker_identity_q(tracker_ids, self.tracking_service)
 
         aircraft_q = Q(pk__in=[])
         if self.team and self.team.aeroplane:
@@ -545,9 +571,8 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
 
             # 1. Tracker collision
             if tracker_ids and other.tracking_service == self.tracking_service:
-                # Original logic: tracker_device_id__in=tracker_ids.
-                # If other.tracker_device_id is in our list.
-                if other.tracker_device_id in tracker_ids:
+                # Whichever way the other flight is followed: its physical tracker or the app of its pilot or copilot
+                if set(tracker_ids) & {tid for tid in other.get_tracker_ids() if tid}:
                     reasons.add("Tracker collision")
 
             # 2. Aircraft collision
@@ -600,11 +625,24 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
                     else:
                         grouped["reason_intervals"][reason] = (start, end)
 
+        if restrict:
+            from display.models.navigation_task import NavigationTask
+            from display.services.contest_visibility import visible_navigation_tasks_q
+
+            allowed = set(
+                NavigationTask.objects.filter(
+                    visible_navigation_tasks_q(viewer), pk__in=list(grouped_overlaps)
+                ).values_list("pk", flat=True)
+            )
+            for task_pk, item in grouped_overlaps.items():
+                item["visible"] = task_pk in allowed
         return list(grouped_overlaps.values())
 
-    def get_overlap_warnings(self) -> list[str]:
+    def get_overlap_warnings(self, viewer=None, restrict: bool = False) -> list[str]:
         warnings = []
-        overlaps = self.get_overlapping_tasks()
+        all_overlaps = self.get_overlapping_tasks(viewer=viewer, restrict=restrict)
+        overlaps = [o for o in all_overlaps if o.get("visible", True)]
+        hidden = [o for o in all_overlaps if not o.get("visible", True)]
 
         # Helper to format intervals
         def format_intervals(items):
@@ -699,6 +737,24 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
                 )
             )
 
+        # What the viewer may not see is only said generally: no task, contest, time or name
+        hidden_reasons = set().union(*(o["reasons"] for o in hidden)) if hidden else set()
+        for reason, what in (
+            ("Tracker collision", "the tracker"),
+            ("Aircraft collision", "the aircraft"),
+            ("Pilot collision", "the pilot"),
+            ("Copilot collision", "the copilot"),
+        ):
+            if reason in hidden_reasons:
+                # format_html: the contestant's name is entered by the pilot and the warning is shown as HTML
+                warnings.append(
+                    format_html(
+                        "Another flight you do not have access to uses {} of contestant {} at an overlapping time.",
+                        what,
+                        self,
+                    )
+                )
+
         return warnings
 
     def terminate_concurrent_contestants(self, termination_time: datetime.datetime):
@@ -713,16 +769,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             return
 
         overlapping = Contestant.objects.filter(
-            Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
-            | Q(
-                tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
-                team__crew__member1__app_tracking_id__in=tracker_ids,
-            )
-            | Q(
-                tracking_device__in=(TRACKING_COPILOT, TRACKING_PILOT_AND_COPILOT),
-                team__crew__member2__app_tracking_id__in=tracker_ids,
-            ),
-            tracking_service=self.tracking_service,
+            tracker_identity_q(tracker_ids, self.tracking_service),
             tracker_start_time__lt=termination_time,
             finished_by_time__gt=termination_time,
         ).exclude(pk=self.pk)
@@ -1000,6 +1047,8 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
     @gate_times.setter
     def gate_times(self, value):
         self.predefined_gate_times = round_gate_times(self.calculate_missing_gate_times(value))
+        # Kept apart from the value: times submitted that equal the stored ones are still the caller's (see display.signals)
+        self._gate_times_submitted = True
 
     def reset_gate_times(self):
         """

@@ -77,12 +77,27 @@ export class ScheduleApiError extends Error {
     messages: string[];
     /** Messages keyed by form field, for showing next to the field. */
     fieldErrors: Record<string, string>;
+    /** The server's machine-readable reason, e.g. "plan_changed" (the run would not do what was shown). */
+    code?: string;
+    /** With "plan_changed": what the run would do now, to be looked at and confirmed instead. */
+    plan?: any;
+    /** With "plan_changed": the warnings of that plan (not of the one that was shown). */
+    warnings?: string[];
 
-    constructor(messages: string[], fieldErrors: Record<string, string> = {}) {
+    constructor(
+        messages: string[],
+        fieldErrors: Record<string, string> = {},
+        code?: string,
+        plan?: any,
+        warnings?: string[],
+    ) {
         super(messages.join(" "));
         this.name = "ScheduleApiError";
         this.messages = messages;
         this.fieldErrors = fieldErrors;
+        this.code = code;
+        this.plan = plan;
+        this.warnings = warnings;
     }
 }
 
@@ -102,7 +117,11 @@ export const parseScheduleError = (errorData: unknown): ScheduleApiError => {
     const refusal = Array.isArray(data.messages)
         ? (data.messages as unknown[]).filter((m): m is string => typeof m === "string" && m.length > 0)
         : [];
-    if (refusal.length > 0) return new ScheduleApiError(refusal, fieldErrors);
+    const code = typeof data.code === "string" ? data.code : undefined;
+    const warnings = Array.isArray(data.warnings)
+        ? (data.warnings as unknown[]).filter((m): m is string => typeof m === "string")
+        : undefined;
+    if (refusal.length > 0) return new ScheduleApiError(refusal, fieldErrors, code, data.plan ?? undefined, warnings);
     const explicit = flattenErrorMessage(data.detail) || flattenErrorMessage(data.error);
     if (explicit) return new ScheduleApiError([explicit], fieldErrors);
     if (Object.keys(fieldErrors).length > 0) {
