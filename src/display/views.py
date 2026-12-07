@@ -1423,15 +1423,51 @@ def firebase_password_reset(request):
     return render(request, "registration/password_reset_form.html", {"form": form})
 
 
+def _send_signup_notice(request, email: str, kind: str) -> None:
+    """
+    The one message every valid sign-up leads to, at most once a day per address: a link where the owner of the address
+    chooses a password (a new or never-completed account), or how to sign in (an account that is complete). Nothing
+    here may raise or change what the person at the form sees, and the address is not logged.
+    """
+    from display.services.signup_notices import claim_notice, release_notice
+    from display.tasks import send_signup_notice_email_task
+
+    token = None
+    try:
+        token = claim_notice(email)
+        if not token:
+            return
+        send_signup_notice_email_task.delay(
+            email,
+            kind,
+            request.build_absolute_uri(reverse("login")),
+            request.build_absolute_uri(reverse("password_reset")),
+        )
+    except Exception as exc:
+        logger.error("[SignUp] Could not queue the signup notice: %s", type(exc).__name__)
+        if token:
+            # Not queued: let a later attempt try again instead of waiting out the day. This must not raise either.
+            try:
+                release_notice(email, token)
+            except Exception as release_exc:
+                logger.error("[SignUp] Could not give back the signup notice claim: %s", type(release_exc).__name__)
+
+
 @allow_auth_popups
 def signup(request):
     """
     Dedicated signup view for creating new users.
-    Creates user in Firebase first, then in Django.
+
+    The form asks for a name and an address, not a password: the Firebase account is made with a long random password
+    nobody sees, and the address is sent a link where its owner chooses the password (which also verifies the
+    address). Whoever types an address into the form therefore never gets an account in somebody else's name. The
+    answer is the same whether or not the address already has an account (see display/services/signup_notices.py).
     """
+    import secrets
+
     from firebase_admin import auth
     from display.auth_backends import FirebaseMigrationBackend
-    import requests
+    from display.services.signup_notices import ACCOUNT_EXISTS, FINISH_SETUP
 
     # Keep the page the user came from (e.g. a flight QR code) so they can resume after verifying.
     next_url = request.POST.get("next") or request.GET.get("next") or ""
@@ -1446,88 +1482,60 @@ def signup(request):
             first_name = form.cleaned_data["first_name"]
             last_name = form.cleaned_data["last_name"]
             email = form.cleaned_data["email"].lower()
-            password = form.cleaned_data["password"]
 
             # Bots: see display/utilities/signup_protection.py. Each signup creates a Firebase account and sends an
             # email to the address given, so the form must not be usable to do that for anybody.
             ip = client_ip(request)
             if form.cleaned_data.get("website"):
                 # Filled in only by something that fills in every field: told it worked, and nothing is done.
-                logger.warning(f"[SignUp] Honeypot filled in from {ip}, signup for {email} ignored")
+                logger.warning(f"[SignUp] Honeypot filled in from {ip}, signup ignored")
                 return render(request, "registration/signup_success.html", {"email": email, "next": next_url})
             problem = token_problem(form.cleaned_data.get("form_started"))
             if problem == "too_fast":
-                logger.warning(f"[SignUp] Submitted too fast from {ip} for {email}")
+                logger.warning(f"[SignUp] Submitted too fast from {ip}")
                 form.add_error(None, "That was quick. Please check the details and press Sign Up again.")
             elif problem:
-                logger.warning(f"[SignUp] Form token {problem} from {ip} for {email}")
+                logger.warning(f"[SignUp] Form token {problem} from {ip}")
                 data = request.POST.copy()
                 data["form_started"] = new_form_token()
                 form = SignUpForm(data)
                 form.is_valid()
                 form.add_error(None, "The form had expired. Please press Sign Up again.")
             elif over_limit(ip):
-                logger.warning(f"[SignUp] Too many signups from {ip}, {email} refused")
+                logger.warning(f"[SignUp] Too many signups from {ip}, refused")
                 form.add_error(None, "Too many sign-ups from your network. Please try again later.")
             if form.errors:
                 return render(request, "registration/signup.html", {"form": form, "next": next_url, **social_login_context()})
 
-            # 1. Initialize Firebase
-            backend = FirebaseMigrationBackend()
-            backend._initialize_firebase()
+            FirebaseMigrationBackend()._initialize_firebase()
 
             try:
-                # 2. Create Firebase user
-                firebase_user = auth.create_user(
+                # The password is random and never shown or stored: the owner of the address sets the real one with the
+                # link in the message. No local user or person is made here: they are made when the verified address
+                # first signs in (FirebaseMigrationBackend, FirebaseTokenAuthentication), with the names from the
+                # display name. A signup nobody completes leaves an unverified Firebase account and nothing else.
+                auth.create_user(
                     email=email,
-                    password=password,
-                    display_name=f"{first_name} {last_name}".strip()
+                    password=secrets.token_urlsafe(48),
+                    display_name=f"{first_name} {last_name}".strip(),
                 )
-                logger.info(f"[SignUp] Created Firebase user for {email}")
-
-                # 3. Trigger Email Verification
-                # We need an idToken to trigger the verification email via REST API.
-                # Since we just created the user with a password, we can sign them in.
-                api_key = getattr(settings, "FIREBASE_WEB_API_KEY", "")
-                signin_url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}"
-                signin_payload = {
-                    "email": email,
-                    "password": password,
-                    "returnSecureToken": True
-                }
-                signin_response = requests.post(signin_url, json=signin_payload, timeout=5)
-                signin_response.raise_for_status()
-                id_token = signin_response.json().get("idToken")
-
-                if id_token:
-                    verify_url = f"https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key={api_key}"
-                    verify_payload = {
-                        "requestType": "VERIFY_EMAIL",
-                        "idToken": id_token,
-                    }
-                    verify_response = requests.post(verify_url, json=verify_payload, timeout=5)
-                    verify_response.raise_for_status()
-                    logger.info(f"[SignUp] Verification email triggered for {email}")
-                else:
-                    logger.error(f"[SignUp] Failed to obtain idToken for {email} after creation.")
-                    messages.error(request, "User created but verification email could not be sent. Please use 'Forgot Password' to verify your account.")
-                    return redirect("login")
-
-                # No local user or person is made here: they are made when the verified address first signs in
-                # (FirebaseMigrationBackend, FirebaseTokenAuthentication), with the names from the display name set
-                # above. A signup nobody verifies then leaves an unverified Firebase account and nothing else.
-
-                # Do NOT log the user in automatically. They must verify email first.
-                return render(request, "registration/signup_success.html", {"email": email, "next": next_url})
-
+                kind = FINISH_SETUP
             except Exception as e:
-                # Handle cases like Email already exists in Firebase
-                error_message = str(e)
-                if "EMAIL_EXISTS" in error_message or "already exists" in error_message.lower():
-                    messages.error(request, "An account with this email already exists.")
-                else:
-                    logger.error(f"[SignUp] Unexpected error during signup for {email}: {e}")
+                if not (isinstance(e, auth.EmailAlreadyExistsError) or "EMAIL_EXISTS" in str(e)):
+                    logger.error(f"[SignUp] Unexpected error during signup: {type(e).__name__}")
                     messages.error(request, "An error occurred during signup. Please try again later.")
+                    return render(request, "registration/signup.html", {"form": form, "next": next_url, **social_login_context()})
+                # Told exactly as for a new address. An account that was never completed gets the same message as a
+                # new one; a complete account is told how to sign in.
+                kind = ACCOUNT_EXISTS
+                try:
+                    if not auth.get_user_by_email(email).email_verified:
+                        kind = FINISH_SETUP
+                except Exception:
+                    logger.warning("[SignUp] Could not look up an existing account, sending the account notice")
+
+            _send_signup_notice(request, email, kind)
+            return render(request, "registration/signup_success.html", {"email": email, "next": next_url})
     else:
         form = SignUpForm(initial={"form_started": new_form_token()})
 

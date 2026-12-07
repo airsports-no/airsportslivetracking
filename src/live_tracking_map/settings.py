@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 from celery.schedules import crontab
-from django.core.cache import cache
+from django.core.cache import cache, caches
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 from pytz import UTC
@@ -567,11 +567,18 @@ REDIS_CACHE_URL = (
     if REDIS_PASSWORD
     else f"redis://{REDIS_HOST}:{REDIS_PORT}/1"
 )
+# What must survive a tracker-processor start (which clears "default"): the sign-up rate limit and the once-a-day
+# notice claims. Its own Redis logical DB, so FLUSHDB of the cache DB leaves it alone.
+REDIS_DURABLE_CACHE_URL = REDIS_CACHE_URL[:-1] + "2"
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_CACHE_URL,
-    }
+    },
+    "durable": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_DURABLE_CACHE_URL,
+    },
     # "default": {
     #     "BACKEND": "redis_cache.RedisCache",
     #     "LOCATION": [
@@ -596,6 +603,7 @@ CACHES = {
 
 if any(s in sys.argv for s in ("test",)):
     cache.clear()
+    caches["durable"].clear()
 # Pinned explicitly rather than relying on Celery's default: an unauthenticated
 # write to the broker with pickle accepted would be a deserialization RCE, not
 # just a nuisance, now that the broker is reachable from anywhere on the VPC.

@@ -9,7 +9,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 from django.core import signing
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
@@ -18,7 +18,10 @@ from utilities.mock_utilities import TraccarMock
 from display.utilities import signup_protection
 from display.utilities.person_provisioning import split_display_name
 
-LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-protection-tests"}}
+LOCMEM = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-protection-tests"},
+    "durable": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "signup-protection-durable"},
+}
 
 
 class TestSplitDisplayName(SimpleTestCase):
@@ -64,6 +67,7 @@ class TestClientIp(SimpleTestCase):
 class TestRateLimit(SimpleTestCase):
     def setUp(self):
         cache.clear()
+        caches["durable"].clear()
 
     def test_the_sixth_signup_within_the_hour_from_one_address_is_refused(self):
         results = [signup_protection.over_limit("203.0.113.50") for _ in range(6)]
@@ -79,6 +83,7 @@ class TestRateLimit(SimpleTestCase):
 class TestSignupView(TestCase):
     def setUp(self):
         cache.clear()
+        caches["durable"].clear()
         self.url = reverse("signup")
 
     def data(self, **overrides):
@@ -87,8 +92,6 @@ class TestSignupView(TestCase):
             "last_name": "Doe",
             "email": "jane.doe@example.com",
             "country": "NO",
-            "password": "longenough",
-            "password_confirm": "longenough",
             "form_started": signing.dumps(int(time.time()) - 30, salt=signup_protection.SALT),
             "website": "",
         }
@@ -103,6 +106,7 @@ class TestSignupView(TestCase):
             patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
             patch("firebase_admin.auth.create_user", return_value=firebase_user) as create_user,
             patch("requests.post", return_value=response_ok),
+            patch("display.tasks.send_signup_notice_email_task.delay"),
         ):
             response = self.client.post(self.url, data, REMOTE_ADDR=ip)
         return response, create_user
@@ -111,6 +115,8 @@ class TestSignupView(TestCase):
         response, create_user = self.post(self.data())
         create_user.assert_called_once()
         self.assertEqual(create_user.call_args.kwargs["display_name"], "Jane Doe")
+        # Nobody chooses the password at sign-up: it is long, random and never shown
+        self.assertGreaterEqual(len(create_user.call_args.kwargs["password"]), 40)
         self.assertTemplateUsed(response, "registration/signup_success.html")
         self.assertFalse(MyUser.objects.filter(email="jane.doe@example.com").exists())
         self.assertFalse(Person.objects.filter(email="jane.doe@example.com").exists())
