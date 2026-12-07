@@ -1000,6 +1000,8 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
     @gate_times.setter
     def gate_times(self, value):
         self.predefined_gate_times = round_gate_times(self.calculate_missing_gate_times(value))
+        # Kept apart from the value: times submitted that equal the stored ones are still the caller's (see display.signals)
+        self._gate_times_submitted = True
 
     def reset_gate_times(self):
         """

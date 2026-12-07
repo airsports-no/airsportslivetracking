@@ -66,19 +66,29 @@ def flight_order_fields_changed(previous: Contestant, current: Contestant) -> bo
     )
 
 
-def sent_key(contestant_pk: int, old_takeoff: datetime.datetime, new_takeoff: datetime.datetime) -> str:
+def sent_key(
+    contestant_pk: int,
+    old_takeoff: datetime.datetime,
+    new_takeoff: datetime.datetime,
+    change_id: Optional[str] = None,
+) -> str:
     """
-    The change itself: from which time to which. A retry of one change (the same pair) is the same key, a later change is
-    another, also one that goes back to a time the flight had before (A to B, B to C, C to B).
+    The change itself. Every change of the take-off time gets its own id when it is made (display.signals) and keeps it for
+    the retries of its task, so a retry is one message and a later change is another, also one that repeats an earlier pair of
+    times (A to B, B to A, A to B). Without an id (a task queued before this existed) the pair of times is the key.
     """
 
     def utc(moment: datetime.datetime) -> str:
         return moment.astimezone(datetime.timezone.utc).isoformat()
 
+    if change_id:
+        return f"takeoff_time_message:{contestant_pk}:{change_id}"
     return f"takeoff_time_message:{contestant_pk}:{utc(old_takeoff)}:{utc(new_takeoff)}"
 
 
-def queue_change_message(instance: Contestant, previous_takeoff: datetime.datetime, pilot_could_know: bool) -> None:
+def queue_change_message(
+    instance: Contestant, previous_takeoff: datetime.datetime, pilot_could_know: bool, change_id: Optional[str] = None
+) -> None:
     """After the flight was saved with another take-off time: queue the message for when the transaction commits."""
     pk = instance.pk
     if not _pilot_could_know(instance, pilot_could_know):
@@ -87,7 +97,7 @@ def queue_change_message(instance: Contestant, previous_takeoff: datetime.dateti
     def send_later():
         from display.tasks import notify_takeoff_time_changed
 
-        notify_takeoff_time_changed.apply_async((pk, previous_takeoff.isoformat(), pilot_could_know))
+        notify_takeoff_time_changed.apply_async((pk, previous_takeoff.isoformat(), pilot_could_know, change_id))
 
     transaction.on_commit(send_later)
 
@@ -116,6 +126,7 @@ def send_change_message(
     old_takeoff: datetime.datetime,
     had_flight_order: bool,
     now: Optional[datetime.datetime] = None,
+    change_id: Optional[str] = None,
 ) -> bool:
     """
     Tell the pilot. Returns whether anything was sent. The new flight order is made first (when the pilot had one, or booked the
@@ -145,7 +156,7 @@ def send_change_message(
             link = flight_order.get_absolute_url()
             has_new_order = True
     # cache.add is atomic: two tasks for the same change of the same flight send one message
-    if not cache.add(sent_key(contestant.pk, old_takeoff, contestant.takeoff_time), True, SENT_MEMORY_SECONDS):
+    if not cache.add(sent_key(contestant.pk, old_takeoff, contestant.takeoff_time, change_id), True, SENT_MEMORY_SECONDS):
         return False
 
     old_text, new_text = _local(contestant, old_takeoff), _local(contestant, contestant.takeoff_time)

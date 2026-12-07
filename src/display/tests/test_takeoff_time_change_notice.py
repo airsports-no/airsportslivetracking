@@ -88,7 +88,8 @@ class TestWhoIsTold(NoticeBase):
             self.move(flight, minutes(25))
         queue.assert_called_once()
         args = queue.call_args[0][0]
-        self.assertEqual((flight.pk, (FIRST + minutes(300)).isoformat(), True), args)
+        self.assertEqual((flight.pk, (FIRST + minutes(300)).isoformat(), True), args[:3])
+        self.assertTrue(args[3], 'every change has an id of its own')
 
     def test_two_saves_in_one_transaction_queue_one_message(self, *_args):
         flight = self.make_known_flight()
@@ -275,3 +276,70 @@ class TestALaterChangeBackToAnEarlierTime(NoticeBase):
             second = notices.send_change_message(flight, old, True, now=FIRST)
         self.assertEqual((True, False), (first, second))
         generate.assert_called_once()
+
+
+class TestEveryChangeInAnHourIsTold(NoticeBase):
+    """The signal, the queue, the task and the once-only cache, with nothing stubbed but the sending of the flight order."""
+
+    def run_changes(self, times):
+        flight = self.make_known_flight()
+        flight_pk = flight.pk
+        made = []
+
+        def make_flight_order(contestant_pk, email, first_name, transmit_immediately=False):
+            made.append(contestant_pk)
+            EmailMapLink.objects.create(contestant_id=contestant_pk, orders=b"order")
+
+        def run_task_now(args, **kwargs):
+            from display import tasks
+
+            tasks.notify_takeoff_time_changed(*args)
+
+        sent_keys = []
+        with patch("display.tasks.generate_and_maybe_notify_flight_order", side_effect=make_flight_order), patch(
+            "display.services.push_notifications.send_to_person", return_value=1
+        ), patch(QUEUE, side_effect=run_task_now) as queue:
+            original = type(flight).objects.get(pk=flight_pk).takeoff_time
+            for target in times:
+                current = type(flight).objects.get(pk=flight_pk)
+                delta = (original + minutes(target)) - current.takeoff_time
+                current.takeoff_time += delta
+                current.tracker_start_time += delta
+                current.finished_by_time += delta
+                with self.captureOnCommitCallbacks(execute=True):
+                    current.save()
+                # the once-only keys, for the clean-up
+                sent_keys.append(queue.call_args[0][0][3] if queue.called else None)
+        for change_id in filter(None, sent_keys):
+            cache.delete(notices.sent_key(flight_pk, original, original, change_id))
+        return flight_pk, made
+
+    def test_a_to_b_to_c_to_b_gives_three_messages_and_a_flight_order_for_b(self, *_args):
+        flight_pk, made = self.run_changes([25, 55, 25])  # A is the time it has, B is +25, C is +55
+
+        self.assertEqual(3, len(mail.outbox))
+        self.assertEqual(3, len(made))
+        orders = EmailMapLink.objects.filter(contestant_id=flight_pk)
+        self.assertEqual(1, orders.count())
+        self.assertIn(orders.first().get_absolute_url(), mail.outbox[-1].body)
+
+    def test_a_to_b_to_a_to_b_gives_three_messages(self, *_args):
+        flight_pk, made = self.run_changes([25, 0, 25])
+
+        self.assertEqual(3, len(mail.outbox))
+        self.assertEqual(3, len(made))
+        self.assertEqual(1, EmailMapLink.objects.filter(contestant_id=flight_pk).count())
+
+    def test_a_retried_task_of_one_change_is_one_message(self, *_args):
+        flight = self.make_known_flight()
+        old = flight.takeoff_time
+        type(flight).objects.filter(pk=flight.pk).update(takeoff_time=old + minutes(25))
+        flight.refresh_from_db()
+        self.keys.append(notices.sent_key(flight.pk, old, flight.takeoff_time, "change-1"))
+        cache.delete(self.keys[-1])
+        with patch("display.tasks.generate_and_maybe_notify_flight_order"), patch(
+            "display.services.push_notifications.send_to_person", return_value=1
+        ):
+            first = notices.send_change_message(flight, old, True, now=FIRST, change_id="change-1")
+            again = notices.send_change_message(flight, old, True, now=FIRST, change_id="change-1")
+        self.assertEqual((True, False), (first, again))

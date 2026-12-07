@@ -462,6 +462,7 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
 
     The pilot is told when the take-off time moves (display.services.takeoff_time_notifications), after the save.
     """
+    gate_times_submitted = instance.__dict__.pop("_gate_times_submitted", False)
     if not instance.pk:
         return
     previous = Contestant.objects.filter(pk=instance.pk).first()
@@ -480,7 +481,9 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     # predefined_gate_times before the save) are what was asked for and are kept. Only times that are the ones stored, that
     # nobody submitted, follow the take-off or are worked out again.
     stored = previous.predefined_gate_times
-    submitted = instance.predefined_gate_times != stored
+    # The gate_times setter says so (also when the times equal the stored ones); a value put on the field directly is
+    # recognised by differing from the stored one.
+    submitted = gate_times_submitted or instance.predefined_gate_times != stored
     shifted = None
     plan_fields = ("air_speed", "wind_speed", "wind_direction", "minutes_to_starting_point", "adaptive_start")
     if stored and all(getattr(previous, name) == getattr(instance, name) for name in plan_fields):
@@ -492,7 +495,12 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     if not submitted:
         instance.predefined_gate_times = shifted
     if instance.takeoff_time.replace(microsecond=0) != previous.takeoff_time.replace(microsecond=0):
-        instance._takeoff_time_notice = (previous.takeoff_time, had_flight_order or previous.self_registered)
+        # An id of its own for this change (see takeoff_time_notifications.sent_key)
+        instance._takeoff_time_notice = (
+            previous.takeoff_time,
+            had_flight_order or previous.self_registered,
+            uuid.uuid4().hex,
+        )
 
 
 @receiver(post_save, sender=Contestant)
@@ -502,7 +510,9 @@ def tell_the_pilot_about_a_changed_takeoff_time(sender, instance: Contestant, cr
         return
     from display.services import takeoff_time_notifications
 
-    takeoff_time_notifications.queue_change_message(instance, previous_takeoff=notice[0], pilot_could_know=notice[1])
+    takeoff_time_notifications.queue_change_message(
+        instance, previous_takeoff=notice[0], pilot_could_know=notice[1], change_id=notice[2]
+    )
 
 
 @receiver(pre_save, sender=ContestantTaskConfiguration)

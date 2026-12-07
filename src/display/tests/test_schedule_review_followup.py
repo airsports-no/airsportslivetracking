@@ -179,6 +179,17 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         flight.save()
         self.assertEqual(chosen, Contestant.objects.get(pk=flight.pk).predefined_gate_times[last])
 
+    def test_submitted_times_that_equal_the_stored_ones_are_not_moved_along(self, *_args):
+        flight = self.make()
+        flight.gate_times = {}
+        flight.save()
+        flight = Contestant.objects.get(pk=flight.pk)
+        stored = dict(flight.predefined_gate_times)
+        self.move(flight, minutes(25))
+        flight.gate_times = dict(stored)  # the caller sends the times it has, with a new take-off time
+        flight.save()
+        self.assertEqual(stored, Contestant.objects.get(pk=flight.pk).predefined_gate_times)
+
     def test_an_explicit_clear_still_clears(self, *_args):
         flight = self.make()
         last = self.navigation_task.route.waypoints[-1].name
