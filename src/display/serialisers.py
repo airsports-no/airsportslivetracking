@@ -2277,20 +2277,26 @@ class ContestantSerialiser(serializers.ModelSerializer):
     overlap_warnings = SerializerMethodField("get_overlap_warnings", read_only=True)
     overlapping_tasks = SerializerMethodField("get_overlapping_tasks", read_only=True)
 
+    def _viewer(self):
+        """Whoever the answer is for; without a request nobody (so that nothing about other tasks is given away)."""
+        request = self.context.get("request")
+        return getattr(request, "user", None)
+
     def get_overlapping_tasks(self, contestant) -> list[dict]:
-        overlaps = contestant.get_overlapping_tasks()
+        overlaps = contestant.get_overlapping_tasks(viewer=self._viewer(), restrict=True)
         return [
             {
-                "task_id": item["task"].pk,
-                "task_name": item["task"].name,
-                "contest_id": item["task"].contest.pk,
+                "task_id": item["task"].pk if item["visible"] else None,
+                "task_name": item["task"].name if item["visible"] else None,
+                "contest_id": item["task"].contest.pk if item["visible"] else None,
                 "reason": ", ".join(sorted(item["reasons"])),
+                "visible": item["visible"],
             }
             for item in overlaps
         ]
 
     def get_overlap_warnings(self, contestant) -> list[str]:
-        return contestant.get_overlap_warnings()
+        return contestant.get_overlap_warnings(viewer=self._viewer(), restrict=True)
 
     def get_contest_id(self, contestant) -> int:
         return contestant.navigation_task.contest.pk

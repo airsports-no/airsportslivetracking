@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-07
+#### Backend
+- **A clash with a task the user may not open is no longer named (no app release needed):** in the contestant data of a task, `overlapping_tasks[]` has `task_id`, `task_name` and `contest_id` as `null` (and the additive `visible: false`) and `overlap_warnings` says "another flight you do not have access to ..." when the other task is one the requesting user cannot open (a private task or contest they have no view access to); an app that shows `task_name` should handle `null`. Scheduling previews and runs say the same.
+
 ### 2026-12-06
 #### Backend
 - **A pilot is told when the take-off time of their flight changes (additive push, no API change):** when an organiser drags a flight on the timeline or runs the scheduler and the take-off time of a flight the pilot booked themselves, got a flight order for, or that is in a public task, moves by a minute or more (and the flight is not over, not a test flight and not in a simulator-only task), the pilot gets an e-mail with the old and new time and the link to the new flight order (a pilot who has no flight order, because the task is only public, or whose task still waits for a required declaration, gets the link to the task page instead), and a push notification to the registered phones with `data.type = "takeoff_time_changed"` (plus `contestant_id` and `navigation_task_id`). The released app shows the notification text as it does for the other reminders; an app that wants to open the flight on tap has to handle the new type (not done yet). The flight order downloaded earlier no longer works: it is removed when the time (or speed, wind, starting point) changes.

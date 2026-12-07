@@ -211,10 +211,12 @@ export interface Contestant {
   flight_order_path?: string | null;
   overlap_warnings?: string[];
   overlapping_tasks?: {
-    task_id: number;
-    task_name: string;
-    contest_id: number;
+    // null for a task the viewer may not open (nothing is said about it)
+    task_id: number | null;
+    task_name: string | null;
+    contest_id: number | null;
     reason: string;
+    visible?: boolean;
   }[];
 }
 

@@ -494,11 +494,14 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         return calculate_ground_speed_combined(bearing, self.air_speed, self.wind_speed, self.wind_direction)
 
-    def get_overlapping_tasks(self, other_tasks_only: bool = False) -> list[dict]:
+    def get_overlapping_tasks(self, other_tasks_only: bool = False, viewer=None, restrict: bool = False) -> list[dict]:
         """
         Other contestants that use the same tracker, aircraft or crew member at an overlapping time, grouped by task.
         With other_tasks_only the flights of this contestant's own task are left out (the scheduler has just separated
         those by its own rules).
+
+        With restrict, every item says whether [viewer] (None or an anonymous user: nobody) may open the other task
+        ("visible"); for one that may not, callers must not name the task, its contest or its times.
         """
         overlaps = []
 
@@ -600,11 +603,24 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
                     else:
                         grouped["reason_intervals"][reason] = (start, end)
 
+        if restrict:
+            from display.models.navigation_task import NavigationTask
+            from display.services.contest_visibility import visible_navigation_tasks_q
+
+            allowed = set(
+                NavigationTask.objects.filter(
+                    visible_navigation_tasks_q(viewer), pk__in=list(grouped_overlaps)
+                ).values_list("pk", flat=True)
+            )
+            for task_pk, item in grouped_overlaps.items():
+                item["visible"] = task_pk in allowed
         return list(grouped_overlaps.values())
 
-    def get_overlap_warnings(self) -> list[str]:
+    def get_overlap_warnings(self, viewer=None, restrict: bool = False) -> list[str]:
         warnings = []
-        overlaps = self.get_overlapping_tasks()
+        all_overlaps = self.get_overlapping_tasks(viewer=viewer, restrict=restrict)
+        overlaps = [o for o in all_overlaps if o.get("visible", True)]
+        hidden = [o for o in all_overlaps if not o.get("visible", True)]
 
         # Helper to format intervals
         def format_intervals(items):
@@ -698,6 +714,19 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
                     finish_time.astimezone(tz),
                 )
             )
+
+        # What the viewer may not see is only said generally: no task, contest, time or name
+        hidden_reasons = set().union(*(o["reasons"] for o in hidden)) if hidden else set()
+        for reason, what in (
+            ("Tracker collision", "the tracker"),
+            ("Aircraft collision", "the aircraft"),
+            ("Pilot collision", "the pilot"),
+            ("Copilot collision", "the copilot"),
+        ):
+            if reason in hidden_reasons:
+                warnings.append(
+                    f"Another flight you do not have access to uses {what} of contestant {self} at an overlapping time."
+                )
 
         return warnings
 
