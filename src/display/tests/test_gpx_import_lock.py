@@ -4,6 +4,7 @@ finds out when the flight was deleted meanwhile instead of reporting a saved tra
 """
 
 import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.db import connection
@@ -37,7 +38,7 @@ class TestGpxImportLock(base.SchedulingSafetyBase):
             playback.insert_gpx_file(flight, GPX)
         statements = [query["sql"] for query in queries]
         self.assertTrue(ContestantUploadedTrack.objects.filter(contestant=flight).exists())
-        locked = [i for i, sql in enumerate(statements) if "FOR UPDATE" in sql.upper() and "display_contest" in sql]
+        locked = [i for i, sql in enumerate(statements) if "FOR UPDATE" in sql.upper() and "FROM `display_contest` " in sql]
         inserted = [i for i, sql in enumerate(statements) if sql.upper().startswith("INSERT") and "uploadedtrack" in sql.lower()]
         self.assertTrue(locked and inserted, statements)
         self.assertLess(locked[0], inserted[0])
@@ -57,5 +58,16 @@ class TestGpxImportLock(base.SchedulingSafetyBase):
         moved = base.FIRST + base.minutes(90)
         # The scheduler's write, after this copy of the flight was loaded
         Contestant.objects.filter(pk=flight.pk).update(takeoff_time=moved, finished_by_time=moved + base.minutes(60))
-        playback.insert_gpx_file(flight, GPX)
+        # The clock is fixed before the moved take-off (the import never finishes a flight before "now")
+        frozen = base.FIRST - datetime.timedelta(days=1)
+
+        class FrozenDatetime(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen
+
+        clock = SimpleNamespace(**{name: getattr(datetime, name) for name in dir(datetime) if not name.startswith("__")})
+        clock.datetime = FrozenDatetime
+        with patch.object(playback, "datetime", clock):
+            playback.insert_gpx_file(flight, GPX)
         self.assertEqual(moved + datetime.timedelta(seconds=1), Contestant.objects.get(pk=flight.pk).finished_by_time)

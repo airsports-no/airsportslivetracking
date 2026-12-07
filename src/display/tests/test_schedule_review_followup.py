@@ -254,12 +254,25 @@ class TestThePreviewAndTheRunAgree(FollowupBase):
         self.assertEqual(FIRST + minutes(6), flight.takeoff_time)
 
 
+class TestARetimeNeedsAConfirmation(FollowupBase):
+    def test_the_api_refuses_to_re_time_an_existing_flight_without_the_fingerprint_of_a_check(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        before = self.snapshot()
+        response = self.post(next_takeoff_time=(FIRST + minutes(90)).isoformat())
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertEqual("plan_changed", response.data["code"])
+        self.assertEqual(before, self.snapshot())
+
+    def test_a_run_that_only_creates_flights_needs_none(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+
+
 class TestOnlyTheUnusableValueIsReplaced(FollowupBase):
     def test_a_bad_minutes_to_the_starting_point_does_not_reset_speed_and_wind(self, *_args):
         flight = self.make_flight(self.teams[0], FIRST + minutes(200), 1, air_speed=60, wind_speed=8, wind_direction=90)
         Contestant.objects.filter(pk=flight.pk).update(minutes_to_starting_point=-3)
 
-        response = self.post(contest_teams=[self.teams[0].pk])
+        response = self.confirmed_run(contest_teams=[self.teams[0].pk])
 
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()
@@ -270,7 +283,7 @@ class TestOnlyTheUnusableValueIsReplaced(FollowupBase):
         flight = self.make_flight(self.teams[0], FIRST + minutes(200), 1, wind_speed=8, wind_direction=90)
         Contestant.objects.filter(pk=flight.pk).update(air_speed=0)
 
-        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+        self.assertEqual(status.HTTP_200_OK, self.confirmed_run(contest_teams=[self.teams[0].pk]).status_code)
 
         flight.refresh_from_db()
         self.assertEqual((70, 8, 90), (flight.air_speed, flight.wind_speed, flight.wind_direction))
@@ -293,6 +306,37 @@ class TestThePreviewSeesASharedTracker(FollowupBase):
             ContestTeam.objects.filter(pk=contest_team.pk).update(tracking_device="device", tracker_device_id="SHARED-1")
         self.make_flight(
             self.teams[1], FIRST + minutes(5), 1, navigation_task=other_task, tracking_device="device", tracker_device_id="SHARED-1"
+        )
+
+        response = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
+
+
+class TestThePreviewChecksEveryTrackerIdOfAFlight(FollowupBase):
+    def test_the_copilots_app_id_matching_a_tracker_of_another_task_is_warned_about(self, *_args):
+        from display.models import Crew, Person
+
+        copilot = Person.objects.create(first_name="Co", last_name="Pilot", email="co@example.com")
+        Person.objects.filter(pk=copilot.pk).update(app_tracking_id="COPILOT-APP-1")
+        crew = self.teams[0].team.crew
+        Crew.objects.filter(pk=crew.pk).update(member2=copilot)
+        ContestTeam.objects.filter(pk=self.teams[0].pk).update(tracking_device="pilot_app_or_copilot_app")
+        with open("display/tests/NM.csv", "r") as file:
+            editable_route, _ = EditableRoute.create_from_csv("Other", file.readlines()[1:])
+            route = editable_route.create_precision_route(True, self.scorecard)
+        other_task = NavigationTask.create(
+            name="Other Task",
+            original_scorecard=self.scorecard,
+            contest=self.contest,
+            route=route,
+            start_time=base.TASK_START.isoformat(),
+            finish_time=base.TASK_FINISH.isoformat(),
+        )
+        # A physical tracker whose id is the copilot's app id, in a flight of a team with another crew and aircraft
+        self.make_flight(
+            self.teams[1], FIRST + minutes(5), 1, navigation_task=other_task, tracking_device="device", tracker_device_id="COPILOT-APP-1"
         )
 
         response = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
@@ -353,8 +397,9 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         flight.save()
         # Worked out again on the next read, for the new time: not the override, not the old times moved along
         fresh = Contestant.objects.get(pk=flight.pk)
-        self.assertLess(abs(fresh.calculate_missing_gate_times({})[last] - fresh.predefined_gate_times[last]), minutes(1))
-        self.assertNotEqual(FIRST + minutes(425), fresh.predefined_gate_times[last])
+        worked_out = fresh.calculate_missing_gate_times({})[last]
+        self.assertNotEqual(FIRST + minutes(425), worked_out)
+        self.assertNotEqual(FIRST + minutes(400), worked_out)
 
     def test_the_api_keeps_gate_times_sent_with_a_new_time(self, *_args):
         flight = self.make()

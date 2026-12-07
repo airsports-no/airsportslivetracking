@@ -396,7 +396,7 @@ const SchedulingForm: React.FC<SchedulingFormProps> = ({
                     Also reschedule flights pilots booked themselves
                     <span className="block text-xs opacity-70">
                         Without this they are kept as they are and count as fixed flights. With it they are moved like the others, and
-                        deleted when their team is not ticked; the pilots are told when their take-off time changes.
+                        deleted when their team is not ticked.
                     </span>
                 </span>
             </label>

@@ -154,6 +154,16 @@ class TestFixedFlightsWithSeconds(SimpleTestCase):
         self.assertEqual({}, starts)
         self.assertTrue(any("share the aircraft" in message for message in solver.optimisation_messages))
 
+    def test_two_fixed_flights_whose_stored_tracker_windows_overlap_are_reported(self):
+        # The first lands at 11:00 and holds the tracker until 11:12 (stored); the second takes off at 11:20 with a 15 minute lead
+        # (tracking from 11:05): 20 minutes between the take-offs but the windows overlap
+        first = team(1, fixed_at=at(0), tracker="shared")
+        first.tracker_window = (at(-5), at(72))
+        second = team(2, fixed_at=at(80), tracker="shared")
+        solver, starts = solve([first, second, team(3)], tracker_start_lead_time=15, tracker_switch_time=0)
+        self.assertEqual({}, starts)
+        self.assertTrue(any("tracker" in message for message in solver.optimisation_messages), solver.optimisation_messages)
+
     def test_a_tracker_shared_with_a_fixed_flight_at_a_second_offset_is_separated_exactly(self):
         fixed = team(1, fixed_at=at(0, 20), tracker="shared")
         movable = team(2, tracker="shared")

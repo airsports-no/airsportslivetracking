@@ -2712,6 +2712,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 dry_run=params["dry_run"],
                 confirmed_fingerprint=params["fingerprint"],
                 viewer=request.user,
+                require_confirmation=True,
             )
 
             if result.success:

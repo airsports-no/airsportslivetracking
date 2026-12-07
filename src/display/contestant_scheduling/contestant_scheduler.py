@@ -420,6 +420,16 @@ class Solver:
             # Exact, in minutes: a take-off at 10:00:50 is not at 10:00
             return (moment - self.first_takeoff_time).total_seconds() / 60
 
+        def window(team: TeamDefinition) -> tuple:
+            """(opens, closes) of what a locked flight holds of its tracker, in minutes: the hull of the stored and computed."""
+            start = at(team.start_time)
+            opens = start - self.tracker_start_lead_time
+            closes = start + team.flight_time + self.tracker_finish_margin
+            if team.tracker_window is not None:
+                opens = min(opens, at(team.tracker_window[0]))
+                closes = max(closes, at(team.tracker_window[1]))
+            return opens, closes
+
         def crew(team: TeamDefinition) -> set:
             return {m for m in (team.member1, team.member2) if m is not None}
 
@@ -458,9 +468,15 @@ class Solver:
                     shared.append(("a crew member", self.crew_switch_time, "crew"))
                 for what, switch, rule in shared:
                     between = sb - (sa + a.flight_time)
+                    if rule == "tracker":
+                        # The tracker is held for the whole tracking window, the stored one included: the time between the
+                        # two windows, plus the lead that the next window starts with, is what the switch time is compared to
+                        between = window(b)[0] - window(a)[1] + self.tracker_start_lead_time
                     if between >= switch - 1e-9:
                         continue
-                    if between < 0:
+                    if rule == "tracker":
+                        timing = "their tracking windows overlap or are too close"
+                    elif between < 0:
                         timing = "their flights overlap in time"
                     else:
                         timing = f"{b.label} takes off {minutes(between)} after {a.label} lands"

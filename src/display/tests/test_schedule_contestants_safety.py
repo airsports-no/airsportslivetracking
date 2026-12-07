@@ -443,7 +443,7 @@ class TestNumbersAndStability(SchedulingSafetyBase):
     def test_a_re_timed_flight_keeps_its_number_and_a_new_one_takes_the_lowest_free(self, *_args):
         flight = self.make_flight(self.teams[0], FIRST + minutes(200), 7)
 
-        response = self.post(contest_teams=[self.teams[0].pk, self.teams[1].pk])
+        response = self.confirmed_run(contest_teams=[self.teams[0].pk, self.teams[1].pk])
 
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()
@@ -493,7 +493,7 @@ class TestAFlightsOwnValues(SchedulingSafetyBase):
             minutes_to_starting_point=9,
         )
 
-        response = self.post(contest_teams=[self.teams[0].pk])
+        response = self.confirmed_run(contest_teams=[self.teams[0].pk])
 
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()
@@ -511,7 +511,7 @@ class TestAFlightsOwnValues(SchedulingSafetyBase):
             self.teams[0], FIRST + minutes(200), 1, tracking_device="device", tracker_device_id="MY-OWN-TRACKER"
         )
 
-        self.assertEqual(status.HTTP_200_OK, self.post(contest_teams=[self.teams[0].pk]).status_code)
+        self.assertEqual(status.HTTP_200_OK, self.confirmed_run(contest_teams=[self.teams[0].pk]).status_code)
 
         flight.refresh_from_db()
         self.assertEqual("MY-OWN-TRACKER", flight.tracker_device_id)
@@ -522,7 +522,7 @@ class TestAFlightsOwnValues(SchedulingSafetyBase):
         # Not possible through the model any more (it cannot plan such a flight), but old rows can have it
         Contestant.objects.filter(pk=flight.pk).update(air_speed=30, wind_speed=40)
 
-        response = self.post(contest_teams=[self.teams[0].pk])
+        response = self.confirmed_run(contest_teams=[self.teams[0].pk])
 
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()

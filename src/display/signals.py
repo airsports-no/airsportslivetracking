@@ -445,12 +445,45 @@ def create_contestant_track_if_not_exists(sender, instance: Contestant, **kwargs
     from websocket_channels import WebsocketFacade
 
     ws = WebsocketFacade()
-    ws.transmit_contestant(instance)
+    # After the commit: inside a transaction that is rolled back (a batch update, a scheduling run) nothing is published
+    transaction.on_commit(lambda: ws.transmit_contestant(instance))
 
 
 @receiver(pre_save, sender=Contestant)
 def validate_contestant(sender, instance: Contestant, **kwargs):
     instance.clean()
+
+
+FIELDS_ON_THE_FLIGHT_ORDER = (
+    "takeoff_time",
+    "tracker_start_time",
+    "finished_by_time",
+    "minutes_to_starting_point",
+    "adaptive_start",
+    "air_speed",
+    "wind_speed",
+    "wind_direction",
+)
+
+
+def _same_moment(a, b) -> bool:
+    if isinstance(a, datetime.datetime) and isinstance(b, datetime.datetime):
+        return a.replace(microsecond=0) == b.replace(microsecond=0)
+    return a == b
+
+
+def _flight_order_fields_changed(previous: Contestant, current: Contestant) -> bool:
+    """
+    What a flight order shows has changed, so one made before is out of date. Once the calculator has started the finished-by
+    time is moved by the calculator itself when the flight ends: that does not make the flight order out of date.
+    """
+    track = getattr(previous, "contestanttrack", None)
+    started = track is not None and track.calculator_started
+    return any(
+        not _same_moment(getattr(previous, name), getattr(current, name))
+        for name in FIELDS_ON_THE_FLIGHT_ORDER
+        if not (started and name == "finished_by_time")
+    )
 
 
 @receiver(pre_save, sender=Contestant)
@@ -459,8 +492,6 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     A flight order shows the take-off time, the times of the gates and the wind and speed they were planned with, so one made
     for other values must not stay downloadable (the pilot's e-mailed link serves it). The stored fields are compared, not the
     times read from the compiled configuration: that is still the old one while the flight is being saved.
-
-    The pilot is told when the take-off time moves (display.services.takeoff_time_notifications), after the save.
     """
     gate_times_submitted = instance.__dict__.pop("_gate_times_submitted", False)
     if not instance.pk:
@@ -468,12 +499,9 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     previous = Contestant.objects.filter(pk=instance.pk).first()
     if previous is None:
         return
-    from display.services import takeoff_time_notifications
-
-    if not takeoff_time_notifications.flight_order_fields_changed(previous, instance):
+    if not _flight_order_fields_changed(previous, instance):
         return
     logger.debug(f"Key parameters changed for contestant {instance}, deleting previous flight orders and resetting gate times")
-    had_flight_order = previous.emailmaplink_set.exists()
     previous.emailmaplink_set.all().delete()
     # Gate times planned for the old take-off follow the flight when only the take-off time moved; any other change
     # (speed, wind, starting point) makes them wrong, and they are worked out again.
@@ -494,25 +522,6 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
             shifted = None
     if not submitted:
         instance.predefined_gate_times = shifted
-    if instance.takeoff_time.replace(microsecond=0) != previous.takeoff_time.replace(microsecond=0):
-        # An id of its own for this change (see takeoff_time_notifications.sent_key)
-        instance._takeoff_time_notice = (
-            previous.takeoff_time,
-            had_flight_order or previous.self_registered,
-            uuid.uuid4().hex,
-        )
-
-
-@receiver(post_save, sender=Contestant)
-def tell_the_pilot_about_a_changed_takeoff_time(sender, instance: Contestant, created: bool, **kwargs):
-    notice = instance.__dict__.pop("_takeoff_time_notice", None)
-    if notice is None or created:
-        return
-    from display.services import takeoff_time_notifications
-
-    takeoff_time_notifications.queue_change_message(
-        instance, previous_takeoff=notice[0], pilot_could_know=notice[1], change_id=notice[2]
-    )
 
 
 @receiver(pre_save, sender=ContestantTaskConfiguration)
