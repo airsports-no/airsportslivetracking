@@ -1,0 +1,220 @@
+"""
+The seconds / minute-grid rules of the scheduler's solver (see the docstring of Solver), checked against an independent exact
+checker that knows nothing of slots: every schedule the solver returns passes it, a current schedule that passes it is returned
+untouched, and the flights the run does not move are compared with each other at their real times.
+"""
+
+import datetime
+import random
+
+from django.test import SimpleTestCase, override_settings
+
+from display.contestant_scheduling.contestant_scheduler import Solver, TeamDefinition
+
+START = datetime.datetime(2026, 1, 1, 10, tzinfo=datetime.timezone.utc)
+SETTINGS = dict(
+    minimum_start_interval=5,
+    minimum_finish_interval=2,
+    aircraft_switch_time=30,
+    tracker_switch_time=10,
+    crew_switch_time=15,
+    tracker_start_lead_time=0,
+    tracker_finish_margin=0,
+)
+
+
+def at(minutes=0, seconds=0):
+    return START + datetime.timedelta(minutes=minutes, seconds=seconds)
+
+
+def exact_violations(teams, starts, **settings):
+    """
+    Every rule on real timestamps, written without the solver: for each pair, the start interval and the finish order (flights
+    that are not resource-only), and the switch time of every shared aircraft, crew member and tracker. Returns the clashes.
+    """
+    rules = {**SETTINGS, **settings}
+    found = []
+    for index, a in enumerate(teams):
+        for b in teams[index + 1 :]:
+            sa, sb = starts[a.pk], starts[b.pk]
+            ea = sa + datetime.timedelta(minutes=a.flight_time)
+            eb = sb + datetime.timedelta(minutes=b.flight_time)
+            if not (a.resource_only or b.resource_only):
+                need_a_first = max(
+                    rules["minimum_start_interval"], a.flight_time - b.flight_time + rules["minimum_finish_interval"]
+                )
+                need_b_first = max(
+                    rules["minimum_start_interval"], b.flight_time - a.flight_time + rules["minimum_finish_interval"]
+                )
+                if not (
+                    sb - sa >= datetime.timedelta(minutes=need_a_first) or sa - sb >= datetime.timedelta(minutes=need_b_first)
+                ):
+                    found.append(("order", a.pk, b.pk))
+            shared = []
+            if a.aircraft_registration == b.aircraft_registration:
+                shared.append(("aircraft", rules["aircraft_switch_time"]))
+            if {a.member1, a.member2} & {b.member1, b.member2} - {None}:
+                shared.append(("crew", rules["crew_switch_time"]))
+            if a.get_tracker_id() == b.get_tracker_id():
+                shared.append(("tracker", rules["tracker_switch_time"]))
+            for name, switch in shared:
+                gap = datetime.timedelta(minutes=switch)
+                if not (sb >= ea + gap or sa >= eb + gap):
+                    found.append((name, a.pk, b.pk))
+    return found
+
+
+def team(pk, flight_time=60, current=None, fixed_at=None, aircraft=None, tracker=None, crew=None, resource_only=False):
+    return TeamDefinition(
+        pk,
+        flight_time,
+        tracker or f"tracker{pk}",
+        "traccar",
+        aircraft or f"aircraft{pk}",
+        crew if crew is not None else pk * 10,
+        None,
+        fixed_at is not None,
+        fixed_at,
+        hint_start_time=current,
+        air_speed=80,
+        resource_only=resource_only,
+    )
+
+
+def solve(teams, **overrides):
+    solver = Solver(START, teams, **{**SETTINGS, **overrides})
+    solved = solver.schedule_teams()
+    return solver, {t.pk: t.start_time for t in solved}
+
+
+@override_settings(SCHEDULER_MAX_SOLVE_SECONDS=4)
+class TestFixedFlightsWithSeconds(SimpleTestCase):
+    def test_a_new_flight_after_a_fixed_one_at_ten_past_fifty_seconds_starts_at_the_next_whole_minute(self):
+        fixed = team(1, fixed_at=at(0, 50))
+        movable = team(2, current=at(5))  # the current time is 4m10s after the fixed flight: against the 5 minute interval
+        teams = [fixed, movable]
+        _, starts = solve(teams)
+        self.assertEqual(at(6), starts[2])
+        self.assertEqual([], exact_violations(teams, starts))
+
+    def test_after_a_fixed_flight_on_the_minute_five_minutes_is_enough(self):
+        fixed = team(1, fixed_at=at(0))
+        movable = team(2)
+        _, starts = solve([fixed, movable])
+        self.assertEqual(at(5), starts[2])
+
+    def test_a_flight_before_a_fixed_one_is_rounded_down(self):
+        # A fixed flight at 20:50 with a movable flight before it: the latest slot is floor(20:50) - 5
+        fixed = team(1, fixed_at=at(20, 50))
+        movable = team(2, current=at(15, 50))  # exact: 5m00s before it, fine
+        teams = [fixed, movable]
+        _, starts = solve(teams)
+        self.assertEqual([], exact_violations(teams, starts))
+        self.assertEqual(at(15, 50), starts[2], "a valid exact time is kept")
+
+    def test_a_valid_exact_current_time_is_kept_although_its_floored_slot_fails_the_rounded_model(self):
+        # Five minute flights on one aircraft with no switch time: 10:00:40 + 5 min = 10:05:40, free exactly at 10:05:40. The
+        # rounded fixed flight ends at 10:06, so the slot of 10:05:40 (10:05) looks taken.
+        fixed = team(1, 5, fixed_at=at(0, 40), aircraft="shared")
+        movable = team(2, 5, current=at(5, 40), aircraft="shared")
+        teams = [fixed, movable]
+        _, starts = solve(teams, aircraft_switch_time=0)
+        self.assertEqual(at(5, 40), starts[2])
+        self.assertEqual([], exact_violations(teams, starts, aircraft_switch_time=0))
+
+    def test_the_start_interval_is_kept_exactly_for_a_movable_flight_kept_at_its_seconds(self):
+        fixed = team(1, fixed_at=at(0, 40))
+        movable = team(2, current=at(5, 40))
+        teams = [fixed, movable]
+        _, starts = solve(teams)
+        self.assertEqual(at(5, 40), starts[2])
+
+    def test_two_fixed_flights_that_just_touch_do_not_stop_a_run_on_other_resources(self):
+        # 60 minute flights on one aircraft at 10:00:30 and 11:30:30 with a 30 minute switch touch exactly; rounded outwards
+        # they would overlap by a minute
+        first = team(1, fixed_at=at(0, 30), aircraft="shared")
+        second = team(2, fixed_at=at(90, 30), aircraft="shared")
+        movable = team(3)
+        teams = [first, second, movable]
+        solver, starts = solve(teams)
+        self.assertEqual([], solver.optimisation_messages)
+        self.assertEqual(at(0, 30), starts[1])
+        self.assertEqual(at(90, 30), starts[2])
+        self.assertEqual([], exact_violations(teams, starts))
+
+    def test_two_fixed_flights_that_clash_at_their_real_times_are_reported(self):
+        first = team(1, fixed_at=at(0, 30), aircraft="shared")
+        second = team(2, fixed_at=at(90, 20), aircraft="shared")
+        solver, starts = solve([first, second, team(3)])
+        self.assertEqual({}, starts)
+        self.assertTrue(any("share the aircraft" in message for message in solver.optimisation_messages))
+
+    def test_a_tracker_shared_with_a_fixed_flight_at_a_second_offset_is_separated_exactly(self):
+        fixed = team(1, fixed_at=at(0, 20), tracker="shared")
+        movable = team(2, tracker="shared")
+        teams = [fixed, movable]
+        _, starts = solve(teams)
+        self.assertEqual([], exact_violations(teams, starts))
+
+
+@override_settings(SCHEDULER_MAX_SOLVE_SECONDS=3)
+class TestRandomInstancesPassTheExactChecker(SimpleTestCase):
+    def instance(self, rng):
+        count = rng.randint(3, 5)
+        teams = []
+        for pk in range(1, count + 1):
+            fixed = pk <= 2 and rng.random() < 0.7
+            teams.append(
+                team(
+                    pk,
+                    flight_time=rng.choice([20, 30, 45, 60]),
+                    fixed_at=at(rng.randint(0, 120), rng.randint(0, 59)) if fixed else None,
+                    # Some flights share an aircraft, a tracker or a crew member
+                    aircraft=rng.choice([None, "shared-aircraft"]),
+                    tracker=rng.choice([None, "shared-tracker"]),
+                    crew=rng.choice([None, 7]),
+                )
+            )
+        return teams
+
+    def test_every_returned_schedule_passes_and_a_valid_current_schedule_is_returned_unchanged(self):
+        rng = random.Random(20261207)
+        solved_instances = kept = 0
+        for _ in range(14):
+            teams = self.instance(rng)
+            fixed_starts = {t.pk: t.start_time for t in teams if t.frozen}
+            if exact_violations([t for t in teams if t.frozen], {t.pk: t.start_time for t in teams if t.frozen}):
+                continue  # the locked flights clash with each other: nothing to schedule (reported, see another test)
+            _, starts = solve(teams)
+            self.assertTrue(starts, "a schedule exists for flights that do not clash")
+            solved_instances += 1
+            self.assertEqual([], exact_violations(teams, starts), starts)
+            for pk, moment in fixed_starts.items():
+                self.assertEqual(moment, starts[pk])
+
+            # Now with that schedule as the current one, moved later by some seconds where that still passes: it is returned
+            # untouched
+            current = dict(starts)
+            for t in teams:
+                if not t.frozen:
+                    candidate = {**current, t.pk: current[t.pk] + datetime.timedelta(seconds=rng.randint(1, 59))}
+                    if not exact_violations(teams, candidate):
+                        current = candidate
+            again = [
+                team(
+                    t.pk,
+                    t.flight_time,
+                    current=None if t.frozen else current[t.pk],
+                    fixed_at=t.start_time if t.frozen else None,
+                    aircraft=t.aircraft_registration,
+                    tracker=t.tracker_id,
+                    crew=t.member1,
+                )
+                for t in teams
+            ]
+            _, rerun = solve(again)
+            self.assertEqual([], exact_violations(again, rerun), rerun)
+            self.assertEqual(current, rerun, "a current schedule that passes every rule exactly is not touched")
+            kept += 1
+        self.assertGreaterEqual(solved_instances, 6)
+        self.assertEqual(solved_instances, kept)
