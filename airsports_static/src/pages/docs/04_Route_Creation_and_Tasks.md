@@ -76,7 +76,7 @@ When you create a Navigation Task, you must link:
 
 ### Pilot Poker Run
 A Poker Run route is an ordinary route of waypoints: a start point, a turn point over each target airfield or landmark, and a finish point.
-*   Every waypoint (except dummy waypoints, which are not part of the route's gates) is a gate and deals one card, the first time the pilot passes within half the gate width of it. The gates can be flown in any order.
+*   Every waypoint (except dummy waypoints, which are not part of the route's gates) is a gate and deals one card, the first time the pilot's track passes within half the gate width of it. The gates can be flown in any order.
 *   Standard gates are 1 NM wide. For a casual event you can make them wider with **More → Gate widths** in the route editor, so that they are easier to hit.
 *   Penalty and prohibited zones can be added; they subtract points but do not affect the cards.
 
