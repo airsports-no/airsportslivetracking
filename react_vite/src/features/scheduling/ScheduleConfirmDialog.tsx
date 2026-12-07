@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { formatPlanTime } from './scheduleRun';
+import { formatPlanTime, hasSeconds } from './scheduleRun';
 
 /** What a run would do, as the server's preview (a dry run) returns it. */
 export interface SchedulePlan {
@@ -94,12 +94,16 @@ const ScheduleConfirmDialog: React.FC<ScheduleConfirmDialogProps> = ({ pending, 
                         <h4 className="font-bold">{plural(retimed.length, 'flight gets a new take-off time', 'flights get new take-off times')}</h4>
                         <p className="text-xs opacity-70">Pilots who were given the old time are told.</p>
                         <ul className="mt-1 text-sm space-y-1 max-h-48 overflow-y-auto">
-                            {retimed.map(item => (
-                                <li key={item.contestant}>
-                                    #{item.contestant_number} {item.label}: {formatPlanTime(item.old_takeoff_time, timeZone)}
-                                    {' '}&rarr; <strong>{formatPlanTime(item.new_takeoff_time, timeZone)}</strong>
-                                </li>
-                            ))}
+                            {retimed.map(item => {
+                                // 10:00:50 -> 10:00:00 must not read 10:00 -> 10:00
+                                const seconds = hasSeconds(item.old_takeoff_time) || hasSeconds(item.new_takeoff_time);
+                                return (
+                                    <li key={item.contestant}>
+                                        #{item.contestant_number} {item.label}: {formatPlanTime(item.old_takeoff_time, timeZone, seconds)}
+                                        {' '}&rarr; <strong>{formatPlanTime(item.new_takeoff_time, timeZone, seconds)}</strong>
+                                    </li>
+                                );
+                            })}
                         </ul>
                     </div>
                 )}

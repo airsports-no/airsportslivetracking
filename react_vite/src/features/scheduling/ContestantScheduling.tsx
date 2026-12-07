@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchTeam, fetchContestant, deleteContestant } from './api';
@@ -27,6 +27,9 @@ const ContestantScheduling = () => {
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
     const { showToast, ToastContainer, toasts, removeToast } = useToast();
+    // The task this page shows now: an answer that was asked for on another task is not put on this one
+    const taskKey = `${contestId}:${navigationTaskId}`;
+    const currentTaskKey = useRef(taskKey);
 
     const loadData = async (silent = false) => {
         if (!silent) setLoading(true);
@@ -60,7 +63,13 @@ const ContestantScheduling = () => {
     };
 
     useEffect(() => {
+        currentTaskKey.current = taskKey;
         setFirstTakeoffTime(null);
+        // What belongs to the previous task (a run waiting for confirmation, its result, its field errors) goes
+        setPendingRun(null);
+        setFeedback(null);
+        setFieldErrors({});
+        setScheduling(false);
         loadData(false);
     }, [contestId, navigationTaskId]);
 
@@ -113,7 +122,8 @@ const ContestantScheduling = () => {
     // is put in front of the organiser to confirm, instead of an error.
     const showChangedPlan = (error: any, formData: any): boolean => {
         if (!(error instanceof ScheduleApiError) || error.code !== 'plan_changed' || !error.plan) return false;
-        setPendingRun({ formData, plan: error.plan, notes: [], warnings: [] });
+        // The warnings are those of the new plan, not of the one that was shown
+        setPendingRun({ formData, plan: error.plan, notes: [], warnings: error.warnings ?? [] });
         showToast(error.messages[0], 'warning');
         return true;
     };
@@ -145,12 +155,15 @@ const ContestantScheduling = () => {
     };
 
     const handleSchedule = async (formData: any) => {
+        const startedOn = taskKey;
+        const stillHere = () => currentTaskKey.current === startedOn;
         setScheduling(true);
         setFeedback(null);
         setFieldErrors({});
         try {
             if (contestId && navigationTaskId) {
                 const checked = await checkThenRun(callSchedule, formData);
+                if (!stillHere()) return;
                 if (checked.pending) {
                     setPendingRun(checked.pending);
                 } else {
@@ -158,25 +171,31 @@ const ContestantScheduling = () => {
                 }
             }
         } catch (error: any) {
+            if (!stillHere()) return;
             if (!showChangedPlan(error, formData)) showRefusal(error);
         } finally {
-            setScheduling(false);
+            if (stillHere()) setScheduling(false);
         }
     };
 
     const handleConfirmRun = async () => {
         if (!pendingRun) return;
+        const startedOn = taskKey;
+        const stillHere = () => currentTaskKey.current === startedOn;
         setScheduling(true);
         try {
-            showResult(await confirmRun(callSchedule, pendingRun));
+            const result = await confirmRun(callSchedule, pendingRun);
+            if (!stillHere()) return;
+            showResult(result);
             setPendingRun(null);
         } catch (error: any) {
+            if (!stillHere()) return;
             if (!showChangedPlan(error, pendingRun.formData)) {
                 showRefusal(error);
                 setPendingRun(null);
             }
         } finally {
-            setScheduling(false);
+            if (stillHere()) setScheduling(false);
         }
     };
 

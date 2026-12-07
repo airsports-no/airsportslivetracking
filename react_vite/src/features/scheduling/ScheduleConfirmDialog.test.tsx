@@ -138,6 +138,26 @@ describe('ScheduleConfirmDialog', () => {
         render(pendingRun({ kept_self_booked: [{ contestant: 9, label: 'Di Dunn (#9)', takeoff_time: '2026-12-20T11:00:00Z' }] }));
         expect(container.querySelector('[data-testid="schedule-confirm-kept"]')!.textContent).toContain('Di Dunn (#9)');
     });
+
+    it('shows both times to the second when either is not on a whole minute', () => {
+        render(
+            pendingRun({
+                retimed: [{ contestant: 5, label: 'Cy', contestant_number: 5, old_takeoff_time: '2026-12-20T10:00:50Z', new_takeoff_time: '2026-12-20T10:00:00Z' }],
+            }),
+        );
+        const text = container.querySelector('[data-testid="schedule-confirm-retimed"]')!.textContent!;
+        expect(text).toMatch(/10:00:50/);
+        expect(text).toMatch(/10:00:00/);
+    });
+
+    it('keeps whole minutes as minutes', () => {
+        render(
+            pendingRun({
+                retimed: [{ contestant: 5, label: 'Cy', contestant_number: 5, old_takeoff_time: '2026-12-20T10:00:00Z', new_takeoff_time: '2026-12-20T10:30:00Z' }],
+            }),
+        );
+        expect(container.querySelector('[data-testid="schedule-confirm-retimed"]')!.textContent).not.toMatch(/10:30:00/);
+    });
 });
 
 describe('checkThenRun', () => {

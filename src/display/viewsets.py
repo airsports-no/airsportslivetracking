@@ -2711,6 +2711,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 include_self_booked=params["include_self_booked"],
                 dry_run=params["dry_run"],
                 confirmed_fingerprint=params["fingerprint"],
+                viewer=request.user,
             )
 
             if result.success:
@@ -2735,6 +2736,8 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                     "messages": [str(exc)],
                     # What the run would do now, to be looked at and confirmed instead
                     "plan": exc.plan.as_dict() if exc.plan is not None else None,
+                    # The warnings of that plan, not of the one that was shown
+                    "warnings": exc.warnings,
                 },
                 status=status.HTTP_409_CONFLICT,
             )

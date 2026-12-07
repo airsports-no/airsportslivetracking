@@ -24,12 +24,16 @@ export const checkThenRun = async (call: ScheduleCall, formData: any): Promise<C
 export const confirmRun = (call: ScheduleCall, pending: PendingRun): Promise<any> =>
     call({ ...pending.formData, fingerprint: pending.plan.fingerprint });
 
-/** A time of the plan as the organiser reads it: in the task's time zone. */
-export const formatPlanTime = (value: string, timeZone: string): string =>
+/** A time of the plan as the organiser reads it: in the task's time zone, with seconds when [withSeconds]. */
+export const formatPlanTime = (value: string, timeZone: string, withSeconds = false): string =>
     new Date(value).toLocaleString([], {
         timeZone,
         month: 'numeric',
         day: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
+        ...(withSeconds ? { second: '2-digit' as const } : {}),
     });
+
+/** Whether a time of the plan is not on a whole minute (a change is then shown to the second, both times). */
+export const hasSeconds = (value: string): boolean => new Date(value).getUTCSeconds() !== 0;

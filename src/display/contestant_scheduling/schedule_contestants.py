@@ -26,6 +26,10 @@ from display.utilities.task_types import LANDING
 
 logger = logging.getLogger(__name__)
 
+# Who the warnings about other tasks are for: a user, who is told nothing about a task they may not open, or EVERYONE (for
+# callers that are not answering a user).
+EVERYONE = object()
+
 
 def _build_default_declaration_payload(navigation_task: NavigationTask) -> dict:
     """
@@ -80,6 +84,7 @@ def schedule_and_create_contestants(
     next_takeoff_time: datetime.datetime = None,
     include_self_booked: bool = False,
     confirmed_fingerprint: Optional[str] = None,
+    viewer=EVERYONE,
 ) -> Tuple[bool, List[str]]:
     """
     Run the scheduler; returns (success, every message: refusal reasons, notes and warnings). A run that would delete
@@ -98,6 +103,7 @@ def schedule_and_create_contestants(
         next_takeoff_time,
         include_self_booked=include_self_booked,
         confirmed_fingerprint=confirmed_fingerprint,
+        viewer=viewer,
     )
     return result.success, result.messages + result.notes + result.warnings
 
@@ -116,6 +122,7 @@ def run_schedule(
     include_self_booked: bool = False,
     dry_run: bool = False,
     confirmed_fingerprint: Optional[str] = None,
+    viewer=EVERYONE,
 ) -> ScheduleResult:
     """
     Make the schedule, or with dry_run work it out and return what it would do (result.plan) without writing anything.
@@ -134,6 +141,7 @@ def run_schedule(
             include_self_booked=include_self_booked,
             dry_run=dry_run,
             confirmed_fingerprint=confirmed_fingerprint,
+            viewer=viewer,
         )
     return schedule_and_create_contestants_navigation_tasks(
         navigation_task,
@@ -149,6 +157,7 @@ def run_schedule(
         include_self_booked=include_self_booked,
         dry_run=dry_run,
         confirmed_fingerprint=confirmed_fingerprint,
+        viewer=viewer,
     )
 
 
@@ -156,6 +165,60 @@ LANDING_NOTE = (
     "This is a landing task: every flight gets the same take-off time and is tracked for the whole task window; the flights are "
     "not put in order. The start and finish intervals, the switch times and the tracker lead time do not apply."
 )
+
+
+@dataclass
+class _LandingInputs:
+    selected: list
+    retimed: list
+    created: list
+    fixed: list
+    window: tuple
+    takeoff: datetime.datetime
+    inputs_hash: str = ""
+
+
+def _gather_landing(
+    navigation_task: NavigationTask,
+    contest_teams_pks: List[int],
+    first_takeoff_time: datetime.datetime,
+    next_takeoff_time: datetime.datetime,
+    include_self_booked: bool,
+) -> _LandingInputs:
+    # contest= scoping is deliberate: contest_teams_pks is client-supplied (only coerced to ints by
+    # _normalize_contest_team_ids, no ownership check), so without this an organiser could pull another contest's team - and
+    # its tracker_device_id - into this task.
+    selected = list(
+        ContestTeam.objects.filter(pk__in=contest_teams_pks, contest=navigation_task.contest)
+        .select_related("team__crew__member1", "team__crew__member2", "team__aeroplane")
+        .order_by("pk")
+    )
+    selected_team_ids = {ct.team_id for ct in selected}
+    flights = scheduling_flights(navigation_task)
+    movable_by_team, fixed = {}, []
+    for contestant in flights:
+        if contestant.finished_by_time < first_takeoff_time:
+            continue
+        if contestant.schedule_locked or has_flown(contestant) or (contestant.self_registered and not include_self_booked):
+            fixed.append(contestant)
+        elif contestant.team_id in selected_team_ids:
+            movable_by_team.setdefault(contestant.team_id, []).append(contestant)
+
+    takeoff = _whole_second_utc(next_takeoff_time)
+    retimed, created = [], []
+    for contest_team in selected:
+        own = movable_by_team.get(contest_team.team_id, [])
+        # A team's flights that the run may move all get the new time; only a team with no flight at all gets one made (a
+        # team whose only flight is locked, flown or booked by the pilot does not)
+        retimed.extend((_Flight(contest_team, c, None), takeoff) for c in own)  # type: ignore[arg-type]
+        if not own and not any(c.team_id == contest_team.team_id for c in fixed):
+            created.append((_Flight(contest_team, None, None), takeoff))  # type: ignore[arg-type]
+    window = (navigation_task.start_time, navigation_task.finish_time)
+    inputs = _LandingInputs(selected, retimed, created, fixed, window, takeoff)
+    inputs.inputs_hash = _inputs_hash(
+        navigation_task, flights, selected, [first_takeoff_time.isoformat(), takeoff.isoformat(), include_self_booked, "landing"]
+    )
+    return inputs
 
 
 def schedule_landing_task(
@@ -166,6 +229,7 @@ def schedule_landing_task(
     include_self_booked: bool = False,
     dry_run: bool = False,
     confirmed_fingerprint: Optional[str] = None,
+    viewer=EVERYONE,
 ) -> ScheduleResult:
     """
     A landing task has no route to fly and no order: the pilots land when they like inside the task's window. A run gives
@@ -174,9 +238,10 @@ def schedule_landing_task(
 
     Per flight, as in the other tasks: a flight that has flown, is locked, or was booked by the pilot (unless
     include_self_booked) is left as it is; the other flights of a ticked team get the new time (a team with two flights has
-    both re-timed; nothing is deleted); a ticked team with no flight gets one; the flights of an unticked team are not touched.
-    Flights that ended before Reschedule From are left alone. A dry run returns the plan and writes nothing; a real run is
-    made inside one transaction.
+    both re-timed, also when one of them is locked or has flown; nothing is deleted); a ticked team with no flight gets one;
+    the flights of an unticked team are not touched. Flights that ended before Reschedule From are left alone. A dry run
+    returns the plan and writes nothing; a real run is made inside one transaction, under the contest's lock, and only when
+    the flights it was planned from are still as they were (see _InputsChanged).
     """
     window_start, window_end = navigation_task.start_time, navigation_task.finish_time
     if not (window_start <= next_takeoff_time <= window_end):
@@ -189,40 +254,12 @@ def schedule_landing_task(
                 "In a landing task every flight takes off inside the window."
             ],
         )
-    # contest= scoping is deliberate: contest_teams_pks is client-supplied (only coerced to ints by
-    # _normalize_contest_team_ids, no ownership check), so without this an organiser could pull another contest's team - and
-    # its tracker_device_id - into this task.
-    selected_contest_teams = list(
-        ContestTeam.objects.filter(pk__in=contest_teams_pks, contest=navigation_task.contest)
-        .select_related("team__crew__member1", "team__crew__member2", "team__aeroplane")
-        .order_by("pk")
-    )
-    selected_team_ids = {ct.team_id for ct in selected_contest_teams}
 
-    movable_by_team, fixed = {}, []
-    team_done = set()  # ticked teams that already have a flight the run must not touch
-    for contestant in scheduling_flights(navigation_task):
-        if contestant.finished_by_time < first_takeoff_time:
-            continue
-        if contestant.schedule_locked or has_flown(contestant) or (
-            contestant.self_registered and not include_self_booked
-        ):
-            fixed.append(contestant)
-            if contestant.schedule_locked or has_flown(contestant):
-                team_done.add(contestant.team_id)
-        elif contestant.team_id in selected_team_ids:
-            movable_by_team.setdefault(contestant.team_id, []).append(contestant)
+    def gather():
+        return _gather_landing(navigation_task, contest_teams_pks, first_takeoff_time, next_takeoff_time, include_self_booked)
 
-    takeoff = _whole_second_utc(next_takeoff_time)
-    retimed, created = [], []
-    for contest_team in selected_contest_teams:
-        if contest_team.team_id in team_done:
-            continue
-        own = movable_by_team.get(contest_team.team_id, [])
-        if own:
-            retimed.extend((_Flight(contest_team, c, None), takeoff) for c in own)  # type: ignore[arg-type]
-        elif not any(c.team_id == contest_team.team_id for c in fixed):
-            created.append((_Flight(contest_team, None, None), takeoff))  # type: ignore[arg-type]
+    inputs = gather()
+    retimed, created, fixed, takeoff = inputs.retimed, inputs.created, inputs.fixed, inputs.takeoff
     plan = _make_plan([], retimed, created, fixed, include_self_booked)
     notes = [LANDING_NOTE]
     if dry_run:
@@ -230,55 +267,65 @@ def schedule_landing_task(
     # Re-timing existing flights needs the confirmation of what was shown
     _check_confirmation(plan, confirmed_fingerprint, require=True)
 
-    with transaction.atomic():
-        started = _started_since_the_check(navigation_task, [f.existing for f, _ in retimed])
-        # Numbers by list position (index + 1) collided with any contestant already in the task for a team NOT in the
-        # current selection (e.g. a mixed re-run: some teams already scheduled, some new) - raising IntegrityError on the
-        # (navigation_task, contestant_number) unique constraint. Track every number already in use across the whole task
-        # instead, and hand out the next free one to each newly-created contestant.
-        used_numbers = set(navigation_task.contestant_set.values_list("contestant_number", flat=True))
-        next_number = 1
-        touched = []
-        for flight, _takeoff in retimed:
-            if flight.existing.pk in started:
-                continue
-            contestant = flight.existing
-            contestant.takeoff_time = takeoff
-            contestant.finished_by_time = window_end
-            contestant.tracker_start_time = window_start
-            contestant.save()
-            ContestantTaskCompiler(contestant).compile_keeping_declaration(
-                _build_default_declaration_payload(navigation_task)
+    try:
+        with transaction.atomic():
+            _lock_and_recheck(navigation_task, gather, inputs)
+            # Numbers by list position (index + 1) collided with any contestant already in the task for a team NOT in the
+            # current selection (e.g. a mixed re-run: some teams already scheduled, some new) - raising IntegrityError on the
+            # (navigation_task, contestant_number) unique constraint. Track every number already in use across the whole task
+            # instead, and hand out the next free one to each newly-created contestant.
+            used_numbers = set(navigation_task.contestant_set.values_list("contestant_number", flat=True))
+            next_number = 1
+            touched = []
+            for flight, _takeoff in retimed:
+                contestant = flight.existing
+                contestant.takeoff_time = takeoff
+                contestant.finished_by_time = window_end
+                contestant.tracker_start_time = window_start
+                contestant.save()
+                ContestantTaskCompiler(contestant).compile_keeping_declaration(
+                    _build_default_declaration_payload(navigation_task)
+                )
+                touched.append(contestant.pk)
+            for flight, _takeoff in created:
+                contest_team = flight.contest_team
+                while next_number in used_numbers:
+                    next_number += 1
+                used_numbers.add(next_number)
+                contestant = Contestant.objects.create(
+                    takeoff_time=takeoff,
+                    finished_by_time=window_end,
+                    air_speed=contest_team.air_speed,
+                    wind_speed=navigation_task.wind_speed,
+                    wind_direction=navigation_task.wind_direction,
+                    team=contest_team.team,
+                    minutes_to_starting_point=navigation_task.minutes_to_starting_point,
+                    navigation_task=navigation_task,
+                    tracking_service=contest_team.tracking_service,
+                    tracker_device_id=contest_team.tracker_device_id,
+                    tracking_device=contest_team.tracking_device,
+                    tracker_start_time=window_start,
+                    contestant_number=next_number,
+                )
+                ContestantTaskCompiler(contestant).compile(
+                    declaration_payload=_build_default_declaration_payload(navigation_task),
+                    force=True,
+                )
+                touched.append(contestant.pk)
+            _remember_schedule_start(navigation_task, first_takeoff_time)
+    except _InputsChanged:
+        return _changed_meanwhile(
+            schedule_landing_task(
+                navigation_task,
+                contest_teams_pks,
+                first_takeoff_time,
+                next_takeoff_time,
+                include_self_booked=include_self_booked,
+                dry_run=True,
+                viewer=viewer,
             )
-            touched.append(contestant.pk)
-        for flight, _takeoff in created:
-            contest_team = flight.contest_team
-            while next_number in used_numbers:
-                next_number += 1
-            used_numbers.add(next_number)
-            contestant = Contestant.objects.create(
-                takeoff_time=takeoff,
-                finished_by_time=window_end,
-                air_speed=contest_team.air_speed,
-                wind_speed=navigation_task.wind_speed,
-                wind_direction=navigation_task.wind_direction,
-                team=contest_team.team,
-                minutes_to_starting_point=navigation_task.minutes_to_starting_point,
-                navigation_task=navigation_task,
-                tracking_service=contest_team.tracking_service,
-                tracker_device_id=contest_team.tracker_device_id,
-                tracking_device=contest_team.tracking_device,
-                tracker_start_time=window_start,
-                contestant_number=next_number,
-            )
-            ContestantTaskCompiler(contestant).compile(
-                declaration_payload=_build_default_declaration_payload(navigation_task),
-                force=True,
-            )
-            touched.append(contestant.pk)
-        _remember_schedule_start(navigation_task, first_takeoff_time)
-    warnings = _started_warning([f.existing for f, _ in retimed if f.existing.pk in started])
-    warnings.extend(_overlap_warnings(navigation_task, list(navigation_task.contestant_set.filter(pk__in=touched))))
+        )
+    warnings = _overlap_warnings(navigation_task, list(navigation_task.contestant_set.filter(pk__in=touched)), viewer)
     return ScheduleResult(True, [], notes, warnings, plan=plan)
 
 
@@ -334,12 +381,94 @@ def _remember_solution(key: str, value: dict) -> None:
 class SchedulePlanChanged(Exception):
     """
     The run would do something other than what the organiser was shown and confirmed (or deletes without a confirmation).
-    plan is what the run would do now, so that it can be shown to be confirmed instead.
+    plan is what the run would do now, so that it can be shown to be confirmed instead, and warnings are the warnings of
+    that plan (not those of the one that was shown).
     """
 
-    def __init__(self, message: str, plan: Optional["SchedulePlan"] = None):
+    def __init__(self, message: str, plan: Optional["SchedulePlan"] = None, warnings: Optional[List[str]] = None):
         super().__init__(message)
         self.plan = plan
+        self.warnings = warnings or []
+
+
+class _InputsChanged(Exception):
+    """
+    Raised under the contest's lock when what a run plans from (every flight of the task with the fields planning reads,
+    the selected teams, the settings) is no longer what the plan was made from: the run writes nothing.
+    """
+
+
+CHANGED_MEANWHILE = (
+    "Something changed while this run was being made (another flight, another organiser, a flight that started), so it "
+    "would not do what was shown to you. Look at what it does now and confirm it again."
+)
+
+
+def _inputs_hash(navigation_task: NavigationTask, flights: List[Contestant], selected: list, settings: list, extra=None) -> str:
+    """Everything a run plans from, as one hash: compare the hash of the plan with the hash taken under the lock."""
+
+    def person(member):
+        return member.pk if member is not None else None
+
+    def team_row(team):
+        return [team.pk, team.aeroplane_id, person(team.crew.member1), person(team.crew.member2)]
+
+    rows = [
+        [
+            c.pk,
+            c.contestant_number,
+            c.takeoff_time.isoformat(),
+            c.tracker_start_time.isoformat(),
+            c.finished_by_time.isoformat(),
+            c.schedule_locked,
+            c.self_registered,
+            c.adaptive_start,
+            has_flown(c),
+            c.air_speed,
+            c.wind_speed,
+            c.wind_direction,
+            c.minutes_to_starting_point,
+            c.tracking_service,
+            c.tracking_device,
+            c.tracker_device_id,
+            _own_tracker_id(c),
+            team_row(c.team),
+        ]
+        for c in sorted(flights, key=lambda c: c.pk)
+    ]
+    teams = [
+        [ct.pk, ct.air_speed, ct.tracking_service, ct.tracker_device_id, ct.tracking_device, team_row(ct.team)] for ct in selected
+    ]
+    task = [
+        navigation_task.wind_speed,
+        navigation_task.wind_direction,
+        navigation_task.minutes_to_starting_point,
+        navigation_task.minutes_to_landing,
+        navigation_task.start_time.isoformat(),
+        navigation_task.finish_time.isoformat(),
+    ]
+    return hashlib.sha256(json.dumps([rows, teams, settings, task, extra], default=str).encode()).hexdigest()
+
+
+def _lock_and_recheck(navigation_task: NavigationTask, gather, inputs) -> None:
+    """
+    The one protocol of every run that writes: inside the transaction, take the contest's row lock first (the one the
+    calculator takes to start a flight and the track import takes), then read what the plan is made from again. If it differs
+    from what the plan was made from nothing is written (_InputsChanged); if it is the same it stays so until the transaction
+    ends, because everything that would change it (a calculator start, an upload of a track, another run) needs this lock.
+    """
+    from display.models import Contest
+
+    Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
+    if gather().inputs_hash != inputs.inputs_hash:
+        raise _InputsChanged()
+
+
+def _changed_meanwhile(fresh: "ScheduleResult") -> "ScheduleResult":
+    """The result of a run that found its inputs changed, from a dry run of it now: the new plan to confirm."""
+    if not fresh.success:
+        return fresh
+    raise SchedulePlanChanged(CHANGED_MEANWHILE, fresh.plan, fresh.warnings)
 
 
 @dataclass
@@ -453,34 +582,6 @@ def scheduling_flights(navigation_task: NavigationTask) -> List[Contestant]:
             )
         ).order_by("takeoff_time", "pk")
     )
-
-
-def _started_since_the_check(navigation_task: NavigationTask, contestants: List[Contestant]) -> set:
-    """
-    Which of [contestants] have flown by now. Called inside the run's transaction, after taking the lock the calculator takes
-    to start a flight (the contest's row, see ContestantTrack.set_calculator_started): a calculator that starts later waits
-    until the run has finished, and one that started earlier has committed and is seen here. A flight found here is left
-    alone, so a run never deletes or moves a flight that began between the check and the write.
-    """
-    from display.models import Contest
-
-    Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
-    if not contestants:
-        return set()
-    fresh = _with_flown_annotations(
-        Contestant.objects.filter(pk__in=[c.pk for c in contestants]).select_related("contestanttrack")
-    )
-    return {c.pk for c in fresh if has_flown(c)}
-
-
-def _started_warning(contestants: List[Contestant]) -> List[str]:
-    if not contestants:
-        return []
-    names = ", ".join(_flight_label(c) for c in contestants[:10]) + (", ..." if len(contestants) > 10 else "")
-    return [
-        f"{len(contestants)} flight{'s' if len(contestants) != 1 else ''} started after the check and "
-        f"{'were' if len(contestants) != 1 else 'was'} left alone: {names}."
-    ]
 
 
 def flown_contestant_ids(navigation_task: NavigationTask) -> set:
@@ -748,83 +849,45 @@ def _check_confirmation(plan: SchedulePlan, confirmed_fingerprint: Optional[str]
         )
 
 
-def _delete_only(
-    navigation_task: NavigationTask,
-    deletions: List[Tuple[Contestant, str]],
-    fixed: List[Contestant],
-    first_takeoff_time: datetime.datetime,
-    include_self_booked: bool,
-    dry_run: bool,
-    confirmed_fingerprint: Optional[str],
-) -> ScheduleResult:
-    """No team is ticked: every flight the run may touch after Reschedule From is deleted."""
-    plan = _make_plan(deletions, [], [], fixed, include_self_booked)
-    if dry_run:
-        return ScheduleResult(True, plan=plan)
-    _check_confirmation(plan, confirmed_fingerprint)
-    with transaction.atomic():
-        started = _started_since_the_check(navigation_task, [c for c, _ in deletions])
-        for contestant, _reason in deletions:
-            if contestant.pk not in started:
-                contestant.delete()
-        _remember_schedule_start(navigation_task, first_takeoff_time)
-    return ScheduleResult(True, [], [], _started_warning([c for c, _ in deletions if c.pk in started]), plan=plan)
+@dataclass
+class _NavigationInputs:
+    """What a run of a navigation task plans from, before anything is solved."""
+
+    selected: list
+    history: list
+    fixed: list
+    deletions: list
+    flights: list
+    definitions: list
+    solver_settings: list
+    inputs_hash: str = ""
 
 
-def schedule_and_create_contestants_navigation_tasks(
+def _gather_navigation(
     navigation_task: NavigationTask,
     contest_teams_pks: List[int],
     first_takeoff_time: datetime.datetime,
-    tracker_leadtime_minutes: int,
-    aircraft_switch_time_minutes: int,
-    tracker_switch_time: int,
-    minimum_start_interval: int,
-    minimum_finish_interval: int,
-    crew_switch_time: int,
-    next_takeoff_time: datetime.datetime = None,
-    include_self_booked: bool = False,
-    dry_run: bool = False,
-    confirmed_fingerprint: Optional[str] = None,
-) -> ScheduleResult:
-    """
-    Plans the schedule (nothing is written), then, unless this is a dry run, makes it.
-
-    What a run does, flight by flight (never to a flight that has a track, a score, or has started, whatever is ticked):
-
-    - flights that end before Reschedule From are left alone (but their aircraft, crew and tracker still count when the
-      first take-off is soon after they land);
-    - locked flights, flights the pilots booked themselves (unless include_self_booked) and flights with an adaptive start
-      keep their times and are constraints;
-    - the other flights of a ticked team: the earliest is re-timed, any other is deleted;
-    - the other flights of an unticked team are deleted;
-    - a ticked team with no flight gets a new one.
-
-    A run that deletes something is only made when confirmed_fingerprint is that of the plan a dry run returned.
-    """
-    if next_takeoff_time is None:
-        next_takeoff_time = first_takeoff_time
-    if tracker_switch_time < tracker_leadtime_minutes:
-        # Equal is fine (the solver keeps the larger of the two apart); the form and the API check this first.
-        raise ValidationError(
-            f"The tracker lead time ({tracker_leadtime_minutes} minutes) must be at most the tracker switch time "
-            f"({tracker_switch_time} minutes)."
-        )
-
+    next_takeoff_time: datetime.datetime,
+    include_self_booked: bool,
+    solver_settings: list,
+    largest_switch: int,
+) -> _NavigationInputs:
     # contest= scoping is deliberate: contest_teams_pks is client-supplied (only coerced to ints by
     # _normalize_contest_team_ids, no ownership check), so without this an organiser could pull another contest's team -
     # and its tracker_device_id - into this task.
-    selected_contest_teams = list(
+    selected = list(
         ContestTeam.objects.filter(pk__in=contest_teams_pks, contest=navigation_task.contest)
         .select_related("team__crew__member1", "team__crew__member2", "team__aeroplane")
         .order_by("pk")
     )
-    selected_team_ids = {ct.team_id for ct in selected_contest_teams}
+    selected_team_ids = {ct.team_id for ct in selected}
 
     # 1. Sort every flight of the task into what the run may and may not do with it.
+    every_flight = scheduling_flights(navigation_task)
     history, fixed, deletions = [], [], []
     movable_by_team = {}
     team_done = set()  # ticked teams that already have a locked flight after Reschedule From
-    for contestant in scheduling_flights(navigation_task):
+    for contestant in every_flight:
         if contestant.finished_by_time < first_takeoff_time:
             history.append(contestant)
         elif (
@@ -841,14 +904,10 @@ def schedule_and_create_contestants_navigation_tasks(
         else:
             deletions.append((contestant, DELETE_TEAM_UNTICKED))
 
-    if not selected_contest_teams:
-        return _delete_only(
-            navigation_task, deletions, fixed, first_takeoff_time, include_self_booked, dry_run, confirmed_fingerprint
-        )
-
     flights: List[_Flight] = []
+    definitions: List[TeamDefinition] = []
     cache = {}
-    for contest_team in selected_contest_teams:
+    for contest_team in selected:
         own = movable_by_team.get(contest_team.team_id, [])
         if contest_team.team_id in team_done:
             deletions.extend((c, DELETE_EXTRA_FLIGHT) for c in own)
@@ -860,12 +919,6 @@ def schedule_and_create_contestants_navigation_tasks(
     # are still using their aircraft, crew or tracker when the first flight takes off.
     definitions = [flight.definition for flight in flights]
     definitions.extend(_fixed_definition(navigation_task, c, cache, resource_only=False) for c in fixed)
-    largest_switch = max(
-        aircraft_switch_time_minutes,
-        crew_switch_time,
-        tracker_switch_time,
-        tracker_leadtime_minutes + tracking_window.FINISH_MARGIN_MINUTES,
-    )
     for contestant in history:
         definition = _fixed_definition(navigation_task, contestant, cache, resource_only=True)
         # A flight can hold its tracker until its stored finished-by time, later than it lands
@@ -874,6 +927,85 @@ def schedule_and_create_contestants_navigation_tasks(
         )
         if end + datetime.timedelta(minutes=largest_switch) > next_takeoff_time:
             definitions.append(definition)
+    inputs = _NavigationInputs(selected, history, fixed, deletions, flights, definitions, solver_settings)
+    inputs.inputs_hash = _inputs_hash(
+        navigation_task,
+        every_flight,
+        selected,
+        solver_settings + [first_takeoff_time.isoformat(), include_self_booked],
+        extra=_solution_key(definitions, solver_settings),
+    )
+    return inputs
+
+
+def _delete_only(
+    navigation_task: NavigationTask,
+    inputs: _NavigationInputs,
+    gather,
+    again,
+    first_takeoff_time: datetime.datetime,
+    include_self_booked: bool,
+    dry_run: bool,
+    confirmed_fingerprint: Optional[str],
+) -> ScheduleResult:
+    """No team is ticked: every flight the run may touch after Reschedule From is deleted."""
+    deletions = inputs.deletions
+    plan = _make_plan(deletions, [], [], inputs.fixed, include_self_booked)
+    if dry_run:
+        return ScheduleResult(True, plan=plan)
+    _check_confirmation(plan, confirmed_fingerprint)
+    try:
+        with transaction.atomic():
+            _lock_and_recheck(navigation_task, gather, inputs)
+            for contestant, _reason in deletions:
+                contestant.delete()
+            _remember_schedule_start(navigation_task, first_takeoff_time)
+    except _InputsChanged:
+        return _changed_meanwhile(again())
+    return ScheduleResult(True, [], [], [], plan=plan)
+
+
+def schedule_and_create_contestants_navigation_tasks(
+    navigation_task: NavigationTask,
+    contest_teams_pks: List[int],
+    first_takeoff_time: datetime.datetime,
+    tracker_leadtime_minutes: int,
+    aircraft_switch_time_minutes: int,
+    tracker_switch_time: int,
+    minimum_start_interval: int,
+    minimum_finish_interval: int,
+    crew_switch_time: int,
+    next_takeoff_time: datetime.datetime = None,
+    include_self_booked: bool = False,
+    dry_run: bool = False,
+    confirmed_fingerprint: Optional[str] = None,
+    viewer=EVERYONE,
+) -> ScheduleResult:
+    """
+    Plans the schedule (nothing is written), then, unless this is a dry run, makes it.
+
+    What a run does, flight by flight (never to a flight that has a track, a score, or has started, whatever is ticked):
+
+    - flights that end before Reschedule From are left alone (but their aircraft, crew and tracker still count when the
+      first take-off is soon after they land);
+    - locked flights, flights the pilots booked themselves (unless include_self_booked) and flights with an adaptive start
+      keep their times and are constraints;
+    - the other flights of a ticked team: the earliest is re-timed, any other is deleted;
+    - the other flights of an unticked team are deleted;
+    - a ticked team with no flight gets a new one.
+
+    A run that deletes something is only made when confirmed_fingerprint is that of the plan a dry run returned. The write is
+    made under the contest's lock and only if the flights are still as the plan was made from them (_lock_and_recheck);
+    otherwise nothing is written and SchedulePlanChanged carries the plan to confirm instead.
+    """
+    if next_takeoff_time is None:
+        next_takeoff_time = first_takeoff_time
+    if tracker_switch_time < tracker_leadtime_minutes:
+        # Equal is fine (the solver keeps the larger of the two apart); the form and the API check this first.
+        raise ValidationError(
+            f"The tracker lead time ({tracker_leadtime_minutes} minutes) must be at most the tracker switch time "
+            f"({tracker_switch_time} minutes)."
+        )
 
     # One click is a check and a run, and each would search for up to the whole time budget. The check keeps what the solver
     # found, keyed by everything the solver was given (every flight, constraint and setting), and the run that follows
@@ -887,13 +1019,55 @@ def schedule_and_create_contestants_navigation_tasks(
         tracker_switch_time,
         crew_switch_time,
     ]
+    largest_switch = max(
+        aircraft_switch_time_minutes,
+        crew_switch_time,
+        tracker_switch_time,
+        tracker_leadtime_minutes + tracking_window.FINISH_MARGIN_MINUTES,
+    )
+
+    def gather():
+        return _gather_navigation(
+            navigation_task,
+            contest_teams_pks,
+            first_takeoff_time,
+            next_takeoff_time,
+            include_self_booked,
+            solver_settings,
+            largest_switch,
+        )
+
+    def again():
+        return schedule_and_create_contestants_navigation_tasks(
+            navigation_task,
+            contest_teams_pks,
+            first_takeoff_time,
+            tracker_leadtime_minutes,
+            aircraft_switch_time_minutes,
+            tracker_switch_time,
+            minimum_start_interval,
+            minimum_finish_interval,
+            crew_switch_time,
+            next_takeoff_time,
+            include_self_booked=include_self_booked,
+            dry_run=True,
+            viewer=viewer,
+        )
+
+    inputs = gather()
+    if not inputs.selected:
+        return _delete_only(
+            navigation_task, inputs, gather, again, first_takeoff_time, include_self_booked, dry_run, confirmed_fingerprint
+        )
+    flights, definitions, deletions, fixed = inputs.flights, inputs.definitions, inputs.deletions, inputs.fixed
+
     solution_key = _solution_key(definitions, solver_settings)
     cached = None if dry_run else _cached_solution(solution_key)
     if cached is not None:
+        # The final take-off times the check found (to the second where a flight kept its own), not slots
         for definition in definitions:
             if not definition.frozen:
-                definition.start_slot = cached["slots"][str(definition.pk)]
-                definition.start_time = next_takeoff_time + datetime.timedelta(minutes=definition.start_slot)
+                definition.start_time = datetime.datetime.fromisoformat(cached["starts"][str(definition.pk)])
         solved_teams = definitions
         solver_notes = cached["notes"]
     else:
@@ -918,7 +1092,7 @@ def schedule_and_create_contestants_navigation_tasks(
         if dry_run:
             _remember_solution(
                 solution_key,
-                {"slots": {str(t.pk): t.start_slot for t in solved_teams if not t.frozen}, "notes": solver_notes},
+                {"starts": {str(t.pk): t.start_time.isoformat() for t in solved_teams if not t.frozen}, "notes": solver_notes},
             )
 
     # 3. The plan.
@@ -950,79 +1124,74 @@ def schedule_and_create_contestants_navigation_tasks(
             for flight, takeoff in retimed + created
         ]
         warnings = _late_flight_warnings(navigation_task, rows)
-        warnings.extend(_planned_overlap_warnings(navigation_task, retimed + created, tracker_leadtime_minutes))
+        warnings.extend(_planned_overlap_warnings(navigation_task, retimed + created, tracker_leadtime_minutes, viewer))
         return ScheduleResult(True, [], notes, warnings, plan=plan)
     _check_confirmation(plan, confirmed_fingerprint)
 
     # 4. Make it.
-    with transaction.atomic():
-        started = _started_since_the_check(
-            navigation_task, [c for c, _ in deletions] + [f.existing for f, _ in retimed]
-        )
-        for contestant, _reason in deletions:
-            if contestant.pk not in started:
+    try:
+        with transaction.atomic():
+            _lock_and_recheck(navigation_task, gather, inputs)
+            for contestant, _reason in deletions:
                 contestant.delete()
-        # Numbers: a flight that exists keeps its number; new flights get the lowest free numbers in take-off order.
-        used_numbers = set(navigation_task.contestant_set.values_list("contestant_number", flat=True))
-        next_number = 1
+            # Numbers: a flight that exists keeps its number; new flights get the lowest free numbers in take-off order.
+            used_numbers = set(navigation_task.contestant_set.values_list("contestant_number", flat=True))
+            next_number = 1
 
-        def _next_free_number() -> int:
-            nonlocal next_number
-            while next_number in used_numbers:
-                next_number += 1
-            used_numbers.add(next_number)
-            return next_number
+            def _next_free_number() -> int:
+                nonlocal next_number
+                while next_number in used_numbers:
+                    next_number += 1
+                used_numbers.add(next_number)
+                return next_number
 
-        scheduled_landings = {}
-        for flight, takeoff in sorted(retimed + created, key=lambda item: (item[1], item[0].contest_team.pk)):
-            contest_team, definition = flight.contest_team, flight.definition
-            landing = definition.start_time + datetime.timedelta(minutes=definition.flight_time)
-            tracker_start = tracking_window.tracker_start_time(takeoff, tracker_leadtime_minutes)
-            finished_by = tracking_window.finished_by_time(takeoff + datetime.timedelta(minutes=definition.flight_time))
-            if flight.existing is not None:
-                if flight.existing.pk in started:
-                    continue
-                contestant = flight.existing
-                contestant.takeoff_time = takeoff
-                contestant.tracker_start_time = tracker_start
-                contestant.finished_by_time = finished_by
-                for name, value in flight.replaced.items():
-                    setattr(contestant, name, value)
-                contestant.save()
-                ContestantTaskCompiler(contestant).compile_keeping_declaration(
-                    _build_default_declaration_payload(navigation_task)
-                )
-            else:
-                contestant = Contestant.objects.create(
-                    takeoff_time=takeoff,
-                    finished_by_time=finished_by,
-                    air_speed=contest_team.air_speed,
-                    wind_speed=navigation_task.wind_speed,
-                    wind_direction=navigation_task.wind_direction,
-                    team=contest_team.team,
-                    minutes_to_starting_point=navigation_task.minutes_to_starting_point,
-                    navigation_task=navigation_task,
-                    tracking_service=contest_team.tracking_service,
-                    tracker_device_id=contest_team.tracker_device_id,
-                    tracking_device=contest_team.tracking_device,
-                    tracker_start_time=tracker_start,
-                    contestant_number=_next_free_number(),
-                )
-                ContestantTaskCompiler(contestant).compile(
-                    declaration_payload=_build_default_declaration_payload(navigation_task),
-                    force=True,
-                )
-            scheduled_landings[contestant.pk] = landing
+            scheduled_landings = {}
+            for flight, takeoff in sorted(retimed + created, key=lambda item: (item[1], item[0].contest_team.pk)):
+                contest_team, definition = flight.contest_team, flight.definition
+                landing = definition.start_time + datetime.timedelta(minutes=definition.flight_time)
+                tracker_start = tracking_window.tracker_start_time(takeoff, tracker_leadtime_minutes)
+                finished_by = tracking_window.finished_by_time(takeoff + datetime.timedelta(minutes=definition.flight_time))
+                if flight.existing is not None:
+                    contestant = flight.existing
+                    contestant.takeoff_time = takeoff
+                    contestant.tracker_start_time = tracker_start
+                    contestant.finished_by_time = finished_by
+                    for name, value in flight.replaced.items():
+                        setattr(contestant, name, value)
+                    contestant.save()
+                    ContestantTaskCompiler(contestant).compile_keeping_declaration(
+                        _build_default_declaration_payload(navigation_task)
+                    )
+                else:
+                    contestant = Contestant.objects.create(
+                        takeoff_time=takeoff,
+                        finished_by_time=finished_by,
+                        air_speed=contest_team.air_speed,
+                        wind_speed=navigation_task.wind_speed,
+                        wind_direction=navigation_task.wind_direction,
+                        team=contest_team.team,
+                        minutes_to_starting_point=navigation_task.minutes_to_starting_point,
+                        navigation_task=navigation_task,
+                        tracking_service=contest_team.tracking_service,
+                        tracker_device_id=contest_team.tracker_device_id,
+                        tracking_device=contest_team.tracking_device,
+                        tracker_start_time=tracker_start,
+                        contestant_number=_next_free_number(),
+                    )
+                    ContestantTaskCompiler(contestant).compile(
+                        declaration_payload=_build_default_declaration_payload(navigation_task),
+                        force=True,
+                    )
+                scheduled_landings[contestant.pk] = landing
 
-        _remember_schedule_start(navigation_task, first_takeoff_time)
+            _remember_schedule_start(navigation_task, first_takeoff_time)
+    except _InputsChanged:
+        return _changed_meanwhile(again())
 
     # Everything has its final time and number now: look for clashes with other tasks and for flights that end after
     # the task does.
     scheduled = list(navigation_task.contestant_set.filter(pk__in=scheduled_landings))
-    warnings = _started_warning(
-        [c for c, _ in deletions if c.pk in started] + [f.existing for f, _ in retimed if f.existing.pk in started]
-    )
-    warnings.extend(_overlap_warnings(navigation_task, scheduled))
+    warnings = _overlap_warnings(navigation_task, scheduled, viewer)
     warnings.extend(
         _finish_time_warnings(navigation_task, scheduled, _planned_landings(scheduled, scheduled_landings))
     )
@@ -1039,21 +1208,32 @@ def _format_local(navigation_task: NavigationTask, moment: datetime.datetime) ->
     return moment.astimezone(navigation_task.contest.time_zone).strftime("%Y-%m-%d %H:%M")
 
 
-def _overlap_warnings(navigation_task: NavigationTask, contestants: List[Contestant]) -> List[str]:
+def _hidden_overlap_warning(label: str, what: str) -> str:
+    """What is said of a clash with a task the requester may not open: that it exists, and nothing about it."""
+    return f"{label}: another flight you do not have access to uses {what} at an overlapping time."
+
+
+def _overlap_warnings(navigation_task: NavigationTask, contestants: List[Contestant], viewer=EVERYONE) -> List[str]:
     """
     One message per flight and other task that uses the same pilot, aircraft or tracker at an overlapping time.
-    Flights of this task are not compared with each other: the solver has just separated those by its own rules.
+    Flights of this task are not compared with each other: the solver has just separated those by its own rules. A task
+    [viewer] may not open is not named, and neither are its contest and its times.
     """
     time_zone = navigation_task.contest.time_zone
+    restrict = viewer is not EVERYONE
     warnings = []
     for contestant in contestants:
-        for overlap in contestant.get_overlapping_tasks(other_tasks_only=True):
+        for overlap in contestant.get_overlapping_tasks(other_tasks_only=True, viewer=viewer if restrict else None, restrict=restrict):
             names = {
                 "Aircraft collision": f"the aircraft {contestant.team.aeroplane.registration}",
                 "Tracker collision": f"the tracker {', '.join(t for t in contestant.get_tracker_ids() if t)}",
                 "Pilot collision": f"the pilot {contestant.team.crew.member1}",
                 "Copilot collision": f"the copilot {contestant.team.crew.member2}",
             }
+            if not overlap.get("visible", True):
+                what = " and ".join(name for reason, name in names.items() if reason in overlap["reasons"])
+                warnings.append(_hidden_overlap_warning(_flight_label(contestant), what))
+                continue
             # Each kind of conflict has its own interval: the other task's flights can differ in time.
             parts = []
             for reason, name in names.items():
@@ -1128,13 +1308,19 @@ def _late_flight_warnings(
 
 
 def _planned_overlap_warnings(
-    navigation_task: NavigationTask, planned: List[Tuple[_Flight, datetime.datetime]], lead_minutes: int
+    navigation_task: NavigationTask,
+    planned: List[Tuple[_Flight, datetime.datetime]],
+    lead_minutes: int,
+    viewer=EVERYONE,
 ) -> List[str]:
     """
     The clashes with other tasks a plan would make, for the preview: the same aircraft, pilot, copilot or tracker in a
     flight of another task whose tracking window overlaps the planned one. (After the run the saved flights are checked
-    by _overlap_warnings, which says the same with the exact times.)
+    by _overlap_warnings, which says the same with the exact times.) A task [viewer] may not open is not named: only that
+    another flight they cannot see clashes.
     """
+    from display.services.contest_visibility import visible_navigation_tasks_q
+
     time_zone = navigation_task.contest.time_zone
     warnings = []
     for flight, takeoff in planned:
@@ -1155,8 +1341,18 @@ def _planned_overlap_warnings(
             .exclude(navigation_task=navigation_task)
             .select_related("navigation_task__contest")
         )
+        if viewer is not EVERYONE:
+            others = others.annotate(
+                may_see=Exists(
+                    NavigationTask.objects.filter(visible_navigation_tasks_q(viewer), pk=OuterRef("navigation_task_id"))
+                )
+            )
         seen = set()
+        hidden = False
         for other in others:
+            if viewer is not EVERYONE and not other.may_see:
+                hidden = True
+                continue
             if other.navigation_task_id in seen:
                 continue
             seen.add(other.navigation_task_id)
@@ -1165,4 +1361,6 @@ def _planned_overlap_warnings(
                 f"\"{other.navigation_task.contest.name}\" at {other.takeoff_time.astimezone(time_zone):%H:%M} "
                 f"({time_zone})."
             )
+        if hidden:
+            warnings.append(_hidden_overlap_warning(definition.label, "this aircraft, pilot, copilot or tracker"))
     return warnings

@@ -4,13 +4,13 @@ during a run is left alone, only an unusable value of a flight is replaced, the 
 a caller submits survive the change of a flight, and the self-booked tracking window on a route without timed gates.
 """
 
+import datetime
 from unittest.mock import PropertyMock, patch
 
 from django.urls import reverse
 from rest_framework import status
 
 from display.contestant_scheduling import schedule_contestants as sc
-from display.contestant_scheduling.contestant_scheduler import Solver
 from display.models import (
     Contestant,
     ContestantUploadedTrack,
@@ -63,43 +63,146 @@ class TestAConfirmationIsBoundToTheTimesShown(FollowupBase):
         self.assertEqual(one["fingerprint"], again["fingerprint"])
 
 
-class StartingSolver(Solver):
-    """The real solver, after which a flight starts (a calculator starting while the run is being made)."""
+class _ChangeBeforeTheLock:
+    """
+    Something that happens after the check of the confirmation and before the run takes the contest's lock (another organiser, a
+    calculator): committed, as it would be, before the run's transaction begins.
+    """
 
-    flight = None
+    def __init__(self, change):
+        self.change = change
+        self.original = sc._check_confirmation
 
-    def schedule_teams(self):
-        result = super().schedule_teams()
-        track = self.flight.contestanttrack
+    def __call__(self, *args, **kwargs):
+        self.original(*args, **kwargs)
+        self.change()
+
+    def patch(self):
+        return patch.object(sc, "_check_confirmation", self)
+
+
+class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
+    """The run reads what it plans from again under the contest's lock; if that changed nothing is written (409, new plan)."""
+
+    def start(self, flight):
+        track = flight.contestanttrack
         track.calculator_started = True
         track.save()
-        return result
 
-
-class TestAFlightThatStartsDuringARunIsLeftAlone(FollowupBase):
-    def test_it_is_not_deleted_and_the_run_says_so(self, *_args):
+    def test_a_flight_that_starts_before_the_write_gives_a_new_plan_and_nothing_is_deleted(self, *_args):
         self.assertEqual(status.HTTP_200_OK, self.post().status_code)
         doomed = self.navigation_task.contestant_set.get(team=self.teams[2].team)
         other = self.navigation_task.contestant_set.get(team=self.teams[1].team)
         checked = self.preview(contest_teams=[self.teams[0].pk])
         self.assertEqual({doomed.pk, other.pk}, {item["contestant"] for item in checked["deletions"]})
-        StartingSolver.flight = doomed
+        before = self.snapshot()
 
-        with patch.object(sc, "Solver", StartingSolver), patch.object(sc, "_cached_solution", return_value=None):
+        with _ChangeBeforeTheLock(lambda: self.start(doomed)).patch():
             response = self.post(contest_teams=[self.teams[0].pk], fingerprint=checked["fingerprint"])
 
-        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
-        self.assertTrue(Contestant.objects.filter(pk=doomed.pk).exists())
-        self.assertFalse(Contestant.objects.filter(pk=other.pk).exists())
-        self.assertTrue(any("started after the check" in w for w in response.data["warnings"]), response.data["warnings"])
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertEqual("plan_changed", response.data["code"])
+        self.assertEqual(before, self.snapshot())
+        # What it would do now: the started flight is kept, and only the other one is deleted
+        self.assertEqual([other.pk], [item["contestant"] for item in response.data["plan"]["deletions"]])
+        self.assertIn(doomed.pk, [item["contestant"] for item in response.data["plan"]["kept_flown"]])
 
-    def test_the_lock_check_reads_what_has_flown_now(self, *_args):
-        flight = self.make_flight(self.teams[0], FIRST + minutes(10), 1)
-        self.assertEqual(set(), sc._started_since_the_check(self.navigation_task, [flight]))
-        track = flight.contestanttrack
-        track.calculator_started = True
-        track.save()
-        self.assertEqual({flight.pk}, sc._started_since_the_check(self.navigation_task, [flight]))
+    def test_a_flight_another_organiser_moved_meanwhile_is_not_saved_over(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+        old = flight.takeoff_time
+        checked = self.preview(next_takeoff_time=(FIRST + minutes(90)).isoformat())
+        moved = old + minutes(30)
+
+        with _ChangeBeforeTheLock(lambda: Contestant.objects.filter(pk=flight.pk).update(takeoff_time=moved)).patch():
+            response = self.post(next_takeoff_time=(FIRST + minutes(90)).isoformat(), fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(moved, flight.takeoff_time)
+        shown = {item["contestant"]: item["old_takeoff_time"] for item in response.data["plan"]["retimed"]}
+        self.assertEqual(moved.isoformat(), shown[flight.pk])
+
+    def test_the_new_plan_comes_with_its_own_warnings(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+        late = (base.TASK_FINISH - minutes(10)).isoformat()
+        checked = self.preview(next_takeoff_time=late)
+
+        with _ChangeBeforeTheLock(lambda: Contestant.objects.filter(pk=flight.pk).update(takeoff_time=FIRST + minutes(1))).patch():
+            response = self.post(next_takeoff_time=late, fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertTrue(
+            any("land after the task's finish time" in warning for warning in response.data["warnings"]), response.data["warnings"]
+        )
+
+    def test_a_run_that_deletes_everything_is_also_checked_under_the_lock(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+        checked = self.preview(contest_teams=[])
+        before = self.snapshot()
+
+        with _ChangeBeforeTheLock(lambda: self.start(flight)).patch():
+            response = self.post(contest_teams=[], fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertEqual(before, self.snapshot())
+
+    def test_a_track_uploaded_meanwhile_makes_the_flight_a_flown_one_and_is_not_deleted_with_it(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        doomed = self.navigation_task.contestant_set.get(team=self.teams[2].team)
+        checked = self.preview(contest_teams=[self.teams[0].pk])
+        self.assertIn(doomed.pk, {item["contestant"] for item in checked["deletions"]})
+
+        with _ChangeBeforeTheLock(lambda: ContestantUploadedTrack.objects.create(contestant=doomed, track=[])).patch():
+            response = self.post(contest_teams=[self.teams[0].pk], fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertTrue(Contestant.objects.filter(pk=doomed.pk).exists())
+        self.assertTrue(ContestantUploadedTrack.objects.filter(contestant=doomed).exists())
+        self.assertIn(doomed.pk, [item["contestant"] for item in response.data["plan"]["kept_flown"]])
+
+    def test_nothing_changing_meanwhile_applies_the_checked_result(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        checked = self.preview(next_takeoff_time=(FIRST + minutes(90)).isoformat())
+        with _ChangeBeforeTheLock(lambda: None).patch():
+            response = self.post(next_takeoff_time=(FIRST + minutes(90)).isoformat(), fingerprint=checked["fingerprint"])
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        times = {item["contestant"]: item["new_takeoff_time"] for item in checked["retimed"]}
+        for pk, takeoff in times.items():
+            self.assertEqual(takeoff, Contestant.objects.get(pk=pk).takeoff_time.isoformat())
+
+
+class TestThePreviewAndTheRunAgree(FollowupBase):
+    """The check keeps the final take-off times (to the second), and the run rebuilds its plan from them: no 409 for an unchanged input."""
+
+    def test_a_flight_kept_at_its_seconds_next_to_a_locked_flight_is_the_same_plan_in_the_run(self, *_args):
+        locked = self.make_flight(self.teams[2], FIRST + datetime.timedelta(seconds=50), 7, schedule_locked=True)
+        kept = FIRST + minutes(5) + datetime.timedelta(seconds=50)  # exactly the 5 minute start interval after the locked one
+        flight = self.make_flight(self.teams[0], kept, 1)
+
+        plan = self.preview(contest_teams=[self.teams[0].pk])
+        self.assertEqual([], plan["retimed"], "a valid time to the second is not changed")
+        response = self.post(contest_teams=[self.teams[0].pk], fingerprint=plan["fingerprint"])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        locked.refresh_from_db()
+        self.assertEqual(kept, flight.takeoff_time)
+        self.assertEqual(FIRST + datetime.timedelta(seconds=50), locked.takeoff_time)
+
+    def test_a_flight_moved_after_a_locked_one_at_a_second_offset_lands_on_the_next_whole_minute_in_check_and_run(self, *_args):
+        self.make_flight(self.teams[2], FIRST + datetime.timedelta(seconds=50), 7, schedule_locked=True)
+        flight = self.make_flight(self.teams[0], FIRST + minutes(5), 1)  # 4m10s after the locked one: too early
+
+        plan = self.preview(contest_teams=[self.teams[0].pk])
+        self.assertEqual([(FIRST + minutes(6)).isoformat()], [item["new_takeoff_time"] for item in plan["retimed"]])
+        response = self.post(contest_teams=[self.teams[0].pk], fingerprint=plan["fingerprint"])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(FIRST + minutes(6), flight.takeoff_time)
 
 
 class TestOnlyTheUnusableValueIsReplaced(FollowupBase):

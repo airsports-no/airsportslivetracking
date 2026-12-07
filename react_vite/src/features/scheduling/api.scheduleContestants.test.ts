@@ -82,4 +82,15 @@ describe('a refusal because the run would not do what was shown', () => {
         expect(error.plan.fingerprint).toBe('new');
         expect(error.messages[0]).toContain('would not do what was shown');
     });
+
+    it('carries the warnings of the new plan', () => {
+        const error = parseScheduleError({
+            status: 'error',
+            code: 'plan_changed',
+            messages: ['Something changed.'],
+            plan: { fingerprint: 'new' },
+            warnings: ['1 flight is scheduled to land after the task\'s finish time'],
+        });
+        expect(error.warnings).toEqual(['1 flight is scheduled to land after the task\'s finish time']);
+    });
 });

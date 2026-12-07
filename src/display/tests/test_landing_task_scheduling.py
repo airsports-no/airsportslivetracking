@@ -166,8 +166,44 @@ class TestLandingTaskRun(APITestCase):
         self.assertEqual(TAKEOFF, self.takeoffs()[other.pk])
         self.assertEqual([], response.data["plan"]["deletions"])
 
-    def test_a_take_off_outside_the_task_window_is_refused_with_a_field_error(self, *_args):
-        response = self.post(next_takeoff_time=(START - datetime.timedelta(hours=2)).isoformat())
+    def test_a_take_off_after_the_task_window_is_refused_by_the_landing_window_check(self, *_args):
+        # Reschedule From (TAKEOFF) is before the take-off time, so it is the landing window that refuses it, not the
+        # order of the two times
+        response = self.post(next_takeoff_time=(FINISH + datetime.timedelta(hours=1)).isoformat())
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code, response.content)
-        self.assertIn("next_takeoff_time", response.json())
+        self.assertTrue(any("outside the task's window" in message for message in response.data["messages"]), response.data)
         self.assertEqual(0, self.task.contestant_set.count())
+
+    def test_the_unlocked_flight_of_a_team_with_a_locked_one_gets_the_new_time_and_no_flight_is_added(self, *_args):
+        locked = self.make_flight(self.teams[0], 1, schedule_locked=True)
+        sibling = self.make_flight(self.teams[0], 2)
+
+        plan = self.post(dry_run=True).data["plan"]
+        self.assertEqual([sibling.pk], [item["contestant"] for item in plan["retimed"]])
+        response = self.post(fingerprint=plan["fingerprint"])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        takeoffs = self.takeoffs()
+        self.assertEqual(TAKEOFF, takeoffs[locked.pk])
+        self.assertEqual(LATER, takeoffs[sibling.pk])
+        self.assertEqual(2, self.task.contestant_set.filter(team=self.teams[0].team).count())
+
+    def test_a_flight_that_changed_after_the_check_gives_a_new_plan_and_writes_nothing(self, *_args):
+        from display.contestant_scheduling import schedule_contestants as sc
+
+        flight = self.make_flight(self.teams[0], 1)
+        plan = self.post(dry_run=True).data["plan"]
+        original = sc._check_confirmation
+
+        def another_organiser_first(*args, **kwargs):
+            original(*args, **kwargs)
+            Contestant.objects.filter(pk=flight.pk).update(takeoff_time=TAKEOFF + datetime.timedelta(minutes=20))
+
+        with patch.object(sc, "_check_confirmation", another_organiser_first):
+            response = self.post(fingerprint=plan["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertEqual("plan_changed", response.data["code"])
+        self.assertEqual(TAKEOFF + datetime.timedelta(minutes=20), self.takeoffs()[flight.pk])
+        self.assertEqual(1, self.task.contestant_set.count())
+        self.assertNotEqual(plan["fingerprint"], response.data["plan"]["fingerprint"])
