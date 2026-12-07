@@ -1,12 +1,6 @@
 """
-Regression coverage for SignUpForm's password length validation.
-
-Sentry PYTHON-DJANGO-11: signup crashed with an unhandled
-"Invalid password string. Password must be a string at least 6 characters long." error from
-Firebase's auth.create_user, because SignUpForm.password (display/forms.py) had no min_length -
-a too-short password passed Django's form validation and only failed once it reached Firebase,
-deep inside display.views.signup's try/except, surfacing as a generic "An error occurred during
-signup" message instead of a clean inline form error.
+SignUpForm asks for a name, an address and the country, not a password: the account is made with a random password
+and the owner of the address chooses theirs with the link in the message that is sent (display.views.signup).
 """
 
 from django.test import TestCase
@@ -14,24 +8,20 @@ from django.test import TestCase
 from display.forms import SignUpForm
 
 
-class TestSignUpFormPasswordLength(TestCase):
-    def _form_data(self, password="longenough", password_confirm="longenough"):
-        return {
-            "first_name": "Jane",
-            "last_name": "Doe",
-            "email": "jane.doe@example.com",
-            "country": "NO",
-            "password": password,
-            "password_confirm": password_confirm,
-        }
+class TestSignUpForm(TestCase):
+    def _form_data(self, **overrides):
+        data = {"first_name": "Jane", "last_name": "Doe", "email": "Jane.Doe@example.com", "country": "NO"}
+        data.update(overrides)
+        return data
 
-    def test_password_shorter_than_six_characters_is_rejected(self):
-        form = SignUpForm(data=self._form_data(password="abc12", password_confirm="abc12"))
+    def test_the_form_has_no_password_fields(self):
+        self.assertNotIn("password", SignUpForm().fields)
+        self.assertNotIn("password_confirm", SignUpForm().fields)
 
-        self.assertFalse(form.is_valid())
-        self.assertIn("Password must be at least 6 characters long.", form.errors["password"])
-
-    def test_password_of_exactly_six_characters_is_accepted(self):
-        form = SignUpForm(data=self._form_data(password="abc123", password_confirm="abc123"))
-
+    def test_a_name_and_an_address_are_enough_and_the_address_is_lower_cased(self):
+        form = SignUpForm(data=self._form_data())
         self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["email"], "jane.doe@example.com")
+
+    def test_an_invalid_address_is_rejected(self):
+        self.assertFalse(SignUpForm(data=self._form_data(email="not-an-address")).is_valid())
