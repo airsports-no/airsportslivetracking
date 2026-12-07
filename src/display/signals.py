@@ -472,13 +472,17 @@ def _same_moment(a, b) -> bool:
     return a == b
 
 
-def _flight_order_fields_changed(previous: Contestant, current: Contestant) -> bool:
+def _flight_order_fields_changed(previous: Contestant, current: Contestant, gate_times_submitted: bool = False) -> bool:
     """
     What a flight order shows has changed, so one made before is out of date. Once the calculator has started the finished-by
     time is moved by the calculator itself when the flight ends: that does not make the flight order out of date.
     """
     track = getattr(previous, "contestanttrack", None)
     started = track is not None and track.calculator_started
+    # The times a caller has put on the flight (a starting point override, a gate time) are on the flight order too; times the
+    # calculator itself works out (an adaptive start) are not a change a caller made
+    if gate_times_submitted and (previous.predefined_gate_times or None) != (current.predefined_gate_times or None):
+        return True
     return any(
         not _same_moment(getattr(previous, name), getattr(current, name))
         for name in FIELDS_ON_THE_FLIGHT_ORDER
@@ -499,7 +503,7 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     previous = Contestant.objects.filter(pk=instance.pk).first()
     if previous is None:
         return
-    if not _flight_order_fields_changed(previous, instance):
+    if not _flight_order_fields_changed(previous, instance, gate_times_submitted):
         return
     logger.debug(f"Key parameters changed for contestant {instance}, deleting previous flight orders and resetting gate times")
     previous.emailmaplink_set.all().delete()

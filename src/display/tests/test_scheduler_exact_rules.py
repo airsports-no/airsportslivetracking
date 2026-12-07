@@ -50,13 +50,27 @@ def exact_violations(teams, starts, **settings):
                     sb - sa >= datetime.timedelta(minutes=need_a_first) or sa - sb >= datetime.timedelta(minutes=need_b_first)
                 ):
                     found.append(("order", a.pk, b.pk))
+            if a.get_tracker_id() == b.get_tracker_id():
+                # The tracker is held from the lead before take-off (the lead time without the finish margin it includes)
+                # until the margin after landing, and for the stored tracking window of a flight that has one
+                def window(team, start, end):
+                    opens = start - datetime.timedelta(minutes=rules["tracker_start_lead_time"] - rules["tracker_finish_margin"])
+                    closes = end + datetime.timedelta(minutes=rules["tracker_finish_margin"])
+                    if team.tracker_window is not None:
+                        opens, closes = min(opens, team.tracker_window[0]), max(closes, team.tracker_window[1])
+                    return opens, closes
+
+                wa, wb = window(a, sa, ea), window(b, sb, eb)
+                gap = datetime.timedelta(
+                    minutes=max(rules["tracker_switch_time"], rules["tracker_start_lead_time"]) - rules["tracker_start_lead_time"]
+                )
+                if not (wb[0] >= wa[1] + gap or wa[0] >= wb[1] + gap):
+                    found.append(("tracker", a.pk, b.pk))
             shared = []
             if a.aircraft_registration == b.aircraft_registration:
                 shared.append(("aircraft", rules["aircraft_switch_time"]))
             if {a.member1, a.member2} & {b.member1, b.member2} - {None}:
                 shared.append(("crew", rules["crew_switch_time"]))
-            if a.get_tracker_id() == b.get_tracker_id():
-                shared.append(("tracker", rules["tracker_switch_time"]))
             for name, switch in shared:
                 gap = datetime.timedelta(minutes=switch)
                 if not (sb >= ea + gap or sa >= eb + gap):
@@ -153,6 +167,22 @@ class TestFixedFlightsWithSeconds(SimpleTestCase):
         solver, starts = solve([first, second, team(3)])
         self.assertEqual({}, starts)
         self.assertTrue(any("share the aircraft" in message for message in solver.optimisation_messages))
+
+    def test_touching_tracker_windows_of_two_fixed_flights_are_valid_and_a_second_of_overlap_is_a_clash(self):
+        # Lead 15 including the 5 minute finish margin (10 before take-off), switch 15: the first holds the tracker until 65, the
+        # second from 75 - 10 = 65: they touch
+        settings = dict(tracker_start_lead_time=15, tracker_finish_margin=5, tracker_switch_time=15)
+        first = team(1, fixed_at=at(0), tracker="shared")
+        touching = team(2, fixed_at=at(75), tracker="shared")
+        teams = [first, touching, team(3)]
+        solver, starts = solve(teams, **settings)
+        self.assertEqual([], solver.optimisation_messages)
+        self.assertEqual([], [v for v in exact_violations([first, touching], {1: at(0), 2: at(75)}, **settings)])
+        overlapping = team(2, fixed_at=at(74, 59), tracker="shared")
+        self.assertTrue(exact_violations([first, overlapping], {1: at(0), 2: at(74, 59)}, **settings))
+        solver, starts = solve([first, overlapping, team(3)], **settings)
+        self.assertEqual({}, starts)
+        self.assertTrue(any("tracker" in message for message in solver.optimisation_messages), solver.optimisation_messages)
 
     def test_two_fixed_flights_whose_stored_tracker_windows_overlap_are_reported(self):
         # The first lands at 11:00 and holds the tracker until 11:12 (stored); the second takes off at 11:20 with a 15 minute lead

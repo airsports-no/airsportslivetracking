@@ -14,6 +14,7 @@ from django.db.models import Exists, OuterRef, Q
 from display.utilities.calculate_gate_times import calculate_and_get_relative_gate_times
 from display.contestant_scheduling.contestant_scheduler import TeamDefinition, Solver
 from display.models import NavigationTask, ContestTeam, Contestant
+from display.models.contestant import tracker_identity_q
 from display.services import tracking_window
 from display.services.contestant_task_compiler import ContestantTaskCompiler
 from display.utilities.tracking_definitions import (
@@ -681,7 +682,7 @@ def _make_plan(
             }
         )
     for flight, takeoff in retimed:
-        if flight.existing.takeoff_time.replace(microsecond=0) == takeoff:
+        if flight.existing.takeoff_time == takeoff:
             continue
         plan.retimed.append(
             {
@@ -787,6 +788,8 @@ def _gather_navigation(
     solver_settings: list,
     largest_switch: int,
 ) -> _NavigationInputs:
+    # One snapshot of the task for the flights built below and for the hash (which reads it again)
+    navigation_task.refresh_from_db()
     # contest= scoping is deliberate: contest_teams_pks is client-supplied (only coerced to ints by
     # _normalize_contest_team_ids, no ownership check), so without this an organiser could pull another contest's team -
     # and its tracker_device_id - into this task.
@@ -837,9 +840,10 @@ def _gather_navigation(
     for contestant in history:
         definition = _fixed_definition(navigation_task, contestant, cache, resource_only=True)
         # A flight can hold its tracker until its stored finished-by time, later than it lands
-        end = max(
-            definition.start_time + datetime.timedelta(minutes=definition.flight_time), contestant.finished_by_time
+        tracker_close = definition.start_time + datetime.timedelta(
+            minutes=definition.flight_time + tracking_window.FINISH_MARGIN_MINUTES
         )
+        end = max(tracker_close, contestant.finished_by_time)
         if end + datetime.timedelta(minutes=largest_switch) > next_takeoff_time:
             definitions.append(definition)
     inputs = _NavigationInputs(selected, history, fixed, deletions, flights, definitions, solver_settings)
@@ -1088,7 +1092,9 @@ def schedule_and_create_contestants_navigation_tasks(
                 tracker_start = tracking_window.tracker_start_time(takeoff, tracker_leadtime_minutes)
                 finished_by = tracking_window.finished_by_time(takeoff + datetime.timedelta(minutes=definition.flight_time))
                 if flight.existing is not None:
-                    contestant = flight.existing
+                    # The flight as it is now, read under the lock: a change the plan did not hash (its gate times) is not
+                    # saved over by the copy the plan was made from
+                    contestant = Contestant.objects.get(pk=flight.existing.pk)
                     contestant.takeoff_time = takeoff
                     contestant.tracker_start_time = tracker_start
                     contestant.finished_by_time = finished_by
@@ -1292,7 +1298,7 @@ def _planned_overlap_warnings(navigation_task: NavigationTask, planned: List[_Ov
         # The same physical tracker, whoever flies with it: the identity the saved flights are checked by (Contestant.
         # get_overlapping_tasks: the tracking service and the device id)
         if row.tracker_ids:
-            who |= Q(tracking_service=row.tracker_service, tracker_device_id__in=row.tracker_ids)
+            who |= tracker_identity_q(row.tracker_ids, row.tracker_service)
         others = (
             Contestant.objects.filter(who, tracker_start_time__lte=row.end, finished_by_time__gte=row.start)
             .exclude(navigation_task=navigation_task)

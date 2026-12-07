@@ -171,6 +171,12 @@ describe('SchedulingForm', () => {
         expect(onSubmit.mock.calls[1][0].include_self_booked).toBe(true);
     });
 
+    it('does not show the option for flights pilots booked themselves on a landing task', () => {
+        act(() => root.render(<Harness task={{ ...makeTask(), scorecard: { task_type: ['landing'] } }} />));
+        expect(container.querySelector('input[name="include_self_booked"]')).toBeNull();
+        expect(container.textContent).not.toContain('Also reschedule flights pilots booked themselves');
+    });
+
     it('does not tick a team the organiser unticked when another team gains a flight', () => {
         vi.setSystemTime(new Date('2026-12-19T20:30:00Z'));
         const task = makeTask();

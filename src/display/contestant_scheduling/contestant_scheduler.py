@@ -420,16 +420,6 @@ class Solver:
             # Exact, in minutes: a take-off at 10:00:50 is not at 10:00
             return (moment - self.first_takeoff_time).total_seconds() / 60
 
-        def window(team: TeamDefinition) -> tuple:
-            """(opens, closes) of what a locked flight holds of its tracker, in minutes: the hull of the stored and computed."""
-            start = at(team.start_time)
-            opens = start - self.tracker_start_lead_time
-            closes = start + team.flight_time + self.tracker_finish_margin
-            if team.tracker_window is not None:
-                opens = min(opens, at(team.tracker_window[0]))
-                closes = max(closes, at(team.tracker_window[1]))
-            return opens, closes
-
         def crew(team: TeamDefinition) -> set:
             return {m for m in (team.member1, team.member2) if m is not None}
 
@@ -471,7 +461,7 @@ class Solver:
                     if rule == "tracker":
                         # The tracker is held for the whole tracking window, the stored one included: the time between the
                         # two windows, plus the lead that the next window starts with, is what the switch time is compared to
-                        between = window(b)[0] - window(a)[1] + self.tracker_start_lead_time
+                        between = self._tracker_window(b)[0] - self._tracker_window(a)[1] + self.tracker_start_lead_time
                     if between >= switch - 1e-9:
                         continue
                     if rule == "tracker":
@@ -499,6 +489,21 @@ class Solver:
         lead = self.tracker_start_lead_time - self.tracker_finish_margin
         return tracker_switch, lead, tracker_switch - self.tracker_start_lead_time
 
+    def _tracker_window(self, team: TeamDefinition) -> tuple:
+        """
+        (opens, closes) of what a flight with a start time holds of its tracker, in exact minutes from the first take-off: the
+        lead before take-off (without the finish margin that the lead time includes) until the margin after landing, widened
+        to the stored tracking window. The model and the check of the locked flights both use this.
+        """
+        _switch, lead, _gap = self._tracker_numbers()
+        start = (team.start_time - self.first_takeoff_time).total_seconds() / 60
+        opens, closes = start - lead, start + team.flight_time + self.tracker_finish_margin
+        if team.tracker_window is not None:
+            stored_opens = (team.tracker_window[0] - self.first_takeoff_time).total_seconds() / 60
+            stored_closes = (team.tracker_window[1] - self.first_takeoff_time).total_seconds() / 60
+            opens, closes = min(opens, stored_opens), max(closes, stored_closes)
+        return opens, closes
+
     def _fixed_block(self, team: TeamDefinition, label: str) -> tuple:
         """
         (first slot, size) of what a fixed flight holds of a resource, its real boundaries rounded outwards to the minute
@@ -509,11 +514,8 @@ class Solver:
         first = self.time_to_slot(team.start_time)
         last = self.time_to_slot_up(team.start_time + datetime.timedelta(minutes=team.flight_time))
         if label == "tracker":
-            if team.tracker_window is not None:
-                first = min(self.time_to_slot(team.tracker_window[0]), first - lead)
-                last = max(self.time_to_slot_up(team.tracker_window[1]), last + self.tracker_finish_margin)
-            else:
-                first, last = first - lead, last + self.tracker_finish_margin
+            opens, closes = self._tracker_window(team)
+            first, last = math.floor(opens), math.ceil(closes)
             return first, last - first + gap
         switch = self.aircraft_switch_time if label == "aircraft" else self.crew_switch_time
         return first, last - first + switch

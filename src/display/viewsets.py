@@ -373,19 +373,21 @@ class ScheduleContestantsSerializer(serializers.Serializer):
         required=False,
         default=False,
         help_text="Also reschedule (and, when its team is not ticked, delete) flights the pilots booked themselves. "
-        "Without it they are kept and count as fixed flights.",
+        "Without it they are kept and count as fixed flights. Navigation tasks only: a landing task ignores it.",
     )
     dry_run = serializers.BooleanField(
         required=False,
         default=False,
-        help_text="Do not write anything: return what the run would delete, re-time and create, with its fingerprint.",
+        help_text="Navigation tasks: do not write anything, return what the run would delete, re-time and create, with its "
+        "fingerprint. A landing task has no preview: a dry run writes nothing and returns no plan.",
     )
     fingerprint = serializers.CharField(
         required=False,
         allow_blank=True,
         default="",
-        help_text="The fingerprint of the plan a dry run returned. A run that deletes flights is refused (409) without "
-        "it, and any run is refused when the plan it makes is not the one that was checked.",
+        help_text="Navigation tasks: the fingerprint of the plan a dry run returned. A run that deletes or re-times flights is "
+        "refused (409) without it, and any run is refused when the plan it makes is not the one that was checked. A landing "
+        "task ignores it and is run at once.",
     )
 
     def validate_contest_teams(self, value):

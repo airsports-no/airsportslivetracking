@@ -104,6 +104,26 @@ class ContestantQuerySet(QuerySet):
         )
 
 
+def tracker_identity_q(tracker_ids, tracking_service) -> Q:
+    """
+    The flights that are followed by any of [tracker_ids] in [tracking_service]: by the physical tracker with that id, or by the
+    app of the pilot or the copilot with it as their tracking id. One definition for the termination of concurrent flights,
+    the overlap check of saved flights and the overlap check of the scheduling preview.
+    """
+    return Q(
+        Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
+        | Q(
+            tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
+            team__crew__member1__app_tracking_id__in=tracker_ids,
+        )
+        | Q(
+            tracking_device__in=(TRACKING_COPILOT, TRACKING_PILOT_AND_COPILOT),
+            team__crew__member2__app_tracking_id__in=tracker_ids,
+        ),
+        tracking_service=tracking_service,
+    )
+
+
 class Contestant(models.Model):
     """
     The contestant model represents an instance of a team competing in a navigation task. It keeps track of all timing
@@ -514,7 +534,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
 
         tracker_q = Q(pk__in=[])
         if tracker_ids:
-            tracker_q = Q(tracking_service=self.tracking_service, tracker_device_id__in=tracker_ids)
+            tracker_q = tracker_identity_q(tracker_ids, self.tracking_service)
 
         aircraft_q = Q(pk__in=[])
         if self.team and self.team.aeroplane:
@@ -548,9 +568,8 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
 
             # 1. Tracker collision
             if tracker_ids and other.tracking_service == self.tracking_service:
-                # Original logic: tracker_device_id__in=tracker_ids.
-                # If other.tracker_device_id is in our list.
-                if other.tracker_device_id in tracker_ids:
+                # Whichever way the other flight is followed: its physical tracker or the app of its pilot or copilot
+                if set(tracker_ids) & {tid for tid in other.get_tracker_ids() if tid}:
                     reasons.add("Tracker collision")
 
             # 2. Aircraft collision
@@ -747,16 +766,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             return
 
         overlapping = Contestant.objects.filter(
-            Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
-            | Q(
-                tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
-                team__crew__member1__app_tracking_id__in=tracker_ids,
-            )
-            | Q(
-                tracking_device__in=(TRACKING_COPILOT, TRACKING_PILOT_AND_COPILOT),
-                team__crew__member2__app_tracking_id__in=tracker_ids,
-            ),
-            tracking_service=self.tracking_service,
+            tracker_identity_q(tracker_ids, self.tracking_service),
             tracker_start_time__lt=termination_time,
             finished_by_time__gt=termination_time,
         ).exclude(pk=self.pk)

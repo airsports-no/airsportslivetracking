@@ -138,14 +138,16 @@ class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
 
     def test_the_warning_is_absent_from_the_preview_and_present_in_the_409_of_the_run_under_the_lock(self, *_args):
         self.assertEqual(status.HTTP_200_OK, self.post().status_code)
-        ContestTeam.objects.filter(pk=self.teams[0].pk).update(tracking_device="device", tracker_device_id="SHARED-1")
         other_task = self.other_task()
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+        # The flight that is re-timed itself uses the physical tracker (a flight keeps its own tracker in a run)
+        Contestant.objects.filter(pk=flight.pk).update(tracking_device="device", tracker_device_id="SHARED-1")
+        flight.refresh_from_db()
         later = (FIRST + minutes(30)).isoformat()
         dry = self.post(dry_run=True, next_takeoff_time=later)
         checked = dry.data["plan"]
         self.assertTrue(checked["retimed"])
         self.assertFalse(any("Other Task" in warning for warning in dry.data["warnings"]), dry.data["warnings"])
-        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
 
         def changed_after_the_check():
             # What was checked is no longer true (a flight moved) and the new plan clashes with another task's tracker
@@ -185,6 +187,29 @@ class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
 
         self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
         self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
+
+    def test_a_gate_time_edit_made_before_the_lock_is_not_saved_over_by_the_re_time(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+        flight.gate_times = {}
+        flight.save()
+        flight = Contestant.objects.get(pk=flight.pk)
+        old_takeoff = flight.takeoff_time
+        last = self.navigation_task.route.waypoints[-1].name
+        edited = dict(flight.predefined_gate_times)
+        edited[last] = FIRST + minutes(500)
+        later = (FIRST + minutes(90)).isoformat()
+        checked = self.preview(next_takeoff_time=later)
+
+        # A gate-time-only edit, which the plan does not hash, commits after the plan was made
+        with _ChangeBeforeTheLock(lambda: Contestant.objects.filter(pk=flight.pk).update(predefined_gate_times=edited)).patch():
+            response = self.post(next_takeoff_time=later, fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        after = Contestant.objects.get(pk=flight.pk)
+        shift = after.takeoff_time - old_takeoff
+        self.assertNotEqual(shift, minutes(0))
+        self.assertEqual(edited[last] + shift, after.predefined_gate_times[last])
 
     def test_a_run_that_deletes_everything_is_also_checked_under_the_lock(self, *_args):
         self.assertEqual(status.HTTP_200_OK, self.post().status_code)
@@ -267,6 +292,22 @@ class TestARetimeNeedsAConfirmation(FollowupBase):
         self.assertEqual(status.HTTP_200_OK, self.post().status_code)
 
 
+class TestARetimeThatOnlyRemovesFractionalSecondsIsListed(FollowupBase):
+    def test_a_flight_at_a_fraction_of_a_second_is_listed_as_re_timed(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+        Contestant.objects.filter(pk=flight.pk).update(takeoff_time=flight.takeoff_time + datetime.timedelta(milliseconds=500))
+        plan = self.preview()
+        self.assertIn(flight.pk, [item["contestant"] for item in plan["retimed"]])
+        self.assertTrue(plan["needs_confirmation"])
+        # Without the fingerprint the API refuses; a flight already on the whole second needs nothing
+        self.assertEqual(status.HTTP_409_CONFLICT, self.post().status_code)
+
+    def test_a_flight_already_where_it_would_be_is_not_listed(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        self.assertEqual([], self.preview()["retimed"])
+
+
 class TestOnlyTheUnusableValueIsReplaced(FollowupBase):
     def test_a_bad_minutes_to_the_starting_point_does_not_reset_speed_and_wind(self, *_args):
         flight = self.make_flight(self.teams[0], FIRST + minutes(200), 1, air_speed=60, wind_speed=8, wind_direction=90)
@@ -345,6 +386,34 @@ class TestThePreviewChecksEveryTrackerIdOfAFlight(FollowupBase):
         self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
 
 
+class TestTheOtherFlightsAppIdMatchesThePlannedPhysicalTracker(FollowupBase):
+    def test_a_physical_tracker_id_that_is_the_app_id_of_the_other_flights_copilot_is_warned_about(self, *_args):
+        from display.models import Crew, Person
+
+        copilot = Person.objects.create(first_name="Co", last_name="Pilot", email="co2@example.com")
+        Person.objects.filter(pk=copilot.pk).update(app_tracking_id="COPILOT-APP-2")
+        Crew.objects.filter(pk=self.teams[1].team.crew.pk).update(member2=copilot)
+        self.teams[1].team.crew.refresh_from_db()
+        ContestTeam.objects.filter(pk=self.teams[0].pk).update(tracking_device="device", tracker_device_id="COPILOT-APP-2")
+        with open("display/tests/NM.csv", "r") as file:
+            editable_route, _ = EditableRoute.create_from_csv("Other", file.readlines()[1:])
+            route = editable_route.create_precision_route(True, self.scorecard)
+        other_task = NavigationTask.create(
+            name="Other Task",
+            original_scorecard=self.scorecard,
+            contest=self.contest,
+            route=route,
+            start_time=base.TASK_START.isoformat(),
+            finish_time=base.TASK_FINISH.isoformat(),
+        )
+        self.make_flight(self.teams[1], FIRST + minutes(5), 1, navigation_task=other_task, tracking_device="copilot_app")
+
+        response = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
+
+
 class TestGateTimesThatACallerSubmits(FollowupBase):
     def make(self):
         flight = self.make_flight(self.teams[0], FIRST + minutes(60), 1)
@@ -386,6 +455,29 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         flight.save()
         self.assertEqual(stored, Contestant.objects.get(pk=flight.pk).predefined_gate_times)
 
+    def test_a_change_of_only_the_submitted_gate_times_removes_the_flight_order(self, *_args):
+        from display.models import EmailMapLink
+
+        flight = self.make()
+        last = self.navigation_task.route.waypoints[-1].name
+        EmailMapLink.objects.create(contestant=flight, orders=b"order")
+        flight = Contestant.objects.get(pk=flight.pk)
+        flight.gate_times = {last: FIRST + minutes(300)}
+        flight.save()
+        self.assertFalse(EmailMapLink.objects.filter(contestant=flight).exists())
+
+    def test_submitting_the_stored_gate_times_again_keeps_the_flight_order(self, *_args):
+        from display.models import EmailMapLink
+
+        flight = self.make()
+        flight.gate_times = {}
+        flight.save()
+        flight = Contestant.objects.get(pk=flight.pk)
+        EmailMapLink.objects.create(contestant=flight, orders=b"order")
+        flight.gate_times = dict(flight.predefined_gate_times)
+        flight.save()
+        self.assertTrue(EmailMapLink.objects.filter(contestant=flight).exists())
+
     def test_an_explicit_clear_still_clears(self, *_args):
         flight = self.make()
         last = self.navigation_task.route.waypoints[-1].name
@@ -397,7 +489,9 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         flight.save()
         # Worked out again on the next read, for the new time: not the override, not the old times moved along
         fresh = Contestant.objects.get(pk=flight.pk)
-        worked_out = fresh.calculate_missing_gate_times({})[last]
+        # The stored override is gone before anything is worked out again
+        self.assertNotIn(last, fresh.predefined_gate_times or {})
+        worked_out = fresh.gate_times[last]
         self.assertNotEqual(FIRST + minutes(425), worked_out)
         self.assertNotEqual(FIRST + minutes(400), worked_out)
 
