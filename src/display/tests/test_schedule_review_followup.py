@@ -136,12 +136,41 @@ class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
             finish_time=base.TASK_FINISH.isoformat(),
         )
 
+    def test_the_warning_is_absent_from_the_preview_and_present_in_the_409_of_the_run_under_the_lock(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        ContestTeam.objects.filter(pk=self.teams[0].pk).update(tracking_device="device", tracker_device_id="SHARED-1")
+        other_task = self.other_task()
+        later = (FIRST + minutes(30)).isoformat()
+        dry = self.post(dry_run=True, next_takeoff_time=later)
+        checked = dry.data["plan"]
+        self.assertTrue(checked["retimed"])
+        self.assertFalse(any("Other Task" in warning for warning in dry.data["warnings"]), dry.data["warnings"])
+        flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
+
+        def changed_after_the_check():
+            # What was checked is no longer true (a flight moved) and the new plan clashes with another task's tracker
+            Contestant.objects.filter(pk=flight.pk).update(takeoff_time=flight.takeoff_time + minutes(7))
+            self.make_flight(
+                self.teams[1],
+                FIRST + minutes(35),
+                1,
+                navigation_task=other_task,
+                tracking_device="device",
+                tracker_device_id="SHARED-1",
+            )
+
+        with _ChangeBeforeTheLock(changed_after_the_check).patch():
+            response = self.post(next_takeoff_time=later, fingerprint=checked["fingerprint"])
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertEqual([sc.CHANGED_MEANWHILE], response.data["messages"])
+        self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
+
     def test_a_plan_that_changed_before_the_confirmation_is_refused_with_the_warnings_of_the_new_plan(self, *_args):
-        # Not under the lock: the check of the confirmation itself (the fingerprint no longer fits) carries the warnings
+        # The check of the confirmation itself (before the lock): the fingerprint no longer fits the plan now
         ContestTeam.objects.filter(pk=self.teams[0].pk).update(tracking_device="device", tracker_device_id="SHARED-1")
         other_task = self.other_task()
         dry = self.post(dry_run=True, contest_teams=[self.teams[0].pk])
-        checked = dry.data["plan"]
         self.assertFalse(any("Other Task" in warning for warning in dry.data["warnings"]), dry.data["warnings"])
         self.make_flight(
             self.teams[1],

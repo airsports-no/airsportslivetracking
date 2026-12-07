@@ -253,3 +253,24 @@ class TestLandingTaskRun(APITestCase):
         joined = " ".join(restricted.data["warnings"])
         self.assertNotIn("Other Landing Task", joined)
         self.assertIn("do not have access", joined)
+
+    def test_a_window_changed_before_the_first_hash_is_the_window_the_run_validates_and_writes_with(self, *_args):
+        from display.contestant_scheduling import schedule_contestants as sc
+
+        original = sc._inputs_hash
+        changed = []
+
+        def window_moves_just_before_the_hash(navigation_task, *args, **kwargs):
+            if not changed:
+                changed.append(True)
+                NavigationTask.objects.filter(pk=navigation_task.pk).update(
+                    start_time=LATER + datetime.timedelta(minutes=1)
+                )
+            return original(navigation_task, *args, **kwargs)
+
+        with patch.object(sc, "_inputs_hash", window_moves_just_before_the_hash):
+            response = self.post(teams=[self.teams[0]])
+
+        # The take-off (LATER) is before the new window: nothing is saved outside the current window
+        self.assertNotEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertEqual(0, self.task.contestant_set.count())

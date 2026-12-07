@@ -213,11 +213,13 @@ def _gather_landing(
         retimed.extend((_Flight(contest_team, c, None), takeoff) for c in own)  # type: ignore[arg-type]
         if not own and not any(c.team_id == contest_team.team_id for c in fixed):
             created.append((_Flight(contest_team, None, None), takeoff))  # type: ignore[arg-type]
-    window = (navigation_task.start_time, navigation_task.finish_time)
-    inputs = _LandingInputs(selected, retimed, created, fixed, window, takeoff)
-    inputs.inputs_hash = _inputs_hash(
+    # The hash reads the task again; the window is taken from the task as that left it, never from a value captured before
+    inputs_hash = _inputs_hash(
         navigation_task, flights, selected, [first_takeoff_time.isoformat(), takeoff.isoformat(), include_self_booked, "landing"]
     )
+    window = (navigation_task.start_time, navigation_task.finish_time)
+    inputs = _LandingInputs(selected, retimed, created, fixed, window, takeoff)
+    inputs.inputs_hash = inputs_hash
     return inputs
 
 
@@ -244,6 +246,7 @@ def schedule_landing_task(
     the flights it was planned from are still as they were (see _InputsChanged).
     """
     next_takeoff_time = _up_to_the_minute(next_takeoff_time)
+    navigation_task.refresh_from_db()
     window_start, window_end = navigation_task.start_time, navigation_task.finish_time
     if not (window_start <= next_takeoff_time <= window_end):
         zone = navigation_task.contest.time_zone
@@ -297,6 +300,11 @@ def schedule_landing_task(
     try:
         with transaction.atomic():
             _lock_and_recheck(navigation_task, gather, inputs)
+            # Validate and write with the window of the task as it is under the lock (the recheck has just read it again),
+            # not with a value captured earlier
+            window_start, window_end = navigation_task.start_time, navigation_task.finish_time
+            if (window_start, window_end) != inputs.window or not (window_start <= takeoff <= window_end):
+                raise _InputsChanged()
             # Numbers by list position (index + 1) collided with any contestant already in the task for a team NOT in the
             # current selection (e.g. a mixed re-run: some teams already scheduled, some new) - raising IntegrityError on the
             # (navigation_task, contestant_number) unique constraint. Track every number already in use across the whole task
