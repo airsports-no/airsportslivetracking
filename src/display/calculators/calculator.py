@@ -113,9 +113,16 @@ class StartingLineExtendedPassedWrongDirectionEvent(OrchestratorEvent):
 
 
 class PokerGatePassedEvent(OrchestratorEvent):
-    def __init__(self, gate: "Gate", position: ContestantReceivedPosition):
+    def __init__(
+        self,
+        gate: "Gate",
+        position: ContestantReceivedPosition,
+        passing_time: Optional[datetime.datetime] = None,
+    ):
         super().__init__(position)
         self.gate = gate
+        # The (interpolated) time of the closest approach of the track to the gate's centre
+        self.passing_time = passing_time if passing_time is not None else position.time
 
 
 class AdaptiveStartEvent(OrchestratorEvent):

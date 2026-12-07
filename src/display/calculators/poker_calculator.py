@@ -1,5 +1,6 @@
 import datetime
 import logging
+import math
 from queue import Queue
 from typing import List, Optional, Sequence, Tuple
 
@@ -11,11 +12,21 @@ from display.calculators.calculator import (
     OrchestratorState,
     PokerGatePassedEvent,
 )
+from display.calculators.calculator_utilities import closest_approach_of_segment_to_point
 from display.calculators.positions_and_gates import Gate
 from display.models import Contestant, PlayingCard, Route, Scorecard
 from display.models.contestant_utility_models import ContestantReceivedPosition
 
 logger = logging.getLogger(__name__)
+
+# Two consecutive positions are only treated as a flown segment when they are at most this far apart in time. Both the
+# live and the recalculation/uploaded-track paths go through ContestantProcessor, which interpolates every missing
+# second (without any upper limit) before the calculators see a position, so this and the speed limit below only apply
+# to input that has not been interpolated (e.g. calculators driven directly, as in the unit tests). A long reception
+# gap is NOT stopped by it in practice: the interpolation has already bridged it.
+POKER_MAX_SEGMENT_GAP = datetime.timedelta(seconds=30)
+# The segment is ignored if it implies a faster ground speed than this (a GPS jump, not a flight): about 485 knots.
+POKER_MAX_SEGMENT_SPEED_MS = 250.0
 
 
 class PokerCalculator(Calculator):
@@ -24,7 +35,7 @@ class PokerCalculator(Calculator):
     def calculate_outside_route(
         self, track: Sequence[ContestantReceivedPosition], state: OrchestratorState
     ) -> List[OrchestratorEvent]:
-        return self.check_distance(track[-1], state)
+        return self.check_distance(track[-1], state, track[-2] if len(track) > 1 else None)
 
     def finalise(self, track: Sequence[ContestantReceivedPosition]):
         pass
@@ -113,26 +124,60 @@ class PokerCalculator(Calculator):
         track: Sequence[ContestantReceivedPosition],
         state: OrchestratorState,
     ) -> List[OrchestratorEvent]:
-        return self.check_distance(track[-1], state)
+        return self.check_distance(track[-1], state, track[-2] if len(track) > 1 else None)
 
-    def check_distance(self, position: ContestantReceivedPosition, state: OrchestratorState) -> List[OrchestratorEvent]:
+    def check_distance(
+        self,
+        position: ContestantReceivedPosition,
+        state: OrchestratorState,
+        previous_position: Optional[ContestantReceivedPosition] = None,
+    ) -> List[OrchestratorEvent]:
+        """
+        A gate is passed when the track comes within the gate radius (half the gate width) of the waypoint: either the
+        position itself is inside the circle, or the segment from the previous position to this one cuts it.
+        """
         p_x = getattr(position, "projected_x", None)
         p_y = getattr(position, "projected_y", None)
-        
+
         if p_x is None or p_y is None:
             return []
 
+        segment = self.usable_segment(previous_position, position)
         events = []
-        # Detection: use distance to the gate center relative to gate width
         for gate in self.gates:
-            if gate.name not in self.passed_gates:
-                if gate.center_x is not None and gate.center_y is not None:
-                    dist_sq = (p_x - gate.center_x) ** 2 + (p_y - gate.center_y) ** 2
-                    # gate.gate_radius represents half the gate width
-                    if dist_sq <= gate.gate_radius ** 2:
-                        self.passed_gates.add(gate.name)
-                        events.append(PokerGatePassedEvent(gate, position))
+            if gate.name in self.passed_gates or gate.center_x is None or gate.center_y is None:
+                continue
+            if segment is not None:
+                distance, fraction = closest_approach_of_segment_to_point(
+                    segment[0], segment[1], p_x, p_y, gate.center_x, gate.center_y
+                )
+                passing_time = previous_position.time + (position.time - previous_position.time) * fraction
+            else:
+                distance = math.hypot(p_x - gate.center_x, p_y - gate.center_y)
+                passing_time = position.time
+            # gate.gate_radius represents half the gate width
+            if distance <= gate.gate_radius:
+                self.passed_gates.add(gate.name)
+                events.append(PokerGatePassedEvent(gate, position, passing_time))
         return events
+
+    @staticmethod
+    def usable_segment(
+        previous: Optional[ContestantReceivedPosition], current: ContestantReceivedPosition
+    ) -> Optional[Tuple[float, float]]:
+        """
+        Returns the projected start (x, y) of the segment previous -> current if the two positions can be treated as a
+        flown straight line: close enough in time and with a plausible ground speed. Otherwise None.
+        """
+        if previous is None or previous.projected_x is None or previous.projected_y is None:
+            return None
+        seconds = (current.time - previous.time).total_seconds()
+        if seconds <= 0 or current.time - previous.time > POKER_MAX_SEGMENT_GAP:
+            return None
+        length = math.hypot(current.projected_x - previous.projected_x, current.projected_y - previous.projected_y)
+        if length / seconds > POKER_MAX_SEGMENT_SPEED_MS:
+            return None
+        return previous.projected_x, previous.projected_y
 
     def on_poker_gate_passed(self, event: PokerGatePassedEvent):
         # Assign a random card when a poker gate is passed

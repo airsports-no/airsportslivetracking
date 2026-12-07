@@ -16,7 +16,7 @@ OLD_FREE_TEXT = """
             """
 
 FREE_TEXT = """
-<p>The crew receives a card the first time it flies through a waypoint of the route (within half the gate width of it), in any order. To make the waypoints more accessible, widen the gates in the route editor (More, Gate widths).</p>
+<p>The crew receives a card the first time it flies through a waypoint of the route (its track passes within half the gate width of it), in any order. To make the waypoints more accessible, widen the gates in the route editor (More, Gate widths).</p>
 
 <p>If the route contains one or several stops, it is recommended that the Tracking Stop Time should be expanded so that it ensures completion before the tracker time expires. For example, in the track "update" you can set "Minutes to landing" with the extra time needed to complete the competition. This must be done before crew registration, alternatively each one crew can be changed manually.</p>
             """
