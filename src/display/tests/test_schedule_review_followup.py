@@ -188,6 +188,22 @@ class TestARunWritesOnlyWhatWasPlanned(FollowupBase):
         self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
         self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
 
+    def test_a_task_change_between_building_the_flights_and_the_hash_is_caught_under_the_lock(self, *_args):
+        original = sc._inputs_hash
+        calls = []
+
+        def changed_after_the_build(navigation_task, *args, **kwargs):
+            if not calls:
+                NavigationTask.objects.filter(pk=navigation_task.pk).update(wind_speed=navigation_task.wind_speed + 7)
+            calls.append(1)
+            return original(navigation_task, *args, **kwargs)
+
+        with patch.object(sc, "_inputs_hash", changed_after_the_build):
+            response = self.post()
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code, response.content)
+        self.assertFalse(self.navigation_task.contestant_set.exists())
+
     def test_a_gate_time_edit_made_before_the_lock_is_not_saved_over_by_the_re_time(self, *_args):
         self.assertEqual(status.HTTP_200_OK, self.post().status_code)
         flight = self.navigation_task.contestant_set.get(team=self.teams[0].team)
@@ -386,6 +402,36 @@ class TestThePreviewChecksEveryTrackerIdOfAFlight(FollowupBase):
         self.assertTrue(any("Other Task" in warning for warning in response.data["warnings"]), response.data["warnings"])
 
 
+class TestTrackerIdentityMirrorsTheTrackerIdsOfEachMode(FollowupBase):
+    def ids(self, mode):
+        from display.models import Crew, Person
+
+        pilot = self.teams[1].team.crew.member1
+        copilot = Person.objects.filter(email="c3@example.com").first() or Person.objects.create(
+            first_name="C", last_name="P", email="c3@example.com"
+        )
+        Person.objects.filter(pk=pilot.pk).update(app_tracking_id="PILOT-APP-3")
+        Person.objects.filter(pk=copilot.pk).update(app_tracking_id="COPILOT-APP-3")
+        Crew.objects.filter(pk=self.teams[1].team.crew.pk).update(member2=copilot)
+        flight = self.make_flight(self.teams[1], FIRST + minutes(5), 1, tracking_device="device", tracker_device_id="PHYS-3")
+        Contestant.objects.filter(pk=flight.pk).update(tracking_device=mode)
+        return Contestant.objects.get(pk=flight.pk)
+
+    def matches(self, flight, tracker_id):
+        from display.models.contestant import tracker_identity_q
+
+        return Contestant.objects.filter(tracker_identity_q([tracker_id], flight.tracking_service), pk=flight.pk).exists()
+
+    def test_each_mode_matches_exactly_the_ids_it_reports(self, *_args):
+        for mode in ("device", "pilot_app", "copilot_app", "pilot_app_or_copilot_app"):
+            with self.subTest(mode=mode):
+                flight = self.ids(mode)
+                reported = set(flight.get_tracker_ids())
+                for tracker_id in ("PHYS-3", "PILOT-APP-3", "COPILOT-APP-3"):
+                    self.assertEqual(tracker_id in reported, self.matches(flight, tracker_id), (mode, tracker_id, reported))
+                Contestant.objects.filter(pk=flight.pk).delete()
+
+
 class TestTheOtherFlightsAppIdMatchesThePlannedPhysicalTracker(FollowupBase):
     def test_a_physical_tracker_id_that_is_the_app_id_of_the_other_flights_copilot_is_warned_about(self, *_args):
         from display.models import Crew, Person
@@ -455,6 +501,19 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         flight.save()
         self.assertEqual(stored, Contestant.objects.get(pk=flight.pk).predefined_gate_times)
 
+    def test_the_gate_times_of_an_adaptive_start_flight_that_has_not_started_do_not_follow_the_take_off(self, *_args):
+        flight = self.make()
+        Contestant.objects.filter(pk=flight.pk).update(adaptive_start=True)
+        flight = Contestant.objects.get(pk=flight.pk)
+        flight.gate_times = {}
+        flight.save()
+        flight = Contestant.objects.get(pk=flight.pk)
+        stored = dict(flight.predefined_gate_times)
+        self.move(flight, minutes(25))
+        flight.save()
+        after = Contestant.objects.get(pk=flight.pk).predefined_gate_times
+        self.assertNotEqual({gate: moment + minutes(25) for gate, moment in stored.items()}, after)
+
     def test_a_change_of_only_the_submitted_gate_times_removes_the_flight_order(self, *_args):
         from display.models import EmailMapLink
 
@@ -489,11 +548,12 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         flight.save()
         # Worked out again on the next read, for the new time: not the override, not the old times moved along
         fresh = Contestant.objects.get(pk=flight.pk)
-        # The stored override is gone before anything is worked out again
-        self.assertNotIn(last, fresh.predefined_gate_times or {})
-        worked_out = fresh.gate_times[last]
-        self.assertNotEqual(FIRST + minutes(425), worked_out)
-        self.assertNotEqual(FIRST + minutes(400), worked_out)
+        # What is stored is neither the override nor the old time moved along (the publication after the save already works the
+        # times out again for the new take-off)
+        stored = fresh.predefined_gate_times[last]
+        self.assertNotEqual(FIRST + minutes(425), stored)
+        self.assertNotEqual(FIRST + minutes(400), stored)
+        self.assertEqual(stored, fresh.gate_times[last])
 
     def test_the_api_keeps_gate_times_sent_with_a_new_time(self, *_args):
         flight = self.make()

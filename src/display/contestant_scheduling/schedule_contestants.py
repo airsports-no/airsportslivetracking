@@ -341,9 +341,7 @@ def _inputs_hash(navigation_task: NavigationTask, flights: List[Contestant], sel
     teams = [
         [ct.pk, ct.air_speed, ct.tracking_service, ct.tracker_device_id, ct.tracking_device, team_row(ct.team)] for ct in selected
     ]
-    # The task itself (its window, wind and route) is read from the database every time: the check under the lock then sees a
-    # change made since the plan was made
-    navigation_task.refresh_from_db()
+    # The task as _gather_navigation loaded it, the same one the flights were built from
     task = [
         navigation_task.wind_speed,
         navigation_task.wind_direction,
@@ -788,7 +786,8 @@ def _gather_navigation(
     solver_settings: list,
     largest_switch: int,
 ) -> _NavigationInputs:
-    # One snapshot of the task for the flights built below and for the hash (which reads it again)
+    # Each gather reads the task once, here: the flights and the hash are made from that one snapshot, and the gather under the
+    # lock reads it again
     navigation_task.refresh_from_db()
     # contest= scoping is deliberate: contest_teams_pks is client-supplied (only coerced to ints by
     # _normalize_contest_team_ids, no ownership check), so without this an organiser could pull another contest's team -

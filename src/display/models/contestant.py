@@ -110,6 +110,8 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
     app of the pilot or the copilot with it as their tracking id. One definition for the termination of concurrent flights,
     the overlap check of saved flights and the overlap check of the scheduling preview.
     """
+    # Mirrors Contestant.get_tracker_ids(): the physical tracker; the pilot's app and the copilot's, if there is one (also
+    # when only the pilot is tracked); the copilot's app alone
     return Q(
         Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
         | Q(
@@ -117,9 +119,10 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
             team__crew__member1__app_tracking_id__in=tracker_ids,
         )
         | Q(
-            tracking_device__in=(TRACKING_COPILOT, TRACKING_PILOT_AND_COPILOT),
+            tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
             team__crew__member2__app_tracking_id__in=tracker_ids,
-        ),
+        )
+        | Q(tracking_device=TRACKING_COPILOT, team__crew__member2__app_tracking_id__in=tracker_ids),
         tracking_service=tracking_service,
     )
 

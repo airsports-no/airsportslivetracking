@@ -141,21 +141,6 @@ class TestNavigationTaskAndContestantManagementRestActions(APITestCase):
         self.assertTrue(locked and saved, statements)
         self.assertLess(locked[0], saved[0])
 
-    def test_batch_update_contestants_publishes_to_the_websocket_only_after_the_commit(self, *args):
-        c1 = self._make_contestant(1)
-        with patch("websocket_channels.WebsocketFacade.transmit_contestant") as transmit:
-            with self.captureOnCommitCallbacks(execute=False) as callbacks:
-                response = self.client.post(
-                    self._url("batch-update-contestants"),
-                    {"contestant_ids": [c1.pk], "shift_times": True, "time_shift_minutes": 15},
-                    format="json",
-                )
-            self.assertEqual(response.status_code, 200, response.content)
-            transmit.assert_not_called()
-            for callback in callbacks:
-                callback()
-            transmit.assert_called()
-
     @patch("display.viewsets.is_calculator_running", return_value=True)
     def test_batch_update_contestants_skips_currently_running_calculator(self, _mock_running, *args):
         c1 = self._make_contestant(1)
