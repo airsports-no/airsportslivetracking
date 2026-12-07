@@ -13,8 +13,11 @@ transaction commits (display.signals), a Celery task builds and sends it, and th
 sent the message for the same new time.
 """
 
+import contextlib
 import datetime
 import logging
+import time
+import uuid
 from typing import Optional
 
 from django.core.cache import cache
@@ -33,6 +36,11 @@ logger = logging.getLogger(__name__)
 MINIMUM_CHANGE = datetime.timedelta(minutes=1)
 # How long "this new time has been told" is remembered
 SENT_MEMORY_SECONDS = 3600
+# Making a flight order is owned by one worker at a time per flight: the owner's claim expires after this (so a worker that
+# dies cannot leave it held), and another worker waits at most WAIT for it.
+FLIGHT_ORDER_CLAIM_SECONDS = 180
+FLIGHT_ORDER_CLAIM_WAIT_SECONDS = 120
+FLIGHT_ORDER_CLAIM_POLL_SECONDS = 0.5
 
 FIELDS_ON_THE_FLIGHT_ORDER = (
     "takeoff_time",
@@ -102,6 +110,11 @@ def queue_change_message(
     transaction.on_commit(send_later)
 
 
+def _now() -> datetime.datetime:
+    """The clock the notice reads (a test pins it)."""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 def _pilot_could_know(contestant: Contestant, had_flight_order: bool) -> bool:
     return bool(contestant.self_registered or had_flight_order or contestant.navigation_task.everything_public)
 
@@ -121,6 +134,28 @@ def _local(contestant: Contestant, moment: datetime.datetime) -> str:
     return moment.astimezone(contestant.navigation_task.contest.time_zone).strftime("%Y-%m-%d %H:%M %Z")
 
 
+@contextlib.contextmanager
+def _flight_order_owner(contestant_pk: int):
+    """
+    Per-flight ownership of making the flight order. generate_and_maybe_notify_flight_order replaces the flight's links, so two
+    workers that both found none must not both make one: the second would delete the link the first has just e-mailed. The
+    claim is a cache entry that expires by itself; it is released only by the worker that holds it. Yields whether this worker
+    owns it (False after the wait: the caller then does not make a flight order and uses the one there is, if any).
+    """
+    key = f"takeoff_time_flight_order_owner:{contestant_pk}"
+    token = uuid.uuid4().hex
+    deadline = time.monotonic() + FLIGHT_ORDER_CLAIM_WAIT_SECONDS
+    owned = cache.add(key, token, FLIGHT_ORDER_CLAIM_SECONDS)
+    while not owned and time.monotonic() < deadline:
+        time.sleep(FLIGHT_ORDER_CLAIM_POLL_SECONDS)
+        owned = cache.add(key, token, FLIGHT_ORDER_CLAIM_SECONDS)
+    try:
+        yield owned
+    finally:
+        if owned and cache.get(key) == token:
+            cache.delete(key)
+
+
 def send_change_message(
     contestant: Contestant,
     old_takeoff: datetime.datetime,
@@ -132,7 +167,7 @@ def send_change_message(
     Tell the pilot. Returns whether anything was sent. The new flight order is made first (when the pilot had one, or booked the
     flight), so the message can link to it; without one the link is the task's page.
     """
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or _now()
     if not wanted(contestant, old_takeoff, had_flight_order, now):
         return False
     pilot = contestant.team.crew.member1
@@ -150,7 +185,11 @@ def send_change_message(
         # been deleted (the time changed again) a new one is made, and when it exists (a retry) it is used as it is.
         # Generated here (the task is called as a function) without e-mailing it: this message carries the link.
         if not EmailMapLink.objects.filter(contestant=contestant).exists():
-            generate_and_maybe_notify_flight_order(contestant.pk, pilot.email, pilot.first_name, False)
+            with _flight_order_owner(contestant.pk) as owner:
+                # Looked at again as the owner: the worker that owned it before us has made one, and it may be e-mailed
+                # already, so it is not replaced
+                if owner and not EmailMapLink.objects.filter(contestant=contestant).exists():
+                    generate_and_maybe_notify_flight_order(contestant.pk, pilot.email, pilot.first_name, False)
         flight_order = EmailMapLink.objects.filter(contestant=contestant).order_by("-created_at").first()
         if flight_order is not None:
             link = flight_order.get_absolute_url()

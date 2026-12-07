@@ -296,7 +296,11 @@ class TestEveryChangeInAnHourIsTold(NoticeBase):
             tasks.notify_takeoff_time_changed(*args)
 
         sent_keys = []
-        with patch("display.tasks.generate_and_maybe_notify_flight_order", side_effect=make_flight_order), patch(
+        # The task reads the clock to see that the flight is not over: pinned to the fixture's time, so that the test does
+        # not depend on the day it runs on. The real wanted() check and the task dispatch are not stubbed.
+        with patch.object(notices, "_now", return_value=FIRST), patch(
+            "display.tasks.generate_and_maybe_notify_flight_order", side_effect=make_flight_order
+        ), patch(
             "display.services.push_notifications.send_to_person", return_value=1
         ), patch(QUEUE, side_effect=run_task_now) as queue:
             original = type(flight).objects.get(pk=flight_pk).takeoff_time
@@ -343,3 +347,62 @@ class TestEveryChangeInAnHourIsTold(NoticeBase):
             first = notices.send_change_message(flight, old, True, now=FIRST, change_id="change-1")
             again = notices.send_change_message(flight, old, True, now=FIRST, change_id="change-1")
         self.assertEqual((True, False), (first, again))
+
+
+class TestOneWorkerMakesTheFlightOrder(NoticeBase):
+    """Two workers for two changes of one flight: the flight order one of them e-mailed is not deleted by the other."""
+
+    def setUp(self):
+        super().setUp()
+        self.flight = self.make_known_flight()
+        self.old = self.flight.takeoff_time
+        type(self.flight).objects.filter(pk=self.flight.pk).update(takeoff_time=self.old + minutes(25))
+        self.flight.refresh_from_db()
+        EmailMapLink.objects.filter(contestant=self.flight).delete()
+        self.addCleanup(cache.delete, f"takeoff_time_flight_order_owner:{self.flight.pk}")
+
+    def test_a_worker_that_finds_the_order_made_meanwhile_does_not_make_another(self, *_args):
+        made = []
+
+        def make_flight_order(contestant_pk, email, first_name, transmit_immediately=False):
+            made.append(contestant_pk)
+            EmailMapLink.objects.create(contestant_id=contestant_pk, orders=b"order")
+
+        # The other worker owns the claim while this one starts, and has made the order by the time it is released
+        cache.set(f"takeoff_time_flight_order_owner:{self.flight.pk}", "someone-else", 60)
+        waits = []
+
+        def other_worker_finishes(seconds):
+            waits.append(seconds)
+            EmailMapLink.objects.create(contestant=self.flight, orders=b"theirs")
+            cache.delete(f"takeoff_time_flight_order_owner:{self.flight.pk}")
+
+        with patch.object(notices.time, "sleep", side_effect=other_worker_finishes), patch(
+            "display.tasks.generate_and_maybe_notify_flight_order", side_effect=make_flight_order
+        ), patch("display.services.push_notifications.send_to_person", return_value=1):
+            sent = notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c1")
+
+        self.assertTrue(sent)
+        self.assertEqual([], made, "the order the other worker made is used, not replaced")
+        self.assertEqual(1, len(waits))
+        self.assertEqual(1, EmailMapLink.objects.filter(contestant=self.flight).count())
+        link = EmailMapLink.objects.get(contestant=self.flight)
+        self.assertIn(link.get_absolute_url(), mail.outbox[-1].body)
+
+    def test_a_claim_that_is_never_released_does_not_block_for_ever_and_is_not_overridden(self, *_args):
+        cache.set(f"takeoff_time_flight_order_owner:{self.flight.pk}", "dead-worker", 600)
+        with patch.object(notices, "FLIGHT_ORDER_CLAIM_WAIT_SECONDS", 0), patch(
+            "display.tasks.generate_and_maybe_notify_flight_order"
+        ) as generate, patch("display.services.push_notifications.send_to_person", return_value=1):
+            sent = notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c2")
+        self.assertTrue(sent)  # the message goes out, with the task's page
+        generate.assert_not_called()
+        self.assertEqual("dead-worker", cache.get(f"takeoff_time_flight_order_owner:{self.flight.pk}"))
+
+    def test_the_claim_is_released_after_making_the_order(self, *_args):
+        with patch("display.tasks.generate_and_maybe_notify_flight_order") as generate, patch(
+            "display.services.push_notifications.send_to_person", return_value=1
+        ):
+            notices.send_change_message(self.flight, self.old, True, now=FIRST, change_id="c3")
+        generate.assert_called_once()
+        self.assertIsNone(cache.get(f"takeoff_time_flight_order_owner:{self.flight.pk}"))
