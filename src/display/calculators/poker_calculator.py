@@ -19,10 +19,11 @@ from display.models.contestant_utility_models import ContestantReceivedPosition
 
 logger = logging.getLogger(__name__)
 
-# Two consecutive positions are only treated as a flown segment when they are at most this far apart in time. The
-# contestant processor interpolates every missing second between two reports, so the track the calculators see is
-# normally one position per second; this only guards against a track that has not been interpolated (a real reception
-# gap would otherwise be bridged by a straight line the aircraft may not have flown).
+# Two consecutive positions are only treated as a flown segment when they are at most this far apart in time. Both the
+# live and the recalculation/uploaded-track paths go through ContestantProcessor, which interpolates every missing
+# second (without any upper limit) before the calculators see a position, so this and the speed limit below only apply
+# to input that has not been interpolated (e.g. calculators driven directly, as in the unit tests). A long reception
+# gap is NOT stopped by it in practice: the interpolation has already bridged it.
 POKER_MAX_SEGMENT_GAP = datetime.timedelta(seconds=30)
 # The segment is ignored if it implies a faster ground speed than this (a GPS jump, not a flight): about 485 knots.
 POKER_MAX_SEGMENT_SPEED_MS = 250.0
