@@ -520,12 +520,16 @@ def delete_flight_order_and_gate_times_if_changed(sender, instance: Contestant, 
     # An adaptive-start flight that has not crossed the starting line has placeholder times anchored at midnight, whatever its
     # take-off time is: they do not follow it
     placeholder_times = previous.adaptive_start and previous._actual_starting_line_crossing_time() is None
-    if stored and not placeholder_times and all(getattr(previous, name) == getattr(instance, name) for name in plan_fields):
-        try:
-            shift = instance.takeoff_time - previous.takeoff_time
-            shifted = {gate: moment + shift for gate, moment in stored.items()}
-        except (TypeError, AttributeError):
-            shifted = None
+    if stored and all(getattr(previous, name) == getattr(instance, name) for name in plan_fields):
+        if placeholder_times:
+            # Kept as they are, neither moved along nor thrown away
+            shifted = dict(stored)
+        else:
+            try:
+                shift = instance.takeoff_time - previous.takeoff_time
+                shifted = {gate: moment + shift for gate, moment in stored.items()}
+            except (TypeError, AttributeError):
+                shifted = None
     if not submitted:
         instance.predefined_gate_times = shifted
 

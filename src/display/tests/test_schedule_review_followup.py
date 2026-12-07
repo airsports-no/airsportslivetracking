@@ -512,7 +512,8 @@ class TestGateTimesThatACallerSubmits(FollowupBase):
         self.move(flight, minutes(25))
         flight.save()
         after = Contestant.objects.get(pk=flight.pk).predefined_gate_times
-        self.assertNotEqual({gate: moment + minutes(25) for gate, moment in stored.items()}, after)
+        self.assertTrue(stored)
+        self.assertEqual(stored, after)  # neither moved along nor thrown away
 
     def test_a_change_of_only_the_submitted_gate_times_removes_the_flight_order(self, *_args):
         from display.models import EmailMapLink
