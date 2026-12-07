@@ -92,6 +92,9 @@ describe('the scheduling page', () => {
     let root: Root;
 
     beforeEach(() => {
+        // The page reads the clock (the default take-off time, "is in the past" after a drag): fixed, the day before the task
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-19T12:00:00Z'));
         Object.values(api).forEach((mock) => mock.mockReset());
         api.fetchContestTeams.mockResolvedValue([{ id: 5, team: flight.team }]);
         api.fetchNavigationTask.mockResolvedValue(task());
@@ -108,6 +111,7 @@ describe('the scheduling page', () => {
         act(() => root.unmount());
         container.remove();
         vi.restoreAllMocks();
+        vi.useRealTimers();
     });
 
     const render = async () => {

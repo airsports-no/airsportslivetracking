@@ -154,13 +154,15 @@ describe('Timeline', () => {
         const timeline = await render([flight(1, '2026-12-20T08:00:00Z')]);
         await select(timeline, 1);
         const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        // The clock is the one the guard against a double press reads: fixed here, moved on between the two presses
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
         await act(async () => button('Delete').click());
         expect(confirm).toHaveBeenCalledTimes(1);
         expect(confirm.mock.calls[0][0]).toContain('take-off 09:00');
         expect(onDelete).not.toHaveBeenCalled();
         confirm.mockReturnValue(true);
         // (a second press within half a second of an answer is the same key reaching two listeners, and is ignored)
-        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+        clock.mockReturnValue(1_005_000);
         await act(async () => button('Delete').click());
         expect(onDelete).toHaveBeenCalledWith(1);
     });
