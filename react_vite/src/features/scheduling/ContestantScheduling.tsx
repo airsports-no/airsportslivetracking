@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchTeam, fetchContestant, deleteContestant } from './api';
+import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchContestant, deleteContestant } from './api';
 import SchedulingForm from './SchedulingForm';
 import Timeline from './Timeline';
 import ContestantTimetable from './ContestantTimetable';
@@ -35,24 +35,12 @@ const ContestantScheduling = () => {
         if (!silent) setLoading(true);
         try {
             if (contestId && navigationTaskId) {
-                const teams = await fetchContestTeams(Number(contestId));
-                
-                // Fetch full team details for each contest team
-                const teamsWithDetails = await Promise.all(teams.map(async (ct: any) => {
-                    if (ct.team && typeof ct.team === 'number') {
-                        try {
-                            const teamData = await fetchTeam(ct.team);
-                            return { ...ct, team: teamData };
-                        } catch (e) {
-                            console.error(`Failed to fetch team details for team ${ct.team}`, e);
-                            return ct;
-                        }
-                    }
-                    return ct;
-                }));
-
-                const task = await fetchNavigationTask(Number(contestId), Number(navigationTaskId));
-                setContestTeams(teamsWithDetails as any);
+                // Two requests whatever the number of teams: the teams come with their team (members, aircraft)
+                const [teams, task] = await Promise.all([
+                    fetchContestTeams(Number(contestId)),
+                    fetchNavigationTask(Number(contestId), Number(navigationTaskId)),
+                ]);
+                setContestTeams(teams);
                 setNavigationTask(task);
             }
         } catch (error: any) {

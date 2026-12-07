@@ -113,6 +113,7 @@ from display.serialisers import (
     ApplyQuarantinePenaltySerialiser,
     AssignPlayingCardSerialiser,
     BatchUpdateContestantsSerialiser,
+    FlightRulesCheckSerialiser,
     ClubManagerMembershipCreateSerializer,
     ClubManagerMembershipSerializer,
     ClubSerialiser,
@@ -129,6 +130,7 @@ from display.serialisers import (
     ContestTeamManagementSerialiser,
     ContestTeamNestedSerialiser,
     ContestTeamSerialiser,
+    ContestTeamWithTeamSerialiser,
     EditableRouteLightSerialiser,
     EditableRouteSerialiser,
     ExternalNavigationTaskNestedTeamSerialiser,
@@ -2159,6 +2161,13 @@ class ContestTeamViewSet(ModelViewSet):
     serializer_class = ContestTeamSerialiser
     permission_classes = [permissions.IsAuthenticated & ContestTeamContestPermissions]
 
+    def _nested_list(self) -> bool:
+        """GET list with ?nested=true: every team in full, in one request (the scheduling page)."""
+        return self.action == "list" and self.request.query_params.get("nested", "").lower() in ("1", "true")
+
+    def get_serializer_class(self):
+        return ContestTeamWithTeamSerialiser if self._nested_list() else super().get_serializer_class()
+
     def get_serializer_context(self):
         context = super().get_serializer_context()
         try:
@@ -2166,6 +2175,9 @@ class ContestTeamViewSet(ModelViewSet):
         except Http404:
             # This has to be handled where we retrieve the context
             pass
+        if self.action == "list" and self.request.user.is_authenticated:
+            # is_user_pilot compares with the user's person: look it up once, not for every team
+            context["user_person"] = Person.objects.filter(email=self.request.user.email).first()
         return context
 
     def get_queryset(self):
@@ -2180,7 +2192,12 @@ class ContestTeamViewSet(ModelViewSet):
             contest = contests.get(pk=contest_id)
         except Contest.DoesNotExist:
             raise Http404("Contest does not exist")
-        return ContestTeam.objects.filter(contest=contest)
+        queryset = ContestTeam.objects.filter(contest=contest)
+        if self._nested_list():
+            queryset = queryset.select_related(
+                "team__crew__member1", "team__crew__member2", "team__aeroplane", "team__club"
+            )
+        return queryset
 
 
 class GetScorecardsViewSet(ReadOnlyModelViewSet):
@@ -2394,6 +2411,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         "scorecard": ScorecardNestedSerialiser,
         "create": NavigationTaskEditableRoutReferenceSerialiser,
         "batch_update_contestants": BatchUpdateContestantsSerialiser,
+        "check_flight_rules": FlightRulesCheckSerialiser,
         "quick_add_contestant": QuickAddContestantSerialiser,
         "update_details": NavigationTaskDetailsUpdateSerialiser,
         "flight_order_configuration": FlightOrderConfigurationSerialiser,
@@ -2444,7 +2462,11 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
 
     def get_queryset(self):
         contest_id = self.kwargs.get("contest_pk")
-        return NavigationTask.objects.filter(visible_navigation_tasks_q(self.request.user)).filter(contest_id=contest_id)
+        queryset = NavigationTask.objects.filter(visible_navigation_tasks_q(self.request.user)).filter(contest_id=contest_id)
+        if self.action == "retrieve":
+            # The detail lists every flight with its team and track: load them together instead of one query each
+            queryset = NavigationTaskNestedTeamRouteSerialiser.setup_eager_loading(queryset)
+        return queryset
 
     def update(self, request, *args, **kwargs):
         raise drf_exceptions.PermissionDenied(
@@ -2753,6 +2775,35 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 {"error": "Scheduling failed due to an internal error. Please try again or contact support."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[permissions.IsAuthenticated & NavigationTaskContestPermissions],
+    )
+    def check_flight_rules(self, request, pk=None, **kwargs):
+        """
+        Tests the task's flights as they stand against the rules a scheduling run keeps (start and finish intervals,
+        overtaking, aircraft/tracker/crew switch times). Changes nothing. Used by the scheduling page after a flight was
+        moved by hand; "contestant" limits the answer to the pairs with that flight. Needs change_contest like a run does.
+        """
+        from display.contestant_scheduling.schedule_contestants import check_flight_rules
+
+        navigation_task = self.get_object()
+        serialiser = self.get_serializer(data=request.data)
+        serialiser.is_valid(raise_exception=True)
+        data = serialiser.validated_data
+        conflicts = check_flight_rules(
+            navigation_task,
+            data["minutes_between_contestants_at_start"],
+            data["minutes_between_contestants_at_finish"],
+            data["minutes_for_aircraft_switch"],
+            data["minutes_for_tracker_switch"],
+            data["minutes_for_crew_switch"],
+            data["tracker_lead_time_minutes"],
+            contestant_id=data["contestant"],
+        )
+        return Response({"conflicts": conflicts})
 
     @action(
         detail=True,

@@ -29,6 +29,7 @@ class TeamDefinition:
         air_speed: Optional[float] = None,
         resource_only: bool = False,
         tracker_window: Optional[tuple] = None,
+        tracker_ids: Optional[List[str]] = None,
     ):
         """
 
@@ -48,11 +49,14 @@ class TeamDefinition:
         :param resource_only: A flight the run does not move that only keeps its aircraft, crew and tracker busy (for
             example one that landed shortly before the first possible take-off). It is not part of the overtaking
             rules and not of the length of the schedule.
+        :param tracker_ids: Every tracker the flight uses (a crew that is tracked on both phones uses two). tracker_id is
+            the first; without this the flight has just that one.
         :param tracker_window: (tracker start, finished-by) of a flight that is not moved, as stored: the tracker is held
             for all of it, whatever lead time and landing margin this run uses.
         """
         self.pk = pk
         self.flight_time = int(np.ceil(flight_time))
+        self.tracker_ids = [tracker_id] if tracker_ids is None else list(tracker_ids)
         self.tracker_id = tracker_id
         self.tracker_service = tracker_service
         self.aircraft_registration = aircraft_registration
@@ -69,6 +73,23 @@ class TeamDefinition:
 
     def get_tracker_id(self):
         return f"{self.tracker_id.replace(':', '_')}_{self.tracker_service}"
+
+    def tracker_keys(self) -> set:
+        """One key per tracker the flight uses. The first one is always there (a flight without a tracker id shares "no
+        tracker" with the others, as before); the other ids count only when they are set."""
+        keys = {self.get_tracker_id()}
+        keys.update(f"{tid.replace(':', '_')}_{self.tracker_service}" for tid in self.tracker_ids if tid)
+        return keys
+
+    def shared_tracker(self, other: "TeamDefinition") -> Optional[str]:
+        """The id of a tracker both flights use, or None."""
+        shared = self.tracker_keys() & other.tracker_keys()
+        if not shared:
+            return None
+        for tid in [self.tracker_id, *self.tracker_ids]:
+            if f"{tid.replace(':', '_')}_{self.tracker_service}" in shared:
+                return tid
+        return self.tracker_id
 
 
 class Solver:
@@ -405,6 +426,14 @@ class Solver:
         Pair-test the frozen (locked) teams against the rules the model enforces and describe every violated pair.
         Empty when no two locked flights clash directly.
         """
+        return [text for _a, _b, text in self.frozen_conflicts("{a} and {b} are both locked")]
+
+    def frozen_conflicts(self, both_template: str) -> List[tuple]:
+        """
+        The violated pairs among the frozen teams as (pk of the first, pk of the second, text); both_template says who the
+        pair is ("{a}" and "{b}" are their labels). The page uses it to check a flight that was moved by hand against the
+        same rules the scheduler keeps.
+        """
         frozen = sorted(
             (t for t in self.teams if t.frozen and t.start_time is not None),
             key=lambda t: t.start_time,
@@ -427,14 +456,15 @@ class Solver:
         for i, a in enumerate(frozen):
             for b in frozen[i + 1 :]:
                 sa, sb = at(a.start_time), at(b.start_time)
-                both = f"{a.label} and {b.label} are both locked"
+                both = both_template.format(a=a.label, b=b.label)
+                pair = []
                 gap = sb - sa
                 if a.resource_only and b.resource_only:
                     continue  # flights the run does not move, both over before it: not the new schedule's fault
                 if a.resource_only or b.resource_only:
                     pass  # only the resources count for these, not the overtaking rules
                 elif gap < self.minimum_start_interval - 1e-9:
-                    messages.append(
+                    pair.append(
                         f"{both} and take off {minutes(gap)} apart; the start interval is "
                         f"{minutes(self.minimum_start_interval)}."
                     )
@@ -446,14 +476,14 @@ class Solver:
                             if finish_gap >= 0
                             else f"would land in the opposite order of their take-offs ({minutes(-finish_gap)} apart)"
                         )
-                        messages.append(
+                        pair.append(
                             f"{both} and {how}; the finish interval is {minutes(self.minimum_finish_interval)}."
                         )
                 shared = []
                 if a.aircraft_registration == b.aircraft_registration:
                     shared.append((f"the aircraft {a.aircraft_registration}", self.aircraft_switch_time, "aircraft"))
-                if a.get_tracker_id() == b.get_tracker_id():
-                    shared.append((f"the tracker {a.tracker_id}", tracker_switch, "tracker"))
+                if (shared_tracker := a.shared_tracker(b)) is not None:
+                    shared.append((f"the tracker {shared_tracker}", tracker_switch, "tracker"))
                 if crew(a) & crew(b):
                     shared.append(("a crew member", self.crew_switch_time, "crew"))
                 for what, switch, rule in shared:
@@ -470,7 +500,8 @@ class Solver:
                         timing = "their flights overlap in time"
                     else:
                         timing = f"{b.label} takes off {minutes(between)} after {a.label} lands"
-                    messages.append(f"{both} and share {what}, but {timing}; the {rule} switch time is {minutes(switch)}.")
+                    pair.append(f"{both} and share {what}, but {timing}; the {rule} switch time is {minutes(switch)}.")
+                messages.extend((a.pk, b.pk, text) for text in pair)
         return messages
 
     def __add_hints(self, model: cp_model.CpModel, start_vars: Dict[int, cp_model.IntVar]):
@@ -526,7 +557,7 @@ class Solver:
         forbidden = []
         keys = {
             "aircraft": [team.aircraft_registration],
-            "tracker": [team.get_tracker_id()],
+            "tracker": list(team.tracker_keys()),
             "crew": [m for m in (team.member1, team.member2) if m is not None],
         }
         for other in self.teams:
@@ -534,7 +565,7 @@ class Solver:
                 continue
             other_keys = {
                 "aircraft": [other.aircraft_registration],
-                "tracker": [other.get_tracker_id()],
+                "tracker": list(other.tracker_keys()),
                 "crew": [m for m in (other.member1, other.member2) if m is not None],
             }
             for label in ("aircraft", "tracker", "crew"):
@@ -613,7 +644,8 @@ class Solver:
         aircraft_groups, tracker_groups, crew_groups = {}, {}, {}
         for team in self.teams:
             aircraft_groups.setdefault(team.aircraft_registration, []).append(team)
-            tracker_groups.setdefault(team.get_tracker_id(), []).append(team)
+            for key in team.tracker_keys():
+                tracker_groups.setdefault(key, []).append(team)
             if team.member1 is not None:
                 crew_groups.setdefault(team.member1, []).append(team)
             if team.member2 is not None:

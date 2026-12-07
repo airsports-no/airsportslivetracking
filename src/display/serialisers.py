@@ -943,6 +943,12 @@ class ContestTeamSerialiser(serializers.ModelSerializer):
         return team
 
 
+class ContestTeamWithTeamSerialiser(ContestTeamSerialiser):
+    """The contest team with its team in full (what GET teams/<id> gives), so a page needs one request, not one per team."""
+
+    team = TeamNestedSerialiser(read_only=True)
+
+
 class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, serializers.ModelSerializer):
     time_zone = TimeZoneSerializerField(required=True)
     navigationtask_set = SerializerMethodField("get_visiblenavigationtasks")
@@ -2138,6 +2144,24 @@ class BatchUpdateContestantsSerialiser(serializers.Serializer):
         return attrs
 
 
+class FlightRulesCheckSerialiser(serializers.Serializer):
+    """The settings of the scheduling form that the rules of a run use (the defaults are the form's)."""
+
+    def update(self, instance, validated_data):
+        pass
+
+    def create(self, validated_data):
+        pass
+
+    minutes_between_contestants_at_start = serializers.IntegerField(min_value=0, max_value=1440, default=5)
+    minutes_between_contestants_at_finish = serializers.IntegerField(min_value=0, max_value=1440, default=2)
+    minutes_for_aircraft_switch = serializers.IntegerField(min_value=0, max_value=1440, default=30)
+    minutes_for_tracker_switch = serializers.IntegerField(min_value=0, max_value=1440, default=15)
+    minutes_for_crew_switch = serializers.IntegerField(min_value=0, max_value=1440, default=15)
+    tracker_lead_time_minutes = serializers.IntegerField(min_value=0, max_value=1440, default=15)
+    contestant = serializers.IntegerField(required=False, allow_null=True, default=None)
+
+
 class ContestantTrackWithTrackPointsSerialiser(serializers.ModelSerializer):
     """
     Used for output to the frontend
@@ -2278,10 +2302,16 @@ class ContestantSerialiser(serializers.ModelSerializer):
         return {"required": required, "complete": complete, "errors": errors, **extra}
 
     def get_first_position_time(self, contestant) -> Optional[datetime.datetime]:
+        known = getattr(contestant, "_position_times", None)
+        if known is not None:
+            return known[0]
         first = contestant.contestantreceivedposition_set.order_by("time").first()
         return first.time if first else None
 
     def get_last_position_time(self, contestant) -> Optional[datetime.datetime]:
+        known = getattr(contestant, "_position_times", None)
+        if known is not None:
+            return known[1]
         last = contestant.contestantreceivedposition_set.order_by("time").last()
         return last.time if last else None
 
@@ -2293,8 +2323,18 @@ class ContestantSerialiser(serializers.ModelSerializer):
         request = self.context.get("request")
         return getattr(request, "user", None)
 
+    def _overlaps(self, contestant) -> list[dict]:
+        """
+        The clashes of the flight, with "visible" for the viewer: from the list's bulk answer when the flights are serialised
+        together (same values, see FilteredContestantNestedTeamSerialiser), else the flight's own queries.
+        """
+        known = self.context.get("overlaps_by_contestant")
+        if known is not None and contestant.pk in known:
+            return known[contestant.pk]
+        return contestant.get_overlapping_tasks(viewer=self._viewer(), restrict=True)
+
     def get_overlapping_tasks(self, contestant) -> list[dict]:
-        overlaps = contestant.get_overlapping_tasks(viewer=self._viewer(), restrict=True)
+        overlaps = self._overlaps(contestant)
         return [
             {
                 "task_id": item["task"].pk if item["visible"] else None,
@@ -2307,7 +2347,9 @@ class ContestantSerialiser(serializers.ModelSerializer):
         ]
 
     def get_overlap_warnings(self, contestant) -> list[str]:
-        return contestant.get_overlap_warnings(viewer=self._viewer(), restrict=True)
+        return contestant.get_overlap_warnings(
+            viewer=self._viewer(), restrict=True, overlaps=self._overlaps(contestant)
+        )
 
     def get_contest_id(self, contestant) -> int:
         return contestant.navigation_task.contest.pk
@@ -2427,12 +2469,55 @@ class OngoingNavigationSerialiser(serializers.ModelSerializer):
 
 
 class FilteredContestantNestedTeamSerialiser(serializers.ListSerializer):
+    @staticmethod
+    def _load_per_flight_facts(contestants) -> None:
+        """What each flight would otherwise look up for itself, found for all of them in one query each."""
+        from django.contrib.auth import get_user_model
+        from django.db.models import Max, Min
+
+        from display.models.contestant_utility_models import ContestantReceivedPosition
+
+        positions = {
+            row["contestant_id"]: (row["first"], row["last"])
+            for row in ContestantReceivedPosition.objects.filter(contestant_id__in=[c.pk for c in contestants])
+            .values("contestant_id")
+            .annotate(first=Min("time"), last=Max("time"))
+        }
+        emails = set()
+        for contestant in contestants:
+            for member in (contestant.team.crew.member1, contestant.team.crew.member2):
+                if member is not None and member.email:
+                    emails.add(member.email.lower())
+        known_users = {
+            email.lower() for email in get_user_model().objects.filter(email__in=emails).values_list("email", flat=True)
+        }
+        for contestant in contestants:
+            contestant._position_times = positions.get(contestant.pk, (None, None))
+            contestant._known_user_emails = known_users
+
     def to_representation(self, data):
         if selected_contestants := self.context.get("selected_contestants"):
             logger.debug(f"Filtering contestants {selected_contestants}")
             if len(selected_contestants) > 0:
                 data = data.filter(pk__in=selected_contestants)
-        return super().to_representation(data)
+        iterable = data.all() if isinstance(data, models.manager.BaseManager) else data
+        contestants = list(iterable)
+        if len(contestants) > 1:
+            self._load_per_flight_facts(contestants)
+        if "overlap_warnings" in self.child.fields and len(contestants) > 1:
+            # The clashes of every flight at once, in a fixed number of queries (one query per flight otherwise)
+            # The same values as one flight at a time gives, "visible" included: what the viewer may not open is found for
+            # all the candidate tasks at once
+            viewer = getattr(self.context.get("request"), "user", None)
+            candidates = Contestant.overlap_candidates(contestants)
+            visible = Contestant.visible_task_ids_of(candidates, viewer)
+            self.context["overlaps_by_contestant"] = {
+                contestant.pk: contestant.get_overlapping_tasks(
+                    viewer=viewer, restrict=True, candidates=candidates, visible_task_ids=visible
+                )
+                for contestant in contestants
+            }
+        return super().to_representation(contestants)
 
 
 class ContestantNestedTeamSerialiser(ContestantSerialiser):
@@ -2822,7 +2907,10 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
                     "team__aeroplane",
                     "team__club",
                     "contestanttrack",
-                ).order_by("pk"),
+                    "contestanttaskconfiguration",
+                )
+                .prefetch_related("team__contestsummary_set")
+                .order_by("pk"),
             ),
         )
         return queryset

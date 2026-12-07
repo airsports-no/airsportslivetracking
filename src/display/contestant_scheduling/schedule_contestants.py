@@ -499,6 +499,14 @@ def flown_contestant_ids(navigation_task: NavigationTask) -> set:
     return {c.pk for c in scheduling_flights(navigation_task) if has_flown(c)}
 
 
+def _own_tracker_ids(contestant: Contestant) -> List[str]:
+    """Every tracker the flight itself uses (Contestant.get_tracker_ids), or none when it has no usable one."""
+    try:
+        return [tid or "" for tid in contestant.get_tracker_ids()]
+    except AttributeError:  # a co-pilot tracked but no co-pilot in the crew
+        return [_own_tracker_id(contestant)]
+
+
 def _own_tracker_id(contestant: Contestant) -> str:
     """The tracker the flight itself uses (not the team's registration, which may have changed since)."""
     if contestant.tracking_device == TRACKING_DEVICE:
@@ -593,6 +601,7 @@ def _build_flight(
         speed, wind_speed, wind_direction = contest_team.air_speed, navigation_task.wind_speed, navigation_task.wind_direction
         minutes_to_starting_point = navigation_task.minutes_to_starting_point
         tracker_id, tracker_service = contest_team.get_tracker_id(), contest_team.tracking_service
+        tracker_ids = contest_team.get_tracker_ids()
         hint = None
     else:
         replaced = _replacement_values(existing, contest_team, navigation_task)
@@ -602,8 +611,10 @@ def _build_flight(
         minutes_to_starting_point = replaced.get("minutes_to_starting_point", existing.minutes_to_starting_point)
         if "tracking_device" in replaced:
             tracker_id, tracker_service = contest_team.get_tracker_id(), contest_team.tracking_service
+            tracker_ids = contest_team.get_tracker_ids()
         else:
             tracker_id, tracker_service = _own_tracker_id(existing), existing.tracking_service
+            tracker_ids = _own_tracker_ids(existing)
         hint = existing.takeoff_time
     minutes = _flight_minutes(navigation_task, speed, wind_speed, wind_direction, minutes_to_starting_point, cache)
     team = contest_team.team
@@ -611,6 +622,7 @@ def _build_flight(
         pk=contest_team.pk,
         flight_time=minutes,
         tracker_id=tracker_id or "",
+        tracker_ids=[tracker_id or "", *[tid or "" for tid in tracker_ids[1:]]] if tracker_ids else None,
         tracker_service=tracker_service,
         aircraft_registration=team.aeroplane.registration,
         member1=team.crew.member1.pk if team.crew.member1 else None,
@@ -648,6 +660,7 @@ def _fixed_definition(
         pk=-contestant.pk,
         flight_time=minutes,
         tracker_id=_own_tracker_id(contestant),
+        tracker_ids=_own_tracker_ids(contestant),
         tracker_service=contestant.tracking_service,
         aircraft_registration=contestant.team.aeroplane.registration,
         member1=crew.member1.pk if crew.member1 else None,
@@ -658,6 +671,47 @@ def _fixed_definition(
         resource_only=resource_only,
         tracker_window=(contestant.tracker_start_time, contestant.finished_by_time),
     )
+
+
+def check_flight_rules(
+    navigation_task: NavigationTask,
+    minimum_start_interval: int,
+    minimum_finish_interval: int,
+    aircraft_switch_time: int,
+    tracker_switch_time: int,
+    crew_switch_time: int,
+    tracker_lead_time: int,
+    contestant_id: Optional[int] = None,
+) -> List[dict]:
+    """
+    The flights of the task as they stand, tested against the rules a run keeps (the start and finish intervals, the
+    overtaking order, the aircraft, tracker and crew switch times): one entry for every pair that breaks one, with the
+    reason in words. With contestant_id only the pairs with that flight. Nothing is changed. For a flight that was moved by
+    hand: the same rules as the scheduler, not another copy of them.
+    """
+    if LANDING in navigation_task.scorecard.task_type:
+        return []
+    cache = {}
+    definitions = [_fixed_definition(navigation_task, c, cache, resource_only=False) for c in scheduling_flights(navigation_task)]
+    if len(definitions) < 2:
+        return []
+    solver = Solver(
+        min(d.start_time for d in definitions),
+        definitions,
+        minimum_start_interval=minimum_start_interval,
+        minimum_finish_interval=minimum_finish_interval,
+        aircraft_switch_time=aircraft_switch_time,
+        tracker_start_lead_time=tracker_lead_time + tracking_window.FINISH_MARGIN_MINUTES,
+        tracker_switch_time=tracker_switch_time,
+        crew_switch_time=crew_switch_time,
+        tracker_finish_margin=tracking_window.FINISH_MARGIN_MINUTES,
+    )
+    conflicts = []
+    for a, b, text in solver.frozen_conflicts("{a} and {b}"):
+        pks = [-a, -b]
+        if contestant_id is None or contestant_id in pks:
+            conflicts.append({"contestants": pks, "message": text})
+    return conflicts
 
 
 def _make_plan(
