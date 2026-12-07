@@ -1,4 +1,5 @@
 import datetime
+import math
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -141,6 +142,23 @@ def project_position(
 
 if TYPE_CHECKING:
     from display.utilities.coordinate_utilities import Projector
+
+
+def closest_approach_of_segment_to_point(
+    x1: float, y1: float, x2: float, y2: float, cx: float, cy: float
+) -> Tuple[float, float]:
+    """
+    The closest the segment (x1, y1) - (x2, y2) comes to the point (cx, cy), in the unit of the (projected, metric)
+    coordinates. Returns (distance, fraction), where fraction in [0, 1] is how far along the segment the closest point
+    lies (0 at the start). A zero-length segment gives its single point and fraction 0.
+    """
+    dx = x2 - x1
+    dy = y2 - y1
+    length_sq = dx * dx + dy * dy
+    if length_sq == 0:
+        return math.hypot(cx - x1, cy - y1), 0.0
+    fraction = max(0.0, min(1.0, ((cx - x1) * dx + (cy - y1) * dy) / length_sq))
+    return math.hypot(cx - (x1 + fraction * dx), cy - (y1 + fraction * dy)), fraction
 
 
 def time_to_intersection(

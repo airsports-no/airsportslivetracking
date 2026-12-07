@@ -161,3 +161,86 @@ class TestPokerCalculator(TransactionTestCase):
         self.assertEqual(len(events2), 0)
         
         self.assertEqual(PlayingCard.objects.filter(contestant=self.contestant).count(), 1)
+
+    def _state(self):
+        return OrchestratorState(
+            last_gate=None,
+            last_visible_gate=None,
+            next_gate=None,
+            in_range_of_gate=None,
+            projector=self.projector,
+            has_passed_finishpoint=False,
+            recalculation_completed=False,
+        )
+
+    def _position(self, east_m, north_m, seconds):
+        """An unsaved position east_m / north_m metres from the gate centre, `seconds` after the takeoff time."""
+        import math
+
+        latitude = 60.0 + north_m / 111195.0
+        longitude = 11.0 + east_m / (111195.0 * math.cos(math.radians(60.0)))
+        position = ContestantReceivedPosition(
+            contestant=self.contestant,
+            latitude=latitude,
+            longitude=longitude,
+            time=self.contestant.takeoff_time + datetime.timedelta(seconds=seconds),
+        )
+        projected = self.projector.project_point(latitude, longitude)
+        position.projected_x = projected.projected_x
+        position.projected_y = projected.projected_y
+        return position
+
+    def _fly(self, positions):
+        """Feed the positions one by one as the orchestrator does; returns all events."""
+        track = []
+        events = []
+        state = self._state()
+        for position in positions:
+            track.append(position)
+            events.extend(self.calculator.calculate_enroute(track, state))
+        return events
+
+    def _narrow_gate(self, radius_m=25):
+        self.calculator.gates[0].gate_radius = radius_m
+
+    def test_sparse_track_across_narrow_gate_deals_the_card(self, *args):
+        self._narrow_gate()
+        # 100 m/s, one position every 2 s: positions 100 m either side of the centre, none inside the 25 m circle.
+        events = self._fly([self._position(-300, 3, 0), self._position(-100, 3, 2), self._position(100, 3, 4)])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].gate.name, "WP1")
+        # The recorded time is the interpolated closest approach, half way between the two positions.
+        expected = self.contestant.takeoff_time + datetime.timedelta(seconds=3)
+        self.assertAlmostEqual((events[0].passing_time - expected).total_seconds(), 0, delta=0.1)
+        self.calculator.on_poker_gate_passed(events[0])
+        self.assertEqual(PlayingCard.objects.filter(contestant=self.contestant).count(), 1)
+
+    def test_track_passing_just_outside_deals_nothing(self, *args):
+        self._narrow_gate()
+        events = self._fly([self._position(-300, 30, 0), self._position(-100, 30, 2), self._position(100, 30, 4)])
+        self.assertEqual(events, [])
+
+    def test_gap_in_reception_is_not_bridged(self, *args):
+        self._narrow_gate()
+        events = self._fly([self._position(-300, 0, 0), self._position(300, 0, 120)])
+        self.assertEqual(events, [])
+
+    def test_implausible_jump_is_not_bridged(self, *args):
+        self._narrow_gate()
+        events = self._fly([self._position(-5000, 0, 0), self._position(5000, 0, 2)])
+        self.assertEqual(events, [])
+
+    def test_gate_passed_by_segment_is_dealt_only_once(self, *args):
+        self._narrow_gate()
+        events = self._fly(
+            [
+                self._position(-300, 0, 0),
+                self._position(300, 0, 6),
+                self._position(-300, 0, 12),  # back across the gate
+                self._position(300, 0, 18),
+            ]
+        )
+        self.assertEqual(len(events), 1)
+        self.calculator.on_poker_gate_passed(events[0])
+        self.calculator.on_poker_gate_passed(events[0])
+        self.assertEqual(PlayingCard.objects.filter(contestant=self.contestant).count(), 1)
