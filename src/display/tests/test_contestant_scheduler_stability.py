@@ -110,6 +110,26 @@ class TestSchedulerStability(TestCase):
         solved = self.solve(teams)
         self.assertEqual(current, solved)
 
+    def test_seconds_are_not_kept_inside_the_computed_part_of_a_fixed_flights_tracker_window(self):
+        # The fixed flight takes off at 12:00 (computed tracker window from 11:45), its stored window starts at 11:55. The
+        # flight before it ends at 11:45:40 with the seconds it has now: inside the computed window, outside the stored one.
+        fixed = self.fixed(-1, self.START + datetime.timedelta(minutes=120))
+        fixed.tracker_id = "shared"
+        fixed.tracker_window = (self.START + datetime.timedelta(minutes=115), self.START + datetime.timedelta(minutes=190))
+        current = self.START + datetime.timedelta(minutes=5, seconds=40)
+        team = self.team(0, flight_time=100, current=current)
+        team.tracker_id = "shared"
+        solver = Solver(
+            self.START,
+            [fixed, team],
+            minimum_start_interval=5,
+            minimum_finish_interval=2,
+            tracker_switch_time=15,
+            tracker_start_lead_time=15,
+        )
+        solver.schedule_teams()
+        self.assertLessEqual(team.start_time + datetime.timedelta(minutes=100), self.START + datetime.timedelta(minutes=105))
+
     def test_seconds_that_break_a_rule_are_not_kept(self):
         # 4 minutes 30 seconds apart: the same minutes as 0 and 5 apart would be allowed, the real times are not
         current = {0: self.START, 1: self.START + datetime.timedelta(minutes=4, seconds=30)}

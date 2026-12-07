@@ -220,9 +220,12 @@ class Solver:
         gap = (tracker_switch - self.tracker_start_lead_time) * 60
 
         def window(team):
+            computed = seconds[team.pk] - lead * 60, seconds[team.pk] + team.flight_time * 60 + self.tracker_finish_margin * 60
             if team.frozen and team.tracker_window is not None:
-                return (team.tracker_window[0] - origin).total_seconds(), (team.tracker_window[1] - origin).total_seconds()
-            return seconds[team.pk] - lead * 60, seconds[team.pk] + team.flight_time * 60 + self.tracker_finish_margin * 60
+                # The hull of the stored window and the computed one, as in the model
+                stored = (team.tracker_window[0] - origin).total_seconds(), (team.tracker_window[1] - origin).total_seconds()
+                return min(stored[0], computed[0]), max(stored[1], computed[1])
+            return computed
 
         def crew(team):
             return {m for m in (team.member1, team.member2) if m is not None}
