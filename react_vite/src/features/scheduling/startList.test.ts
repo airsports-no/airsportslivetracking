@@ -91,6 +91,14 @@ describe('the start list', () => {
         expect(heading.zone).toContain('UTC+01:00');
     });
 
+    it('counts the landing too: one flight that takes off before the clocks change and lands after', () => {
+        // 00:30 UTC is 02:30 CEST (+02:00); the landing at 02:00 UTC is 03:00 CET (+01:00)
+        const flights = [flight(1, '2026-10-25T00:30:00Z', { finished_by_time: '2026-10-25T02:00:00Z', landing_time_after_final_gate: '2026-10-25T02:00:00Z' })];
+        const heading = startListHeading({ ...task(flights), start_time: '2026-10-25T00:30:00Z' }, OSLO, buildStartList(task(flights), OSLO).rows);
+        expect(heading.zone).toContain('UTC+02:00');
+        expect(heading.zone).toContain('UTC+01:00');
+    });
+
     it('gives the date range from the earliest and latest displayed date, whatever the row order', () => {
         // The normal flight (take-off 00:05 on the 21st) comes first in row order, but the adaptive flight, whose take-off
         // is 00:10, shows the date its tracking opens, the 20th

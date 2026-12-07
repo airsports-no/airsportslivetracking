@@ -24,6 +24,8 @@ export interface StartListRow {
     airSpeed: string;
     /** The take-off as an instant with its offset (for an adaptive start: when tracking opens). */
     iso: string;
+    /** The last time the row shows (the landing), as an instant: its offset can differ from the take-off's when the clocks change. */
+    endIso: string;
     overlapWarnings: boolean;
 }
 
@@ -74,6 +76,7 @@ export const buildStartList = (navigationTask: any, zone: string): StartList => 
             trackingFrom: at(c.tracker_start_time),
             airSpeed: c.air_speed ? String(c.air_speed) : '',
             iso: formatInZone(reference, zone, 'iso'),
+            endIso: formatInZone(c.landing_time_after_final_gate || c.finished_by_time || reference, zone, 'iso'),
             overlapWarnings: Boolean(c.overlap_warnings && c.overlap_warnings.length > 0),
         };
     });
@@ -91,9 +94,9 @@ export const startListHeading = (navigationTask: any, zone: string, rows: StartL
     const fallbackDate = navigationTask?.start_time ? formatInZone(navigationTask.start_time, zone, 'date') : '';
     const date = dates.length === 0 ? fallbackDate : dates.length === 1 ? dates[0] : `${dates[0]} to ${dates[dates.length - 1]}`;
     const reference = navigationTask?.start_time;
-    // The offset belongs to the time of each flight: one label when it is the same for all of them, otherwise the zone's
+    // The offset belongs to each time shown (a flight can take off before the clocks change and land after): one label when it is the same for all of them, otherwise the zone's
     // name with the offsets the list runs through (a day when the clocks change)
-    const labels = Array.from(new Set(rows.map((row) => zoneLabel(row.iso, zone))));
+    const labels = Array.from(new Set(rows.flatMap((row) => [zoneLabel(row.iso, zone), zoneLabel(row.endIso, zone)])));
     let zoneText = reference ? zoneLabel(reference, zone) : zone;
     if (labels.length === 1) zoneText = labels[0];
     else if (labels.length > 1) {
