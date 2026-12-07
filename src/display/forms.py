@@ -1126,15 +1126,8 @@ class SignUpForm(forms.Form):
     last_name = forms.CharField(max_length=255)
     email = forms.EmailField(max_length=255)
     country = forms.ChoiceField(choices=[])
-    # min_length matches Firebase Auth's own password requirement (auth.create_user rejects
-    # anything shorter) - without this, a too-short password passed Django's validation here and
-    # then crashed signup() with an unhandled Firebase ValueError instead of a clean form error.
-    password = forms.CharField(
-        widget=forms.PasswordInput,
-        min_length=6,
-        error_messages={"min_length": "Password must be at least 6 characters long."},
-    )
-    password_confirm = forms.CharField(widget=forms.PasswordInput)
+    # No password: the account is made with a random one and the owner of the address chooses theirs with the link in
+    # the message that is sent (see display.views.signup).
     # Against bots (display/utilities/signup_protection.py): when the form was shown, signed, and a field that is
     # hidden from people and so only ever filled in by something that fills in every field it finds.
     form_started = forms.CharField(required=False, widget=forms.HiddenInput)
@@ -1157,11 +1150,6 @@ class SignUpForm(forms.Form):
                 "email",
                 "country",
             ),
-            Fieldset(
-                "Security",
-                "password",
-                "password_confirm",
-            ),
             "form_started",
             Div("website", css_class="hidden", aria_hidden="true"),
             ButtonHolder(Submit("submit", "Sign Up")),
@@ -1170,13 +1158,3 @@ class SignUpForm(forms.Form):
     def clean_email(self):
         email = self.cleaned_data.get("email", "").lower()
         return email
-
-    def clean(self):
-        cleaned_data = super().clean()
-        password = cleaned_data.get("password")
-        password_confirm = cleaned_data.get("password_confirm")
-
-        if password and password_confirm and password != password_confirm:
-            self.add_error("password_confirm", "Passwords do not match.")
-
-        return cleaned_data

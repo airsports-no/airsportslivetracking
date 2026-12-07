@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-07
+#### Backend
+- **The website sign-up (also in an app's web view) no longer asks for a password (no API change, no app release needed):** the form asks for name and address, and the address is sent a link where its owner chooses the password, which also verifies the address; so nobody can make an account in somebody else's name. The apps sign up through Firebase directly and are unaffected.
+
 ### 2026-12-06
 #### Backend
 - **The website sign-up (also in an app's web view) answers the same whether or not the address already has an account (no API change, no app release needed):** the confirmation page now says "If this address can be used, we have sent a message to it", and an address that already has an account is sent a short message (sign in, reset password, or a new verification link) instead of the page saying so; the apps sign up through Firebase directly and are unaffected.

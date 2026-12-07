@@ -41,9 +41,9 @@ e-mail: nothing has changed on your account.</p>
 FINISH_SETUP_EMAIL = f"""
 <h1 {_HEADING}>Finish setting up your account</h1>
 
-<p>Someone, probably you, tried to sign up at Air Sports Live Tracking with this e-mail address. There is already a
-sign-up for it that has not been completed. To use it, choose your own password with the link below: any password set
-earlier stops working.</p>
+<p>Someone, probably you, signed up at Air Sports Live Tracking with this e-mail address. To finish and start using the
+account, choose your password with the link below. Choosing it also confirms that this address is yours. The account
+cannot be used before that.</p>
 
 <p style="margin:22px 0;"><a href="{{{{ reset_url }}}}" {_BUTTON}>Choose a password</a></p>
 

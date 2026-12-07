@@ -512,10 +512,10 @@ def send_signup_notice_email_task(self, email: str, kind: str, login_url: str, r
             reset_url = auth.generate_password_reset_link(email)
         except Exception as exc:
             logger.error("Could not make the link for a signup notice: %s", type(exc).__name__)
-            try:
-                raise self.retry(countdown=60 * 2**self.request.retries, exc=exc)
-            except self.MaxRetriesExceededError:
+            if self.request.retries >= self.max_retries:
                 return
+            # No exc passed: Celery logs and re-raises that, and its text can contain the address
+            raise self.retry(countdown=60 * 2**self.request.retries)
     try:
         send_signup_notice(email, kind, login_url, reset_url)
     except Exception as exc:

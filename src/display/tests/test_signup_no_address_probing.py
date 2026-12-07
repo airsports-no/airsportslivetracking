@@ -37,8 +37,6 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
             "last_name": "Doe",
             "email": "jane.doe@example.com",
             "country": "NO",
-            "password": "longenough",
-            "password_confirm": "longenough",
             "form_started": signing.dumps(int(time.time()) - 30, salt=signup_protection.SALT),
             "website": "",
         }
@@ -65,19 +63,67 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
 
     def test_a_new_and_a_registered_address_get_the_same_answer(self):
         new, _, new_delay = self.post(self.data())
+        caches["durable"].clear()  # the once-a-day claim of the first
         taken, _, taken_delay = self.post(self.data(), exists=True)
         self.assertEqual(new.status_code, taken.status_code)
         self.assertEqual(new.get("Location"), taken.get("Location"))
         self.assertEqual(new.content, taken.content)
         self.assertTemplateUsed(taken, "registration/signup_success.html")
         self.assertNotContains(taken, "already exists")
-        new_delay.assert_not_called()
+        new_delay.assert_called_once()
         taken_delay.assert_called_once()
 
-    def test_the_unverified_account_gets_the_same_answer_too(self):
-        new, _, _ = self.post(self.data())
-        taken, _, _ = self.post(self.data(), exists=True, verified=False)
+    def test_a_new_address_is_sent_the_choose_a_password_message_and_the_account_has_a_random_password(self):
+        _, create_user, delay = self.post(self.data())
+        self.assertEqual(delay.call_args.args[:2], ("jane.doe@example.com", "finish_setup"))
+        self.assertGreaterEqual(len(create_user.call_args.kwargs["password"]), 40)
+        self.assertEqual(create_user.call_args.kwargs["display_name"], "Jane Doe")
+
+    def test_the_form_has_no_password_field(self):
+        response = self.client.get(self.url)
+        self.assertNotContains(response, 'type="password"')
+        self.assertContains(response, 'name="email"')
+        self.assertContains(response, 'name="form_started"')
+
+    def test_the_unverified_account_gets_the_same_answer_and_the_same_message_as_a_new_one(self):
+        new, _, new_delay = self.post(self.data())
+        caches["durable"].clear()
+        taken, _, taken_delay = self.post(self.data(), exists=True, verified=False)
         self.assertEqual((new.status_code, new.content), (taken.status_code, taken.content))
+        self.assertEqual(new_delay.call_args, taken_delay.call_args)
+
+    def test_nothing_that_goes_wrong_with_the_notice_changes_the_answer(self):
+        new, _, _ = self.post(self.data())
+        reference = (new.status_code, new.content)
+        for exists in (False, True):
+            caches["durable"].clear()
+            for failure in ("broker", "claim", "release", "lookup"):
+                caches["durable"].clear()
+                with (
+                    patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
+                    patch(
+                        "firebase_admin.auth.create_user",
+                        side_effect=auth.EmailAlreadyExistsError("EMAIL_EXISTS", None, None) if exists else None,
+                    ),
+                    patch(
+                        "firebase_admin.auth.get_user_by_email",
+                        side_effect=RuntimeError("lookup") if failure == "lookup" else None,
+                        return_value=MagicMock(email_verified=False),
+                    ),
+                    patch(
+                        "display.services.signup_notices.claim_notice",
+                        side_effect=RuntimeError("cache down") if failure == "claim" else signup_notices.claim_notice,
+                    ),
+                    patch(
+                        "display.services.signup_notices.release_notice",
+                        side_effect=RuntimeError("cache down"),
+                    ),
+                    patch("display.tasks.send_signup_notice_email_task.delay") as delay,
+                ):
+                    if failure in ("broker", "release"):
+                        delay.side_effect = OSError("broker down")
+                    response = self.client.post(self.url, self.data(), REMOTE_ADDR="203.0.113.7")
+                self.assertEqual((response.status_code, response.content), reference, (exists, failure))
 
     def test_a_verified_address_is_told_it_has_an_account_and_gets_no_new_one(self):
         from display.tasks import send_signup_notice_email_task
@@ -128,6 +174,22 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
         self.assertEqual(len(mail.outbox), 0)
         self.assertFalse(any("example.com" in line for line in logs.output))
 
+    def test_after_the_last_retry_nothing_is_raised_and_the_log_has_no_address(self):
+        from display.tasks import send_signup_notice_email_task
+
+        task = send_signup_notice_email_task
+        with (
+            patch("display.auth_backends.FirebaseMigrationBackend._initialize_firebase"),
+            patch("firebase_admin.auth.generate_password_reset_link", side_effect=RuntimeError("for jane.doe@example.com")),
+            patch.object(task, "retry") as retry,
+            patch.object(type(task.request), "retries", new=task.max_retries, create=True),
+            self.assertLogs("display.tasks", level="ERROR") as logs,
+        ):
+            task.run("jane.doe@example.com", "finish_setup", "http://x/l", "http://x/r")
+        retry.assert_not_called()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(any("example.com" in line for line in logs.output))
+
     def test_a_refused_recipient_is_not_retried_and_not_logged_with_its_address(self):
         import smtplib
 
@@ -161,7 +223,6 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
         ):
             rejected = self.client.post(self.url, self.data(), REMOTE_ADDR="203.0.113.7")
         self.assertTemplateUsed(rejected, "registration/signup_success.html")
-        _, _, delay = self.post(self.data())  # new account: no notice, only checking the claim is free
         _, _, delay = self.post(self.data(), exists=True)
         delay.assert_called_once()
 
@@ -225,8 +286,6 @@ class TestSignupDoesNotRevealRegisteredAddresses(TestCase):
         response, create_user, delay = self.post(self.data(form_started=signup_protection.new_form_token()), exists=True)
         create_user.assert_not_called()
         self.assertContains(response, "That was quick")
-        response, _, _ = self.post(self.data(password_confirm="different"), exists=True)
-        self.assertContains(response, "Passwords do not match")
         response, _, _ = self.post(self.data(email="not-an-address"), exists=True)
         self.assertTemplateUsed(response, "registration/signup.html")
         delay.assert_not_called()
