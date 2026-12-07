@@ -86,15 +86,25 @@ export const buildStartList = (navigationTask: any, zone: string): StartList => 
 
 /** What the page and the printout say at the top: the contest, the task, the date or dates, and the zone. */
 export const startListHeading = (navigationTask: any, zone: string, rows: StartListRow[]) => {
-    const dates = Array.from(new Set(rows.map((row) => row.date)));
+    // Chronological, not in row order: an adaptive flight can show an earlier date than the flight before it
+    const dates = Array.from(new Set(rows.map((row) => row.date).filter(Boolean))).sort();
     const fallbackDate = navigationTask?.start_time ? formatInZone(navigationTask.start_time, zone, 'date') : '';
     const date = dates.length === 0 ? fallbackDate : dates.length === 1 ? dates[0] : `${dates[0]} to ${dates[dates.length - 1]}`;
     const reference = navigationTask?.start_time;
+    // The offset belongs to the time of each flight: one label when it is the same for all of them, otherwise the zone's
+    // name with the offsets the list runs through (a day when the clocks change)
+    const labels = Array.from(new Set(rows.map((row) => zoneLabel(row.iso, zone))));
+    let zoneText = reference ? zoneLabel(reference, zone) : zone;
+    if (labels.length === 1) zoneText = labels[0];
+    else if (labels.length > 1) {
+        const offsets = labels.map((label) => label.slice(label.indexOf('(') + 1, -1));
+        zoneText = `${zone} (the clocks change: ${offsets.join(' then ')})`;
+    }
     return {
         contest: navigationTask?.contest_name ?? '',
         task: navigationTask?.name ?? '',
         date,
-        zone: reference ? zoneLabel(reference, zone) : zone,
+        zone: zoneText,
     };
 };
 

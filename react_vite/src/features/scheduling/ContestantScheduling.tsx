@@ -112,6 +112,8 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
     const taskRef = useRef<any>(null);
     const settingsRef = useRef<FlightRuleSettings>({});
     const undoCounter = useRef(0);
+    // The latest move (or Undo, or run) the warnings are for: the answer of a rules check for an older one is dropped
+    const moveSequence = useRef(0);
 
     useEffect(() => {
         taskRef.current = navigationTask;
@@ -244,6 +246,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
     const handleSchedule = async (formData: any) => {
         const startedOn = taskKey;
         const stillHere = () => currentTaskKey.current === startedOn;
+        moveSequence.current += 1;
         setScheduling(true);
         setFeedback(null);
         setFieldErrors({});
@@ -305,6 +308,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
         const task = taskRef.current;
         const zone = knownZone(task?.time_zone);
         const label = barLabel(before);
+        const sequence = ++moveSequence.current;
         undoCounter.current += 1;
         setUndo({
             id: undoCounter.current,
@@ -326,6 +330,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
                 warnings.push("The scheduler's rules (intervals, overtaking, switch times) could not be checked just now.");
             }
         }
+        if (sequence !== moveSequence.current) return;
         setFeedback(
             warnings.length > 0
                 ? { kind: 'move', title: `${label} was moved - please check`, warnings }
@@ -361,6 +366,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
     const handleUndo = async () => {
         if (!undo) return;
         const { contestantId, move } = undo;
+        moveSequence.current += 1;
         setUndo(null);
         setFeedback(null);
         if (await handleContestantUpdate(contestantId, move.from)) {

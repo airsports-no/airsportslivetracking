@@ -76,5 +76,8 @@ export const clearFieldErrors = (errors: Record<string, string>, changedField: s
 };
 
 /** A landing task: no route to fly and no order, so a run gives every flight the same take-off time and window. */
-export const isLandingTask = (navigationTask: any): boolean =>
-    Array.isArray(navigationTask?.scorecard?.task_type) && navigationTask.scorecard.task_type.includes('landing');
+export const isLandingTask = (navigationTask: any): boolean => {
+    // A list of types, or (older data) the one type as a string
+    const taskType = navigationTask?.scorecard?.task_type;
+    return (Array.isArray(taskType) || typeof taskType === 'string') && taskType.includes('landing');
+};

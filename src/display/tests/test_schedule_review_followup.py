@@ -62,6 +62,15 @@ class TestAConfirmationIsBoundToTheTimesShown(FollowupBase):
         again = self.preview(next_takeoff_time=(FIRST + minutes(30)).isoformat())
         self.assertEqual(one["fingerprint"], again["fingerprint"])
 
+    def test_a_repeated_check_of_the_same_problem_does_not_search_again(self, *_args):
+        self.assertEqual(status.HTTP_200_OK, self.post().status_code)
+        times = {"next_takeoff_time": (FIRST + minutes(30)).isoformat()}
+        one = self.preview(**times)
+        with patch.object(sc, "Solver", side_effect=AssertionError("searched again")):
+            again = self.preview(**times)
+        self.assertEqual(one["fingerprint"], again["fingerprint"])
+        self.assertEqual(one["retimed"], again["retimed"])
+
 
 class _ChangeBeforeTheLock:
     """

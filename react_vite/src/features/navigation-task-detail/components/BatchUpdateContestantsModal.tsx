@@ -21,6 +21,7 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
     const [error, setError] = useState<string | null>(null);
     const [resultMessage, setResultMessage] = useState<string | null>(null);
     const [skipped, setSkipped] = useState<{ id: number; label: string; reason: string }[]>([]);
+    const [notes, setNotes] = useState<string[]>([]);
 
     const toggle = (pk: number) => {
       setSelected((prev) => {
@@ -42,6 +43,7 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
       setError(null);
       setResultMessage(null);
       setSkipped([]);
+      setNotes([]);
       try {
         const result = await batchUpdateContestants(contestId, navigationTaskId, {
           contestant_ids: Array.from(selected),
@@ -53,6 +55,7 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
         });
         setResultMessage(`Updated ${result.updated} of ${selected.size} selected contestant(s).`);
         setSkipped(result.skipped ?? []);
+        setNotes(result.notes ?? []);
         onUpdated();
       } catch (err: any) {
         setError(err.message || 'Failed to batch-update contestants');
@@ -153,6 +156,13 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
             </div>
 
             {resultMessage && <p className="text-success text-sm">{resultMessage}</p>}
+            {notes.length > 0 && (
+              <div className="text-warning text-sm" data-testid="batch-notes">
+                {notes.map((note) => (
+                  <p key={note}>{note}</p>
+                ))}
+              </div>
+            )}
             {skipped.length > 0 && (
               <div className="text-warning text-sm" data-testid="batch-skipped">
                 <p className="font-semibold">Skipped, not changed:</p>

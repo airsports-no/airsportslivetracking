@@ -637,11 +637,22 @@ def _build_flight(
 
 
 def _fixed_definition(
-    navigation_task: NavigationTask, contestant: Contestant, cache: dict, resource_only: bool
+    navigation_task: NavigationTask,
+    contestant: Contestant,
+    cache: dict,
+    resource_only: bool,
+    own_landing: bool = False,
 ) -> TeamDefinition:
-    """A flight the run does not move, as a constraint: the flight's own times, speed and tracker."""
+    """
+    A flight the run does not move, as a constraint: the flight's own times, speed and tracker. With own_landing a flight
+    with a valid compiled configuration (a kept declaration, for example in contract navigation, sets its own timing) lasts
+    until its own landing, as _planned_landings has it; the route-derived duration is the fallback.
+    """
     minutes = None
-    if _usable_own_values(contestant) and not contestant.adaptive_start:
+    configuration = getattr(contestant, "contestanttaskconfiguration", None) if own_landing else None
+    if configuration is not None and configuration.is_valid and configuration.compiled_gate_times_payload:
+        minutes = max((contestant.landing_time - contestant.takeoff_time).total_seconds() / 60, 1)
+    elif _usable_own_values(contestant) and not contestant.adaptive_start:
         try:
             minutes = _flight_minutes(
                 navigation_task,
@@ -692,7 +703,7 @@ def check_flight_rules(
     if LANDING in navigation_task.scorecard.task_type:
         return []
     cache = {}
-    definitions = [_fixed_definition(navigation_task, c, cache, resource_only=False) for c in scheduling_flights(navigation_task)]
+    definitions = [_fixed_definition(navigation_task, c, cache, resource_only=False, own_landing=True) for c in scheduling_flights(navigation_task)]
     if len(definitions) < 2:
         return []
     solver = Solver(
@@ -1036,7 +1047,10 @@ def schedule_and_create_contestants_navigation_tasks(
     flights, definitions, deletions, fixed = inputs.flights, inputs.definitions, inputs.deletions, inputs.fixed
 
     solution_key = _solution_key(definitions, solver_settings)
-    cached = None if dry_run else _cached_solution(solution_key)
+    # The stored answer of the identical problem, for a check as well as for the run: a repeated check of an unchanged problem
+    # shows the same plan (the first phase of the search is not deterministic, so a fresh search can give another one). It is
+    # stored only when the search was made, by a check. Changed inputs are another key and are searched.
+    cached = _cached_solution(solution_key)
     if cached is not None:
         # The final take-off times the check found (to the second where a flight kept its own), not slots
         for definition in definitions:

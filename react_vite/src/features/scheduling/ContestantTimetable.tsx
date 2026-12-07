@@ -50,6 +50,12 @@ const ContestantTimetable: React.FC<ContestantTimetableProps> = ({ navigationTas
                         {heading.date} - Times in {heading.zone}
                     </p>
                 </div>
+                {/* On screen the date of a one-day list (a longer list has its date column) */}
+                {!multiDay && heading.date && (
+                    <p className="text-sm opacity-70 print:hidden" data-testid="timetable-date">
+                        {heading.date}
+                    </p>
+                )}
                 <div className="overflow-x-auto w-full">
                     <table className="table table-sm w-full table-zebra start-list" aria-label={`Start list of ${heading.task}`}>
                         <thead>

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { clearFieldErrors, defaultRescheduleFrom, defaultTakeoffTime, mergeTeamSelection } from './schedulingDefaults';
+import { clearFieldErrors, defaultRescheduleFrom, defaultTakeoffTime, isLandingTask, mergeTeamSelection } from './schedulingDefaults';
+
+describe('isLandingTask', () => {
+    it('takes a list of types and the older single string', () => {
+        expect(isLandingTask({ scorecard: { task_type: ['landing'] } })).toBe(true);
+        expect(isLandingTask({ scorecard: { task_type: 'landing' } })).toBe(true);
+        expect(isLandingTask({ scorecard: { task_type: ['precision'] } })).toBe(false);
+        expect(isLandingTask({ scorecard: { task_type: 'precision' } })).toBe(false);
+        expect(isLandingTask({ scorecard: {} })).toBe(false);
+        expect(isLandingTask(null)).toBe(false);
+    });
+});
 
 const task = (overrides: Record<string, unknown> = {}) => ({
     start_time: '2026-12-20T09:00:00Z',

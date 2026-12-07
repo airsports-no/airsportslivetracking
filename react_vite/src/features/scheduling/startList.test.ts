@@ -79,6 +79,28 @@ describe('the start list', () => {
         const heading = startListHeading(task([flight(1, '2026-12-20T08:00:00Z')]), OSLO, list.rows);
         expect(heading).toMatchObject({ contest: 'Spring Cup', task: 'Task "A", Oslo', date: '2026-12-20' });
         expect(heading.zone).toContain('Europe/Oslo');
+        expect(heading.zone).toContain('UTC+01:00');
+    });
+
+    it('does not claim one offset for a list that runs over the end of summer time (Oslo, 2026-10-25)', () => {
+        // 22:30 UTC is 00:30 CEST (+02:00); 01:30 UTC is 02:30 CET (+01:00)
+        const flights = [flight(1, '2026-10-24T22:30:00Z'), flight(2, '2026-10-25T01:30:00Z')];
+        const heading = startListHeading({ ...task(flights), start_time: '2026-10-24T22:30:00Z' }, OSLO, buildStartList(task(flights), OSLO).rows);
+        expect(heading.zone).toContain('Europe/Oslo');
+        expect(heading.zone).toContain('UTC+02:00');
+        expect(heading.zone).toContain('UTC+01:00');
+    });
+
+    it('gives the date range from the earliest and latest displayed date, whatever the row order', () => {
+        // The normal flight (take-off 00:05 on the 21st) comes first in row order, but the adaptive flight, whose take-off
+        // is 00:10, shows the date its tracking opens, the 20th
+        const flights = [
+            flight(1, '2026-12-21T00:05:00Z'),
+            flight(2, '2026-12-21T00:10:00Z', { adaptive_start: true, tracker_start_time: '2026-12-20T23:55:00Z' }),
+        ];
+        const list = buildStartList(task(flights), 'UTC');
+        expect(list.rows.map((row) => row.date)).toEqual(['2026-12-21', '2026-12-20']);
+        expect(startListHeading(task(flights), 'UTC', list.rows).date).toBe('2026-12-20 to 2026-12-21');
     });
 });
 

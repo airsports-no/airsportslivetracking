@@ -43,4 +43,32 @@ describe('BatchUpdateContestantsModal', () => {
     expect(skipped?.textContent).toContain('has started');
     act(() => root.unmount());
   });
+
+  it('shows the notes of the server beside the result', async () => {
+    api.batchUpdateContestants.mockResolvedValue({
+      updated: 2,
+      skipped: [],
+      notes: ['The task has no route to work out a flight time from, so the finish times were not recalculated.'],
+    });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <BatchUpdateContestantsModal contestId={1} navigationTaskId={2} contestants={contestants} onUpdated={() => {}} />,
+      );
+    });
+    const boxes = container.querySelectorAll('input[type=checkbox]');
+    await act(async () => {
+      (boxes[0] as HTMLElement).click();
+    });
+    await act(async () => {
+      (boxes[boxes.length - 1] as HTMLElement).click();
+    });
+    await act(async () => {
+      container.querySelector('form.flex')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="batch-notes"]')?.textContent).toContain('finish times were not recalculated');
+    act(() => root.unmount());
+  });
 });

@@ -11,7 +11,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from display.contestant_scheduling.contestant_scheduler import Solver, TeamDefinition
-from display.models import Aeroplane, ContestTeam, Crew, Person, Team
+from display.models import Aeroplane, ContestantTaskConfiguration, ContestTeam, Crew, Person, Team
 from display.tests import test_schedule_contestants_safety as base
 from display.utilities.tracking_definitions import TRACKING_COPILOT, TRACKING_DEVICE, TRACKING_PILOT_AND_COPILOT
 
@@ -194,3 +194,52 @@ class TestCheckFlightRulesEndpoint(base.SchedulingSafetyBase):
         response = self.check(minutes_between_contestants_at_start=-3)
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
         self.assertIn("minutes_between_contestants_at_start", response.json())
+
+
+class TestCheckUsesTheFlightsOwnLanding(base.SchedulingSafetyBase):
+    """A flight with a compiled configuration (declared period) lasts until its own landing, not the route's duration."""
+
+    def setUp(self):
+        super().setUp()
+        self.check_url = reverse(
+            "navigationtasks-check-flight-rules", kwargs={"contest_pk": self.contest.id, "pk": self.navigation_task.id}
+        )
+        self.first = self.make_flight(self.teams[0], FIRST, 1)
+        self.second = self.make_flight(self.teams[1], FIRST + minutes(10), 2)
+
+    def declare_landing(self, flight, landing):
+        route = self.navigation_task.route
+        if route.landing_gates:
+            gate = route.landing_gates[0].name
+            value = landing
+        else:
+            gate = route.waypoints[-1].name
+            value = landing - minutes(self.navigation_task.minutes_to_landing)
+        ContestantTaskConfiguration.objects.create(
+            contestant=flight,
+            task_subtype="contract_navigation",
+            is_valid=True,
+            compiled_gate_times_payload={gate: value.isoformat()},
+        )
+
+    def check(self):
+        response = self.client.post(
+            self.check_url,
+            {"minutes_between_contestants_at_start": 5, "minutes_between_contestants_at_finish": 20},
+            format="json",
+        )
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        return response.json()["conflicts"]
+
+    def test_different_declared_periods_give_the_finish_gap_they_really_have(self, *_args):
+        self.declare_landing(self.first, FIRST + minutes(30))
+        self.declare_landing(self.second, FIRST + minutes(60))
+        # 30 minutes between the landings; the route's equal durations would make it 10 and report a clash
+        self.assertEqual([], self.check())
+
+    def test_the_reversed_periods_are_overtaking(self, *_args):
+        self.declare_landing(self.first, FIRST + minutes(60))
+        self.declare_landing(self.second, FIRST + minutes(30))
+        conflicts = self.check()
+        self.assertEqual(1, len(conflicts), conflicts)
+        self.assertIn("opposite order", conflicts[0]["message"])

@@ -223,6 +223,47 @@ describe('the scheduling page', () => {
         expect(panel?.textContent).toContain('please check');
     });
 
+    it('drops the answer of a rules check when Undo was pressed meanwhile', async () => {
+        let answer: (value: any) => void = () => undefined;
+        api.checkFlightRules.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+        await render();
+        await act(async () => {
+            (container.querySelector('[data-testid="drag"]') as HTMLElement).click();
+        });
+        await act(async () => {});
+        const toast = container.querySelector('[data-testid="undo-toast"]') as HTMLElement;
+        await act(async () => {
+            (Array.from(toast.querySelectorAll('button')).find((b) => b.textContent === 'Undo') as HTMLElement).click();
+        });
+        await act(async () => {
+            answer({ conflicts: [{ contestants: [1, 2], message: 'Stale clash of the undone move.' }] });
+        });
+        await act(async () => {});
+        expect(container.textContent).not.toContain('Stale clash of the undone move.');
+        expect(container.querySelector('[data-testid="schedule-feedback"]')).toBeNull();
+    });
+
+    it('drops the answer of an older move when a newer one has been made', async () => {
+        const answers: ((value: any) => void)[] = [];
+        api.checkFlightRules.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+        await render();
+        for (let i = 0; i < 2; i++) {
+            await act(async () => {
+                (container.querySelector('[data-testid="drag"]') as HTMLElement).click();
+            });
+            await act(async () => {});
+        }
+        expect(answers).toHaveLength(2);
+        await act(async () => {
+            answers[1]({ conflicts: [{ contestants: [1, 2], message: 'Clash of the newer move.' }] });
+        });
+        await act(async () => {
+            answers[0]({ conflicts: [] });
+        });
+        await act(async () => {});
+        expect(container.textContent).toContain('Clash of the newer move.');
+    });
+
     it('says so when the rules could not be checked', async () => {
         api.checkFlightRules.mockRejectedValue(new Error('boom'));
         await render();
