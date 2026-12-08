@@ -41,8 +41,9 @@ const field = (label: string) => form().locator("div.form-control", { has: page.
 const fieldRow = (label: string) => form().locator("div.grid", { has: page.getByText(label, { exact: true }) }).first();
 const bar = (name: string) => page.locator(".vis-item", { hasText: name }).first();
 // The scheduling page opens with a long help panel on a first visit; folding it up leaves the form and the timeline in one picture
+// The page remembers whether the panel was folded, so ask its button, not whether its text is in the page
 const foldHelp = async () => {
-  if (await page.getByText("The scheduler manages all flights ending after").isVisible()) {
+  if (await page.getByRole("button", { name: "Hide the instructions" }).isVisible()) {
     await page.locator("h3", { hasText: "Scheduling flights" }).click();
     await page.waitForTimeout(600);
   }
@@ -234,10 +235,11 @@ export default defineTutorial({
     await narrate("Every team of the contest is listed. {Select All} ticks them.", async () => {
       await page.getByText("Select All", { exact: true }).click();
     });
-    await narrate("{Gus Gyroscope} is a late entry, so leave him out for now.", async () => {
+    await narrate("{Gus Gyroscope} is a late entry, so {leave him out} for now.", async () => {
+      await highlight(form().locator("label", { hasText: LATE_ENTRY }), { durationMs: 2500 });
       await form().locator("label", { hasText: LATE_ENTRY }).getByRole("checkbox").uncheck();
     });
-    await narrate("{Tilda Tailwheel and Wanda Windsock} fly the same aeroplane. The tool has to keep them apart.", async () => {
+    await narrate("{Tilda Tailwheel and Wanda Windsock} fly the same aircraft. The tool has to keep them apart.", async () => {
       await form().locator("div.h-64").evaluate((element) => element.scrollTo(0, 1000));
       await highlight(form().locator("div.h-64"), { durationMs: 4500 });
     });
@@ -249,7 +251,7 @@ export default defineTutorial({
       await highlight(fieldRow("Start Interval (min)"), { durationMs: 4500 });
     });
     await say("Together they stop anybody overtaking on the route. A fast aircraft behind a slow one would catch it, so the tool spaces them until the landing order follows the take-off order.", { aside: true });
-    await narrate("{Aircraft Switch} is the time an aeroplane needs between two crews. Tracker Switch is the same for a hardware tracker.", async () => {
+    await narrate("{Aircraft Switch} is the time an aircraft needs between two crews. Tracker Switch is the same for a hardware tracker.", async () => {
       await highlight(fieldRow("Aircraft Switch (min)"), { durationMs: 4500 });
     });
     await narrate("{Crew Switch} is the time a person needs to change crew. Tracker Lead Time is how long before take-off tracking starts.", async () => {
@@ -263,10 +265,10 @@ export default defineTutorial({
       await highlight(page.getByRole("button", { name: "Run Scheduler" }), { durationMs: 1500 });
       await runScheduler();
     });
-    await narrate("Each row of the timeline is {an aeroplane}, and each bar is one flight, numbered in take-off order.", async () => {
+    await narrate("Each row of the timeline is {an aircraft}, and each bar is one flight, numbered in take-off order.", async () => {
       await highlight(page.locator(".vis-timeline"), { durationMs: 4500 });
     });
-    await narrate("{The shared aeroplane} has two flights on its row, with the switch time between them.", async () => {
+    await narrate("{The shared aircraft} has two flights on its row, with the switch time between them.", async () => {
       await highlight(await aircraftRow(SHARED_AIRCRAFT), { durationMs: 4500 });
     });
     await narrate("{The timetable} gives the planning, take-off, start point and landing time of every team.", async () => {
@@ -286,8 +288,10 @@ export default defineTutorial({
     await narrate("The flight lands on a whole minute, and {a message} offers Undo for a few seconds.", async () => {
       await highlight(undoToast(), { durationMs: 3500 });
     });
-    await say("The tool never blocks a move. It warns about what the move breaks, here a flight that would now be overtaken.", { aside: true });
-    await dismissUndo();
+    // The message with Undo is closed as the line ends, so it does not cover the picture of the Lock line
+    await narrate("The tool never blocks a move. It warns about what the move breaks, here a flight that would now be overtaken.", async () => {
+      await dismissUndo();
+    }, { anchor: "end" });
     await narrate("Press {Lock}. The padlock means a run will not move her.", async () => {
       await lockButton().click();
       await page.waitForTimeout(1200);
@@ -314,8 +318,8 @@ export default defineTutorial({
     await narrate("{Drag} it to two minutes after Stella.", async () => {
       await dragBar(SECOND_MOVED, await alignDx(SECOND_MOVED, MOVED, 8));
     });
-    await dismissUndo();
     await narrate("{Lock} it too.", async () => {
+      await dismissUndo();
       await lockButton().click();
       await page.waitForTimeout(1000);
     });
@@ -344,7 +348,7 @@ export default defineTutorial({
     await page.getByText("Contestants (10)").waitFor();
     await page.waitForTimeout(800);
     await endHidden();
-    await narrate("Gus Gyroscope came late. {Quick Add} puts one team on the task at a time you choose.", async () => {
+    await narrate("Gus Gyroscope came late. {Quick Add} adds one team to the task, with a start time you choose.", async () => {
       await page.getByRole("button", { name: "Quick Add" }).click();
       await page.getByLabel("Team").waitFor();
     });
