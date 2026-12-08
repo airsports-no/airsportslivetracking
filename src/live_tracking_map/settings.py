@@ -180,6 +180,8 @@ PICTURE_BACKGROUND_MODEL = os.environ.get("PICTURE_BACKGROUND_MODEL", "u2net_hum
 # The directory the model is under (rembg calls it REMBG_HOME; the models are in <directory>/models/<model name>/). Empty: rembg's own default.
 PICTURE_BACKGROUND_MODEL_DIR = os.environ.get("PICTURE_BACKGROUND_MODEL_DIR", "")
 # The longest side, in pixels, of the picture that is given to the model. Larger pictures are scaled down first.
+# The model runs in a short-lived child process of the worker; its onnxruntime threads, so it does not compete with the worker.
+PICTURE_BACKGROUND_THREADS = int(os.environ.get("PICTURE_BACKGROUND_THREADS", 2))
 PICTURE_BACKGROUND_MAX_SIDE = int(os.environ.get("PICTURE_BACKGROUND_MAX_SIDE", 1600))
 
 SLACK_DEVELOPMENT_WEBHOOK = os.environ.get("SLACK_DEVELOPMENT_WEBHOOK", "")

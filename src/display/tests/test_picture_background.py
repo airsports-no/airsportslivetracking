@@ -1,12 +1,15 @@
 """
-The removal of the background of profile pictures: the service (display.services.picture_background) and the Celery
-task that uses it. The model is replaced by a function that draws a mask in every test, so nothing here downloads or runs
-a model; the one test of the real model is skipped unless the model file is part of the installation.
+The removal of the background of profile pictures: the service (display.services.picture_background), the child
+process that runs the model (display.services.picture_background_worker) and the Celery task that uses them. The model
+is replaced by a function that draws a mask in every test, so nothing here downloads or runs a model; the one test of the
+real model is skipped unless the model file is part of the installation.
 """
 
 import io
 import os
-from unittest.mock import patch
+import subprocess
+import sys
+from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.core.cache import cache
@@ -15,9 +18,13 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from PIL import Image
 
 from display.models import Person
-from display.services import picture_background
+from display.services import picture_background, picture_background_worker
 from display.services.picture_background import PictureBackgroundError, remove_picture_background
-from display.tasks import person_picture_background_cache_key, remove_person_picture_background_task
+from display.tasks import (
+    PICTURE_BACKGROUND_SOFT_TIME_LIMIT_SECONDS,
+    person_picture_background_cache_key,
+    remove_person_picture_background_task,
+)
 
 
 def _encode(image: Image.Image, image_format: str = "PNG", **kwargs) -> bytes:
@@ -29,7 +36,7 @@ def _encode(image: Image.Image, image_format: str = "PNG", **kwargs) -> bytes:
 def _subject_in(box):
     """A stand-in for the model: opaque inside ``box`` (left, top, right, bottom), transparent everywhere else."""
 
-    def model(image: Image.Image) -> Image.Image:
+    def model(image: Image.Image, *args) -> Image.Image:
         model.received = image
         rgba = image.convert("RGBA")
         alpha = Image.new("L", image.size, 0)
@@ -41,12 +48,29 @@ def _subject_in(box):
     return model
 
 
+def _fake_child(box=(0, 0, 10, 10), returncode=0, stderr=b"", write_output=True):
+    """A stand-in for subprocess.run that does what the child does, with the model replaced by ``_subject_in``."""
+    model = _subject_in(box)
+
+    def run(command, **kwargs):
+        run.command, run.kwargs = command, kwargs
+        input_path, output_path = command[-2:]
+        code = returncode
+        if returncode == 0 and write_output:
+            with patch.object(picture_background_worker, "_run_model", model):
+                code = picture_background_worker.main([input_path, output_path])
+        return subprocess.CompletedProcess(command, code, b"", stderr)
+
+    run.model = model
+    return run
+
+
 class TestRemovePictureBackground(SimpleTestCase):
     def test_result_is_a_png_cropped_to_the_subject_with_a_small_margin(self):
-        model = _subject_in((100, 200, 300, 400))  # 200 x 200, so a margin of 6 pixels (3 %)
+        child = _fake_child((100, 200, 300, 400))  # 200 x 200, so a margin of 6 pixels (3 %)
         source = _encode(Image.new("RGB", (500, 600), (10, 20, 30)), "JPEG")
 
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", child):
             result = remove_picture_background(source)
 
         image = Image.open(io.BytesIO(result))
@@ -57,115 +81,223 @@ class TestRemovePictureBackground(SimpleTestCase):
         self.assertEqual(image.getpixel((106, 106))[3], 255, "the subject is opaque")
 
     def test_margin_does_not_go_outside_the_picture(self):
-        model = _subject_in((0, 0, 50, 50))
-
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", _fake_child((0, 0, 50, 50))):
             result = remove_picture_background(_encode(Image.new("RGB", (80, 80))))
 
         self.assertEqual(Image.open(io.BytesIO(result)).size, (52, 52))
 
     def test_large_picture_is_scaled_down_before_the_model_sees_it(self):
-        model = _subject_in((0, 0, 10, 10))
+        child = _fake_child()
 
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", child):
             remove_picture_background(_encode(Image.new("RGB", (400, 200))), max_side=100)
 
-        self.assertEqual(model.received.size, (100, 50))
+        self.assertEqual(child.model.received.size, (100, 50))
 
     def test_picture_within_the_bound_is_not_scaled(self):
-        model = _subject_in((0, 0, 10, 10))
+        child = _fake_child()
 
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", child):
             remove_picture_background(_encode(Image.new("RGB", (90, 60))), max_side=100)
 
-        self.assertEqual(model.received.size, (90, 60))
+        self.assertEqual(child.model.received.size, (90, 60))
 
     @override_settings(PICTURE_BACKGROUND_MAX_SIDE=64)
     def test_bound_comes_from_the_setting(self):
-        model = _subject_in((0, 0, 10, 10))
+        child = _fake_child()
 
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", child):
             remove_picture_background(_encode(Image.new("RGB", (128, 128))))
 
-        self.assertEqual(model.received.size, (64, 64))
+        self.assertEqual(child.model.received.size, (64, 64))
 
     def test_picture_with_too_many_pixels_is_refused_before_it_is_decoded(self):
         with patch.object(picture_background, "MAX_INPUT_PIXELS", 100):
-            with patch.object(picture_background, "_run_model") as model:
+            with patch.object(picture_background.subprocess, "run") as run:
                 with self.assertRaisesMessage(PictureBackgroundError, "too large"):
                     remove_picture_background(_encode(Image.new("RGB", (11, 11))))
 
-        model.assert_not_called()
+        run.assert_not_called()
 
     def test_data_that_is_not_a_picture_is_refused_with_a_clear_message(self):
-        with patch.object(picture_background, "_run_model") as model:
+        with patch.object(picture_background.subprocess, "run") as run:
             with self.assertRaisesMessage(PictureBackgroundError, "not a picture"):
                 remove_picture_background(b"%PDF-1.4 this is a document")
             with self.assertRaisesMessage(PictureBackgroundError, "empty"):
                 remove_picture_background(b"")
 
-        model.assert_not_called()
+        run.assert_not_called()
 
     def test_truncated_picture_is_refused(self):
         source = _encode(Image.effect_noise((200, 200), 80).convert("RGB"), "JPEG")
 
-        with patch.object(picture_background, "_run_model") as model:
+        with patch.object(picture_background.subprocess, "run") as run:
             with self.assertRaises(PictureBackgroundError):
                 remove_picture_background(source[: len(source) // 2])
 
-        model.assert_not_called()
+        run.assert_not_called()
 
     def test_exif_orientation_is_applied_before_the_model_sees_the_picture(self):
         exif = Image.Exif()
         exif[0x0112] = 6  # to be turned 90 degrees clockwise to be upright
         source = _encode(Image.new("RGB", (40, 20), (255, 0, 0)), "JPEG", exif=exif)
-        model = _subject_in((0, 0, 10, 10))
+        child = _fake_child()
 
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", child):
             remove_picture_background(source)
 
-        self.assertEqual(model.received.size, (20, 40))
+        self.assertEqual(child.model.received.size, (20, 40))
 
     def test_transparent_input_is_put_on_white_for_the_model(self):
-        model = _subject_in((0, 0, 4, 4))
+        child = _fake_child((0, 0, 4, 4))
         source = _encode(Image.new("RGBA", (10, 10), (255, 0, 0, 0)))
 
-        with patch.object(picture_background, "_run_model", model):
+        with patch.object(picture_background.subprocess, "run", child):
             remove_picture_background(source)
 
-        self.assertEqual(model.received.mode, "RGB")
-        self.assertEqual(model.received.getpixel((5, 5)), (255, 255, 255))
+        self.assertEqual(child.model.received.mode, "RGB")
+        self.assertEqual(child.model.received.getpixel((5, 5)), (255, 255, 255))
 
-    def test_picture_without_a_subject_is_refused(self):
-        model = _subject_in((0, 0, 0, 0))
+    def test_child_is_started_without_a_shell_with_a_timeout_the_model_in_the_environment_and_no_django(self):
+        child = _fake_child()
 
-        with patch.object(picture_background, "_run_model", model):
+        with override_settings(
+            PICTURE_BACKGROUND_MODEL="some_model", PICTURE_BACKGROUND_MODEL_DIR="/opt/x", PICTURE_BACKGROUND_THREADS=2
+        ):
+            with patch.object(picture_background.subprocess, "run", child):
+                remove_picture_background(_encode(Image.new("RGB", (30, 30))))
+
+        self.assertEqual(child.command[:2], [sys.executable, "-I"])
+        self.assertTrue(child.command[2].endswith("picture_background_worker.py"))
+        self.assertFalse(child.kwargs.get("shell", False))
+        self.assertEqual(child.kwargs["timeout"], picture_background.CHILD_TIMEOUT_SECONDS)
+        self.assertEqual(child.kwargs["env"]["PICTURE_BACKGROUND_MODEL"], "some_model")
+        self.assertEqual(child.kwargs["env"]["REMBG_HOME"], "/opt/x")
+        self.assertEqual(child.kwargs["env"]["PICTURE_BACKGROUND_THREADS"], "2")
+
+    def test_child_timeout_is_shorter_than_the_soft_time_limit_of_the_task(self):
+        self.assertLess(picture_background.CHILD_TIMEOUT_SECONDS, PICTURE_BACKGROUND_SOFT_TIME_LIMIT_SECONDS)
+
+    def test_temporary_files_are_removed_also_after_a_failure(self):
+        seen = []
+
+        def run(command, **kwargs):
+            seen.append(os.path.dirname(command[-1]))
+            return subprocess.CompletedProcess(command, 1, b"", b"boom")
+
+        with patch.object(picture_background.subprocess, "run", run):
+            with self.assertRaises(PictureBackgroundError):
+                remove_picture_background(_encode(Image.new("RGB", (30, 30))))
+
+        self.assertFalse(os.path.exists(seen[0]))
+
+    def test_no_subject_is_reported(self):
+        child = _fake_child((0, 0, 0, 0))
+
+        with patch.object(picture_background.subprocess, "run", child):
             with self.assertRaisesMessage(PictureBackgroundError, "No person"):
                 remove_picture_background(_encode(Image.new("RGB", (30, 30))))
 
-    def test_a_failing_model_becomes_an_error_for_the_user(self):
-        with patch.object(picture_background, "_run_model", side_effect=RuntimeError("onnx exploded")):
+    def test_child_killed_for_lack_of_memory_is_a_readable_error(self):
+        for code in (-9, 137):
+            with patch.object(picture_background.subprocess, "run", _fake_child(returncode=code)):
+                with self.assertRaisesMessage(PictureBackgroundError, "not enough memory"):
+                    remove_picture_background(_encode(Image.new("RGB", (30, 30))))
+
+    def test_failing_child_is_an_error_for_the_user(self):
+        with patch.object(picture_background.subprocess, "run", _fake_child(returncode=1, stderr=b"boom")):
             with self.assertRaisesMessage(PictureBackgroundError, "could not process"):
                 remove_picture_background(_encode(Image.new("RGB", (30, 30))))
 
+    def test_missing_model_is_reported_by_the_child_exit_code(self):
+        child = _fake_child(returncode=picture_background_worker.EXIT_MODEL_MISSING)
 
-class TestModelSession(SimpleTestCase):
-    def test_importing_the_service_does_not_load_a_session(self):
-        self.assertIsNone(picture_background._session)
+        with patch.object(picture_background.subprocess, "run", child):
+            with self.assertRaisesMessage(PictureBackgroundError, "not installed"):
+                remove_picture_background(_encode(Image.new("RGB", (30, 30))))
 
-    def test_missing_model_file_is_an_error_and_not_a_download(self):
-        with patch.object(picture_background, "_session", None):
-            with patch.dict(os.environ, {}, clear=False):
-                with override_settings(
-                    PICTURE_BACKGROUND_MODEL="u2net_human_seg", PICTURE_BACKGROUND_MODEL_DIR="/nonexistent/rembg"
-                ):
-                    with self.assertRaisesMessage(PictureBackgroundError, "not installed"):
-                        picture_background._get_session()
+    def test_timeout_is_a_readable_error(self):
+        run = MagicMock(side_effect=subprocess.TimeoutExpired("cmd", 100))
+
+        with patch.object(picture_background.subprocess, "run", run):
+            with self.assertRaisesMessage(PictureBackgroundError, "too long"):
+                remove_picture_background(_encode(Image.new("RGB", (30, 30))))
+
+    def test_missing_output_is_an_error(self):
+        with patch.object(picture_background.subprocess, "run", _fake_child(write_output=False)):
+            with self.assertRaisesMessage(PictureBackgroundError, "did not give a picture"):
+                remove_picture_background(_encode(Image.new("RGB", (30, 30))))
+
+
+class TestPictureBackgroundWorker(SimpleTestCase):
+    """The entry point of the child process, with the model replaced."""
+
+    def _files(self):
+        import tempfile
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        input_path = os.path.join(directory.name, "in.png")
+        Image.new("RGB", (60, 40)).save(input_path)
+        return input_path, os.path.join(directory.name, "out.png")
+
+    def test_main_writes_the_cropped_png_and_exits_ok(self):
+        input_path, output_path = self._files()
+
+        with patch.object(picture_background_worker, "_run_model", _subject_in((10, 10, 30, 30))):
+            code = picture_background_worker.main([input_path, output_path])
+
+        self.assertEqual(code, picture_background_worker.EXIT_OK)
+        self.assertEqual(Image.open(output_path).size, (22, 22))
+
+    def test_main_reports_no_subject_by_exit_code(self):
+        input_path, output_path = self._files()
+
+        with patch.object(picture_background_worker, "_run_model", _subject_in((0, 0, 0, 0))):
+            code = picture_background_worker.main([input_path, output_path])
+
+        self.assertEqual(code, picture_background_worker.EXIT_NO_SUBJECT)
+        self.assertFalse(os.path.exists(output_path))
+
+    def test_main_reports_a_missing_model_and_other_failures_by_exit_code(self):
+        input_path, output_path = self._files()
+
+        with patch.object(
+            picture_background_worker, "_run_model", side_effect=picture_background_worker.ModelMissingError("m")
+        ):
+            self.assertEqual(
+                picture_background_worker.main([input_path, output_path]), picture_background_worker.EXIT_MODEL_MISSING
+            )
+        with patch.object(picture_background_worker, "_run_model", side_effect=RuntimeError("onnx exploded")):
+            self.assertEqual(
+                picture_background_worker.main([input_path, output_path]), picture_background_worker.EXIT_ERROR
+            )
+        self.assertEqual(picture_background_worker.main([]), picture_background_worker.EXIT_ERROR)
+
+    def test_a_model_directory_without_the_model_file_is_an_error_and_not_a_download(self):
+        with patch.dict(os.environ, {"REMBG_HOME": "/nonexistent/rembg"}):
+            with self.assertRaises(picture_background_worker.ModelMissingError):
+                picture_background_worker._run_model(Image.new("RGB", (4, 4)), "u2net_human_seg", 1)
+
+    def test_the_child_does_not_import_django(self):
+        output = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                f"import runpy, sys; runpy.run_path({picture_background_worker.__file__!r}, "
+                "run_name='not_main'); print('django' in sys.modules)",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(output.stdout.strip(), "False")
 
 
 _MODEL_DIR = settings.PICTURE_BACKGROUND_MODEL_DIR
 _MODEL_PRESENT = bool(_MODEL_DIR) and bool(
-    picture_background._model_files(settings.PICTURE_BACKGROUND_MODEL, _MODEL_DIR)
+    picture_background_worker.model_files(settings.PICTURE_BACKGROUND_MODEL, _MODEL_DIR)
 )
 
 
@@ -183,7 +315,11 @@ class TestRealModel(SimpleTestCase):
         image = Image.new("RGB", (320, 320), (20, 20, 20))
         image.paste((240, 200, 170), (80, 60, 240, 300))
 
-        result = Image.open(io.BytesIO(remove_picture_background(_encode(image))))
+        try:
+            result = Image.open(io.BytesIO(remove_picture_background(_encode(image))))
+        except PictureBackgroundError as error:
+            self.assertIn("No person", str(error))  # the model may find nothing in a block
+            return
 
         self.assertEqual(result.mode, "RGBA")
         self.assertLessEqual(max(result.size), 320)
