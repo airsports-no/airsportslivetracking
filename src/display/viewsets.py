@@ -113,6 +113,7 @@ from display.serialisers import (
     ApplyQuarantinePenaltySerialiser,
     AssignPlayingCardSerialiser,
     BatchUpdateContestantsSerialiser,
+    FlightRulesCheckSerialiser,
     ClubManagerMembershipCreateSerializer,
     ClubManagerMembershipSerializer,
     ClubSerialiser,
@@ -129,6 +130,7 @@ from display.serialisers import (
     ContestTeamManagementSerialiser,
     ContestTeamNestedSerialiser,
     ContestTeamSerialiser,
+    ContestTeamWithTeamSerialiser,
     EditableRouteLightSerialiser,
     EditableRouteSerialiser,
     ExternalNavigationTaskNestedTeamSerialiser,
@@ -2159,6 +2161,13 @@ class ContestTeamViewSet(ModelViewSet):
     serializer_class = ContestTeamSerialiser
     permission_classes = [permissions.IsAuthenticated & ContestTeamContestPermissions]
 
+    def _nested_list(self) -> bool:
+        """GET list with ?nested=true: every team in full, in one request (the scheduling page)."""
+        return self.action == "list" and self.request.query_params.get("nested", "").lower() in ("1", "true")
+
+    def get_serializer_class(self):
+        return ContestTeamWithTeamSerialiser if self._nested_list() else super().get_serializer_class()
+
     def get_serializer_context(self):
         context = super().get_serializer_context()
         try:
@@ -2166,6 +2175,9 @@ class ContestTeamViewSet(ModelViewSet):
         except Http404:
             # This has to be handled where we retrieve the context
             pass
+        if self.action == "list" and self.request.user.is_authenticated:
+            # is_user_pilot compares with the user's person: look it up once, not for every team
+            context["user_person"] = Person.objects.filter(email=self.request.user.email).first()
         return context
 
     def get_queryset(self):
@@ -2180,7 +2192,12 @@ class ContestTeamViewSet(ModelViewSet):
             contest = contests.get(pk=contest_id)
         except Contest.DoesNotExist:
             raise Http404("Contest does not exist")
-        return ContestTeam.objects.filter(contest=contest)
+        queryset = ContestTeam.objects.filter(contest=contest)
+        if self._nested_list():
+            queryset = queryset.select_related(
+                "team__crew__member1", "team__crew__member2", "team__aeroplane", "team__club"
+            )
+        return queryset
 
 
 class GetScorecardsViewSet(ReadOnlyModelViewSet):
@@ -2394,6 +2411,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         "scorecard": ScorecardNestedSerialiser,
         "create": NavigationTaskEditableRoutReferenceSerialiser,
         "batch_update_contestants": BatchUpdateContestantsSerialiser,
+        "check_flight_rules": FlightRulesCheckSerialiser,
         "quick_add_contestant": QuickAddContestantSerialiser,
         "update_details": NavigationTaskDetailsUpdateSerialiser,
         "flight_order_configuration": FlightOrderConfigurationSerialiser,
@@ -2444,7 +2462,11 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
 
     def get_queryset(self):
         contest_id = self.kwargs.get("contest_pk")
-        return NavigationTask.objects.filter(visible_navigation_tasks_q(self.request.user)).filter(contest_id=contest_id)
+        queryset = NavigationTask.objects.filter(visible_navigation_tasks_q(self.request.user)).filter(contest_id=contest_id)
+        if self.action == "retrieve":
+            # The detail lists every flight with its team and track: load them together instead of one query each
+            queryset = NavigationTaskNestedTeamRouteSerialiser.setup_eager_loading(queryset)
+        return queryset
 
     def update(self, request, *args, **kwargs):
         raise drf_exceptions.PermissionDenied(
@@ -2756,6 +2778,35 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
 
     @action(
         detail=True,
+        methods=["post"],
+        permission_classes=[permissions.IsAuthenticated & NavigationTaskContestPermissions],
+    )
+    def check_flight_rules(self, request, pk=None, **kwargs):
+        """
+        Tests the task's flights as they stand against the rules a scheduling run keeps (start and finish intervals,
+        overtaking, aircraft/tracker/crew switch times). Changes nothing. Used by the scheduling page after a flight was
+        moved by hand; "contestant" limits the answer to the pairs with that flight. Needs change_contest like a run does.
+        """
+        from display.contestant_scheduling.schedule_contestants import check_flight_rules
+
+        navigation_task = self.get_object()
+        serialiser = self.get_serializer(data=request.data)
+        serialiser.is_valid(raise_exception=True)
+        data = serialiser.validated_data
+        conflicts = check_flight_rules(
+            navigation_task,
+            data["minutes_between_contestants_at_start"],
+            data["minutes_between_contestants_at_finish"],
+            data["minutes_for_aircraft_switch"],
+            data["minutes_for_tracker_switch"],
+            data["minutes_for_crew_switch"],
+            data["tracker_lead_time_minutes"],
+            contestant_id=data["contestant"],
+        )
+        return Response({"conflicts": conflicts})
+
+    @action(
+        detail=True,
         methods=["post", "put"],
         permission_classes=[
             permissions.IsAuthenticated
@@ -2999,12 +3050,11 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
     @action(detail=True, methods=["post"])
     def batch_update_contestants(self, request, *args, **kwargs):
         """
-        Applies a wind speed/direction update and/or a uniform time shift to a selection of the
-        navigation task's contestants. Mirrors the classic BatchContestantUpdateView, except that
-        (matching the underlying form's own choice-filtering logic, not the view's stricter and
-        inconsistent post() guard - see BatchContestantUpdateForm's comment referencing GH #29)
-        it only skips contestants whose calculator is *currently* running or about to be
-        dispatched, not merely ones that have ever started.
+        Applies a wind speed/direction update and/or a uniform time shift to a selection of the navigation task's
+        contestants, in one transaction (display.services.batch_contestant_update): a change that is refused leaves every
+        flight as it was and answers 400 with the reason. The finish of a changed flight is worked out again (the tracking
+        window of display.services.tracking_window). Flights that may not be changed (the calculator is running or about to
+        start, or the flight has started, has a track or a score) are skipped and named in "skipped" with the reason.
         """
         navigation_task = self.get_object()
         serialiser = self.get_serializer(data=request.data)
@@ -3015,29 +3065,22 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             if data.get("shift_times") and data.get("time_shift_minutes") is not None
             else None
         )
-        updated = 0
-        # The contest's lock, the one a scheduling run takes before it reads its planning inputs again and writes: a shift is
-        # either seen by that run (and the run asks for confirmation again) or made after it
-        with transaction.atomic():
-            Contest.objects.select_for_update().get(pk=navigation_task.contest_id)
-            contestants = navigation_task.contestant_set.select_related("contestanttrack").filter(
-                pk__in=data["contestant_ids"]
+        from display.services.batch_contestant_update import BatchUpdateRefused, apply_batch_update
+
+        try:
+            outcome = apply_batch_update(
+                navigation_task,
+                data["contestant_ids"],
+                update_wind=bool(data.get("update_wind")),
+                wind_speed=data.get("wind_speed"),
+                wind_direction=data.get("wind_direction"),
+                shift=delta,
+                is_busy=lambda pk: is_calculator_running(pk) or is_dispatch_pending(pk),
             )
-            for contestant in contestants:
-                if is_calculator_running(contestant.pk) or is_dispatch_pending(contestant.pk):
-                    continue
-                if data.get("update_wind"):
-                    contestant.wind_speed = data.get("wind_speed")
-                    contestant.wind_direction = data.get("wind_direction")
-                    contestant.predefined_gate_times = None
-                if delta is not None:
-                    contestant.tracker_start_time += delta
-                    contestant.takeoff_time += delta
-                    contestant.finished_by_time += delta
-                    contestant.predefined_gate_times = None
-                contestant.save()
-                updated += 1
-        return Response({"updated": updated})
+        except BatchUpdateRefused as refusal:
+            # Nothing was changed: the whole batch is one transaction.
+            return Response({"detail": str(refusal), "messages": [str(refusal)]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(outcome)
 
     @action(detail=True, methods=["post"])
     def quick_add_contestant(self, request, *args, **kwargs):

@@ -517,54 +517,132 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         return calculate_ground_speed_combined(bearing, self.air_speed, self.wind_speed, self.wind_direction)
 
-    def get_overlapping_tasks(self, other_tasks_only: bool = False, viewer=None, restrict: bool = False) -> list[dict]:
+    @staticmethod
+    def overlap_candidates(contestants) -> list["Contestant"]:
+        """
+        Every flight that could overlap one of [contestants] (any task, this one too) in one query: its tracking window
+        meets the window of all of them together and it shares an aircraft, a person or a tracker with one of them. Pass
+        the result as ``candidates`` to get_overlapping_tasks of each of them: the answer is the one a query of its own gives,
+        and the number of queries does not depend on how many flights there are.
+        """
+        contestants = list(contestants)
+        if not contestants:
+            return []
+        aircraft_ids, person_ids, trackers = set(), set(), {}
+        for contestant in contestants:
+            if contestant.team.aeroplane_id:
+                aircraft_ids.add(contestant.team.aeroplane_id)
+            crew = contestant.team.crew
+            person_ids.update(person_id for person_id in (crew.member1_id, crew.member2_id) if person_id)
+            ids = [tid for tid in contestant.get_tracker_ids() if tid]
+            trackers.setdefault(contestant.tracking_service, set()).update(ids)
+        who = Q(pk__in=[])
+        if aircraft_ids:
+            who |= Q(team__aeroplane_id__in=aircraft_ids)
+        if person_ids:
+            who |= Q(team__crew__member1_id__in=person_ids) | Q(team__crew__member2_id__in=person_ids)
+        for service, ids in trackers.items():
+            if ids:
+                who |= tracker_identity_q(ids, service)
+        window = Q(
+            tracker_start_time__lte=max(c.finished_by_time for c in contestants),
+            finished_by_time__gte=min(c.tracker_start_time for c in contestants),
+        )
+        return list(
+            Contestant.objects.filter(window & who).select_related(
+                "navigation_task",
+                "navigation_task__contest",
+                "navigation_task__route",
+                "contestanttaskconfiguration",
+                "team__aeroplane",
+                "team__crew__member1",
+                "team__crew__member2",
+            )
+        )
+
+    @staticmethod
+    def visible_task_ids_of(candidates, viewer) -> set:
+        """The tasks of [candidates] that [viewer] may open, in one query (what restrict asks per flight)."""
+        from display.models.navigation_task import NavigationTask
+        from display.services.contest_visibility import visible_navigation_tasks_q
+
+        task_ids = {other.navigation_task_id for other in candidates}
+        if not task_ids:
+            return set()
+        return set(
+            NavigationTask.objects.filter(visible_navigation_tasks_q(viewer), pk__in=task_ids).values_list(
+                "pk", flat=True
+            )
+        )
+
+    def get_overlapping_tasks(
+        self,
+        other_tasks_only: bool = False,
+        viewer=None,
+        restrict: bool = False,
+        candidates=None,
+        visible_task_ids: Optional[set] = None,
+    ) -> list[dict]:
         """
         Other contestants that use the same tracker, aircraft or crew member at an overlapping time, grouped by task.
         With other_tasks_only the flights of this contestant's own task are left out (the scheduler has just separated
-        those by its own rules).
+        those by its own rules). ``candidates`` (see overlap_candidates) saves the query: the flights that could overlap
+        are taken from it instead, and the same rules decide which of them do.
 
         With restrict, every item says whether [viewer] (None or an anonymous user: nobody) may open the other task
-        ("visible"); for one that may not, callers must not name the task, its contest or its times.
+        ("visible"); for one that may not, callers must not name the task, its contest or its times. ``visible_task_ids``
+        (the tasks of all the candidates that the viewer may open, found once, see visible_task_ids_of) saves that query too.
         """
         overlaps = []
-
-        # Prepare filters for a single query
-        time_filter = Q(tracker_start_time__lte=self.finished_by_time, finished_by_time__gte=self.tracker_start_time)
 
         tracker_ids = self.get_tracker_ids()
         # Filter out empty tracker IDs
         tracker_ids = [tid for tid in tracker_ids if tid]
 
-        tracker_q = Q(pk__in=[])
-        if tracker_ids:
-            tracker_q = tracker_identity_q(tracker_ids, self.tracking_service)
-
-        aircraft_q = Q(pk__in=[])
-        if self.team and self.team.aeroplane:
-            aircraft_q = Q(team__aeroplane=self.team.aeroplane)
-
         pilot = self.team.crew.member1
-        pilot_q = Q(pk__in=[])
-        if pilot:
-            pilot_q = Q(team__crew__member1=pilot) | Q(team__crew__member2=pilot)
-
         copilot = self.team.crew.member2
-        copilot_q = Q(pk__in=[])
-        if copilot:
-            copilot_q = Q(team__crew__member1=copilot) | Q(team__crew__member2=copilot)
 
-        combined_q = time_filter & (tracker_q | aircraft_q | pilot_q | copilot_q)
+        if candidates is not None:
+            potential_overlaps = [
+                other
+                for other in candidates
+                if other.pk != self.pk
+                and other.tracker_start_time <= self.finished_by_time
+                and other.finished_by_time >= self.tracker_start_time
+                and not (other_tasks_only and other.navigation_task_id == self.navigation_task_id)
+            ]
+        else:
+            # Prepare filters for a single query
+            time_filter = Q(tracker_start_time__lte=self.finished_by_time, finished_by_time__gte=self.tracker_start_time)
 
-        candidates = Contestant.objects.filter(combined_q).exclude(pk=self.pk)
-        if other_tasks_only:
-            candidates = candidates.exclude(navigation_task=self.navigation_task)
-        potential_overlaps = candidates.select_related(
-            "navigation_task",
-            "navigation_task__contest",
-            "team__aeroplane",
-            "team__crew__member1",
-            "team__crew__member2",
-        )
+            tracker_q = Q(pk__in=[])
+            if tracker_ids:
+                tracker_q = tracker_identity_q(tracker_ids, self.tracking_service)
+
+            aircraft_q = Q(pk__in=[])
+            if self.team and self.team.aeroplane:
+                aircraft_q = Q(team__aeroplane=self.team.aeroplane)
+
+            pilot_q = Q(pk__in=[])
+            if pilot:
+                pilot_q = Q(team__crew__member1=pilot) | Q(team__crew__member2=pilot)
+
+            copilot_q = Q(pk__in=[])
+            if copilot:
+                copilot_q = Q(team__crew__member1=copilot) | Q(team__crew__member2=copilot)
+
+            combined_q = time_filter & (tracker_q | aircraft_q | pilot_q | copilot_q)
+
+            candidates = Contestant.objects.filter(combined_q).exclude(pk=self.pk)
+            if other_tasks_only:
+                candidates = candidates.exclude(navigation_task=self.navigation_task)
+            potential_overlaps = candidates.select_related(
+                "navigation_task",
+                "navigation_task__contest",
+                "team__aeroplane",
+                "team__crew__member1",
+                "team__crew__member2",
+            )
 
         for other in potential_overlaps:
             reasons = set()
@@ -629,18 +707,27 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             from display.models.navigation_task import NavigationTask
             from display.services.contest_visibility import visible_navigation_tasks_q
 
-            allowed = set(
-                NavigationTask.objects.filter(
-                    visible_navigation_tasks_q(viewer), pk__in=list(grouped_overlaps)
-                ).values_list("pk", flat=True)
+            allowed = (
+                visible_task_ids
+                if visible_task_ids is not None
+                else set(
+                    NavigationTask.objects.filter(
+                        visible_navigation_tasks_q(viewer), pk__in=list(grouped_overlaps)
+                    ).values_list("pk", flat=True)
+                )
             )
             for task_pk, item in grouped_overlaps.items():
                 item["visible"] = task_pk in allowed
         return list(grouped_overlaps.values())
 
-    def get_overlap_warnings(self, viewer=None, restrict: bool = False) -> list[str]:
+    def get_overlap_warnings(
+        self, viewer=None, restrict: bool = False, overlaps: Optional[list[dict]] = None
+    ) -> list[str]:
+        """The warnings for the clashes of get_overlapping_tasks (given, when they were worked out already)."""
         warnings = []
-        all_overlaps = self.get_overlapping_tasks(viewer=viewer, restrict=restrict)
+        all_overlaps = (
+            overlaps if overlaps is not None else self.get_overlapping_tasks(viewer=viewer, restrict=restrict)
+        )
         overlaps = [o for o in all_overlaps if o.get("visible", True)]
         hidden = [o for o in all_overlaps if not o.get("visible", True)]
 
@@ -1114,13 +1201,21 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
     @property
     def tracker_id_display(self) -> list[dict]:
         devices = []
+        # Set by the list serializer, which finds the users of all flights in one query
+        known_users = getattr(self, "_known_user_emails", None)
+
+        def has_user(email) -> bool:
+            if known_users is not None:
+                return (email or "").lower() in known_users
+            return get_user_model().objects.filter(email=email).exists()
+
         if self.tracking_device == TRACKING_DEVICE:
             devices.append({"tracker": self.tracker_device_id, "has_user": True})
         if self.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT) and self.team.crew.member1 is not None:
             devices.append(
                 {
                     "tracker": self.team.crew.member1.email,
-                    "has_user": get_user_model().objects.filter(email=self.team.crew.member1.email).exists(),
+                    "has_user": has_user(self.team.crew.member1.email),
                 }
             )
         if (
@@ -1130,7 +1225,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             devices.append(
                 {
                     "tracker": self.team.crew.member2.email,
-                    "has_user": get_user_model().objects.filter(email=self.team.crew.member2.email).exists(),
+                    "has_user": has_user(self.team.crew.member2.email),
                 }
             )
         return devices

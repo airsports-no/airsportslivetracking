@@ -12,12 +12,13 @@ const api = vi.hoisted(() => ({
 
 vi.mock('./api', () => ({
     ScheduleApiError: class extends Error {},
+    ApiAccessError: class extends Error {},
+    checkFlightRules: vi.fn().mockResolvedValue([]),
     fetchContestTeams: vi.fn().mockResolvedValue([]),
     fetchNavigationTask: vi.fn().mockResolvedValue({ name: 'Task', contestant_set: [], time_zone: 'UTC', start_time: '2026-12-20T09:00:00Z', finish_time: '2026-12-20T20:00:00Z' }),
     fetchScheduleCapacityPreview: vi.fn().mockResolvedValue(null),
     scheduleContestants: api.scheduleContestants,
     updateContestant: vi.fn(),
-    fetchTeam: vi.fn(),
     fetchContestant: vi.fn(),
     deleteContestant: vi.fn(),
 }));

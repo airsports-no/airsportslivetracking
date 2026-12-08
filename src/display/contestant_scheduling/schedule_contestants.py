@@ -249,6 +249,8 @@ def _solution_key(definitions: List[TeamDefinition], settings: list) -> str:
             d.pk,
             d.flight_time,
             d.tracker_id,
+            # Every tracker the flight uses, not only the first: a change of tracking mode can add the copilot's
+            sorted(d.tracker_keys()),
             d.tracker_service,
             d.aircraft_registration,
             d.member1,
@@ -499,6 +501,14 @@ def flown_contestant_ids(navigation_task: NavigationTask) -> set:
     return {c.pk for c in scheduling_flights(navigation_task) if has_flown(c)}
 
 
+def _own_tracker_ids(contestant: Contestant) -> List[str]:
+    """Every tracker the flight itself uses (Contestant.get_tracker_ids), or none when it has no usable one."""
+    try:
+        return [tid or "" for tid in contestant.get_tracker_ids()]
+    except AttributeError:  # a co-pilot tracked but no co-pilot in the crew
+        return [_own_tracker_id(contestant)]
+
+
 def _own_tracker_id(contestant: Contestant) -> str:
     """The tracker the flight itself uses (not the team's registration, which may have changed since)."""
     if contestant.tracking_device == TRACKING_DEVICE:
@@ -593,6 +603,7 @@ def _build_flight(
         speed, wind_speed, wind_direction = contest_team.air_speed, navigation_task.wind_speed, navigation_task.wind_direction
         minutes_to_starting_point = navigation_task.minutes_to_starting_point
         tracker_id, tracker_service = contest_team.get_tracker_id(), contest_team.tracking_service
+        tracker_ids = contest_team.get_tracker_ids()
         hint = None
     else:
         replaced = _replacement_values(existing, contest_team, navigation_task)
@@ -602,8 +613,10 @@ def _build_flight(
         minutes_to_starting_point = replaced.get("minutes_to_starting_point", existing.minutes_to_starting_point)
         if "tracking_device" in replaced:
             tracker_id, tracker_service = contest_team.get_tracker_id(), contest_team.tracking_service
+            tracker_ids = contest_team.get_tracker_ids()
         else:
             tracker_id, tracker_service = _own_tracker_id(existing), existing.tracking_service
+            tracker_ids = _own_tracker_ids(existing)
         hint = existing.takeoff_time
     minutes = _flight_minutes(navigation_task, speed, wind_speed, wind_direction, minutes_to_starting_point, cache)
     team = contest_team.team
@@ -611,6 +624,7 @@ def _build_flight(
         pk=contest_team.pk,
         flight_time=minutes,
         tracker_id=tracker_id or "",
+        tracker_ids=[tracker_id or "", *[tid or "" for tid in tracker_ids[1:]]] if tracker_ids else None,
         tracker_service=tracker_service,
         aircraft_registration=team.aeroplane.registration,
         member1=team.crew.member1.pk if team.crew.member1 else None,
@@ -625,11 +639,31 @@ def _build_flight(
 
 
 def _fixed_definition(
-    navigation_task: NavigationTask, contestant: Contestant, cache: dict, resource_only: bool
+    navigation_task: NavigationTask,
+    contestant: Contestant,
+    cache: dict,
+    resource_only: bool,
+    own_landing: bool = False,
 ) -> TeamDefinition:
-    """A flight the run does not move, as a constraint: the flight's own times, speed and tracker."""
+    """
+    A flight the run does not move, as a constraint: the flight's own times, speed and tracker. With own_landing a flight
+    with a valid compiled configuration (a kept declaration, for example in contract navigation, sets its own timing) lasts
+    until its own landing, as _planned_landings has it; the route-derived duration is the fallback.
+    """
     minutes = None
-    if _usable_own_values(contestant) and not contestant.adaptive_start:
+    configuration = getattr(contestant, "contestanttaskconfiguration", None) if own_landing else None
+    # Only a declaration sets its own timing; the landing gate time of an ordinary flight is made from finished_by_time,
+    # which holds the tracking margin and would make the flight look longer than the scheduler plans it
+    if (
+        configuration is not None
+        and configuration.is_valid
+        and configuration.declaration_payload
+        and configuration.compiled_gate_times_payload
+        # An adaptive flight's times are placeholders counted from midnight until it has started
+        and not contestant.adaptive_start
+    ):
+        minutes = max((contestant.landing_time - contestant.takeoff_time).total_seconds() / 60, 1)
+    elif _usable_own_values(contestant) and not contestant.adaptive_start:
         try:
             minutes = _flight_minutes(
                 navigation_task,
@@ -648,6 +682,7 @@ def _fixed_definition(
         pk=-contestant.pk,
         flight_time=minutes,
         tracker_id=_own_tracker_id(contestant),
+        tracker_ids=_own_tracker_ids(contestant),
         tracker_service=contestant.tracking_service,
         aircraft_registration=contestant.team.aeroplane.registration,
         member1=crew.member1.pk if crew.member1 else None,
@@ -658,6 +693,47 @@ def _fixed_definition(
         resource_only=resource_only,
         tracker_window=(contestant.tracker_start_time, contestant.finished_by_time),
     )
+
+
+def check_flight_rules(
+    navigation_task: NavigationTask,
+    minimum_start_interval: int,
+    minimum_finish_interval: int,
+    aircraft_switch_time: int,
+    tracker_switch_time: int,
+    crew_switch_time: int,
+    tracker_lead_time: int,
+    contestant_id: Optional[int] = None,
+) -> List[dict]:
+    """
+    The flights of the task as they stand, tested against the rules a run keeps (the start and finish intervals, the
+    overtaking order, the aircraft, tracker and crew switch times): one entry for every pair that breaks one, with the
+    reason in words. With contestant_id only the pairs with that flight. Nothing is changed. For a flight that was moved by
+    hand: the same rules as the scheduler, not another copy of them.
+    """
+    if LANDING in navigation_task.scorecard.task_type:
+        return []
+    cache = {}
+    definitions = [_fixed_definition(navigation_task, c, cache, resource_only=False, own_landing=True) for c in scheduling_flights(navigation_task)]
+    if len(definitions) < 2:
+        return []
+    solver = Solver(
+        min(d.start_time for d in definitions),
+        definitions,
+        minimum_start_interval=minimum_start_interval,
+        minimum_finish_interval=minimum_finish_interval,
+        aircraft_switch_time=aircraft_switch_time,
+        tracker_start_lead_time=tracker_lead_time + tracking_window.FINISH_MARGIN_MINUTES,
+        tracker_switch_time=tracker_switch_time,
+        crew_switch_time=crew_switch_time,
+        tracker_finish_margin=tracking_window.FINISH_MARGIN_MINUTES,
+    )
+    conflicts = []
+    for a, b, text in solver.frozen_conflicts("{a} and {b}"):
+        pks = [-a, -b]
+        if contestant_id is None or contestant_id in pks:
+            conflicts.append({"contestants": pks, "message": text})
+    return conflicts
 
 
 def _make_plan(
@@ -982,7 +1058,10 @@ def schedule_and_create_contestants_navigation_tasks(
     flights, definitions, deletions, fixed = inputs.flights, inputs.definitions, inputs.deletions, inputs.fixed
 
     solution_key = _solution_key(definitions, solver_settings)
-    cached = None if dry_run else _cached_solution(solution_key)
+    # The stored answer of the identical problem, for a check as well as for the run: a repeated check of an unchanged problem
+    # shows the same plan (the first phase of the search is not deterministic, so a fresh search can give another one). It is
+    # stored only when the search was made, by a check. Changed inputs are another key and are searched.
+    cached = _cached_solution(solution_key)
     if cached is not None:
         # The final take-off times the check found (to the second where a flight kept its own), not slots
         for definition in definitions:

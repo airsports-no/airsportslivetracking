@@ -1,119 +1,207 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
-import { ScheduleApiError, fetchContestTeams, fetchNavigationTask, fetchScheduleCapacityPreview, scheduleContestants, updateContestant, fetchTeam, fetchContestant, deleteContestant } from './api';
+import { ArrowLeft, Download, Printer } from 'lucide-react';
+import {
+    ApiAccessError,
+    FlightRuleSettings,
+    ScheduleApiError,
+    checkFlightRules,
+    deleteContestant,
+    fetchContestTeams,
+    fetchContestant,
+    fetchNavigationTask,
+    fetchScheduleCapacityPreview,
+    scheduleContestants,
+    updateContestant,
+} from './api';
 import SchedulingForm from './SchedulingForm';
-import Timeline from './Timeline';
+import Timeline, { MoveRecord } from './Timeline';
 import ContestantTimetable from './ContestantTimetable';
-import { clearFieldErrors } from './schedulingDefaults';
+import { clearFieldErrors, isLandingTask } from './schedulingDefaults';
 import ScheduleFeedbackPanel, { ScheduleFeedback } from './ScheduleFeedbackPanel';
 import ScheduleConfirmDialog, { PendingRun } from './ScheduleConfirmDialog';
+import UndoToast from './UndoToast';
 import { checkThenRun, confirmRun } from './scheduleRun';
+import { AccessState, FORBIDDEN_TEXT, SIGN_IN_TEXT, accessStateOf, isSignedIn } from './schedulingAccess';
+import { buildStartList, buildCsv, csvFileName, startListHeading } from './startList';
+import { barLabel, moveWarnings } from './timelineModel';
+import { formatInZone, knownZone } from './timeZone';
 import { Loading } from '../route-editor/components/basicComponents';
 import { useToast } from '../competition-map/hooks/useToast';
 import './print.css';
-import { generatePath } from '../../urls';
+import { generatePath, reverse } from '../../urls';
+
+/** What the server's warnings are as text: they can carry links (HTML), the panel shows plain text. */
+const plainText = (html: string): string => html.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'");
+
+interface UndoState {
+    id: number;
+    contestantId: number;
+    message: string;
+    move: MoveRecord;
+}
+
+const readInfoCollapsed = (): boolean => {
+    // localStorage can be null (or throw) when DOM storage is disabled - seen in production from a Chrome Mobile WebView
+    // (Sentry JAVASCRIPT-REACT-Y). The panel collapses itself after a few visits; without storage it stays open.
+    try {
+        return parseInt(localStorage.getItem('scheduling_info_visits') ?? '0', 10) >= 3;
+    } catch {
+        return false;
+    }
+};
+
+const AccessNotice: React.FC<{ state: Exclude<AccessState, 'ok'>; backTo: string }> = ({ state, backTo }) => {
+    let loginUrl = reverse('login');
+    if (loginUrl.includes('url-initialization-failed')) loginUrl = '/accounts/login/';
+    const next = encodeURIComponent(window.location.pathname + window.location.search);
+    return (
+        <div className="container mx-auto p-4" data-theme="aviation">
+            <div className="max-w-xl mx-auto mt-10 card bg-base-100 shadow-xl" data-testid={`access-${state}`}>
+                <div className="card-body">
+                    <h1 className="card-title">{state === 'sign-in' ? 'Sign in to schedule' : 'No permission to schedule'}</h1>
+                    <p>{state === 'sign-in' ? SIGN_IN_TEXT : FORBIDDEN_TEXT}</p>
+                    <div className="card-actions">
+                        {state === 'sign-in' && (
+                            <a className="btn btn-primary" href={`${loginUrl}?next=${next}`}>
+                                Sign in
+                            </a>
+                        )}
+                        <Link to={backTo} className="btn btn-outline">
+                            Back to the task
+                        </Link>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
 
 const ContestantScheduling = () => {
     const { contestId, navigationTaskId } = useParams();
-    const [contestTeams, setContestTeams] = useState([]);
+    // A new task is a new page: its state starts from nothing
+    return <SchedulingPage key={`${contestId}/${navigationTaskId}`} contestId={contestId} navigationTaskId={navigationTaskId} />;
+};
+
+const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }> = ({ contestId, navigationTaskId }) => {
+    const [contestTeams, setContestTeams] = useState<any[]>([]);
     const [navigationTask, setNavigationTask] = useState<any>(null);
     const [loading, setLoading] = useState(true);
+    const [access, setAccess] = useState<AccessState>('ok');
     const [scheduling, setScheduling] = useState(false);
     const [firstTakeoffTime, setFirstTakeoffTime] = useState<any>(null);
     const [capacityPreview, setCapacityPreview] = useState<any>(null);
-    const [isInfoCollapsed, setIsInfoCollapsed] = useState(false);
+    const [capacityQuery, setCapacityQuery] = useState<{ ids: number[]; first?: string } | null>(null);
+    const [isInfoCollapsed, setIsInfoCollapsed] = useState(readInfoCollapsed);
     const [feedback, setFeedback] = useState<ScheduleFeedback | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
+    const [undo, setUndo] = useState<UndoState | null>(null);
     const { showToast, ToastContainer, toasts, removeToast } = useToast();
     // The task this page shows now: an answer that was asked for on another task is not put on this one
     const taskKey = `${contestId}:${navigationTaskId}`;
     const currentTaskKey = useRef(taskKey);
-
-    const loadData = async (silent = false) => {
-        if (!silent) setLoading(true);
-        try {
-            if (contestId && navigationTaskId) {
-                const teams = await fetchContestTeams(Number(contestId));
-                
-                // Fetch full team details for each contest team
-                const teamsWithDetails = await Promise.all(teams.map(async (ct: any) => {
-                    if (ct.team && typeof ct.team === 'number') {
-                        try {
-                            const teamData = await fetchTeam(ct.team);
-                            return { ...ct, team: teamData };
-                        } catch (e) {
-                            console.error(`Failed to fetch team details for team ${ct.team}`, e);
-                            return ct;
-                        }
-                    }
-                    return ct;
-                }));
-
-                const task = await fetchNavigationTask(Number(contestId), Number(navigationTaskId));
-                setContestTeams(teamsWithDetails as any);
-                setNavigationTask(task);
-            }
-        } catch (error: any) {
-            showToast(error.message, 'error');
-        } finally {
-            if (!silent) setLoading(false);
-        }
-    };
-
+    // The page of a task is its own instance (keyed above): once it is gone, an answer that comes late is dropped
     useEffect(() => {
         currentTaskKey.current = taskKey;
-        setFirstTakeoffTime(null);
-        // What belongs to the previous task (a run waiting for confirmation, its result, its field errors) goes
-        setPendingRun(null);
-        setFeedback(null);
-        setFieldErrors({});
-        setScheduling(false);
-        loadData(false);
-    }, [contestId, navigationTaskId]);
+        return () => {
+            currentTaskKey.current = '';
+        };
+    }, [taskKey]);
+
+    const taskRef = useRef<any>(null);
+    const settingsRef = useRef<FlightRuleSettings>({});
+    const undoCounter = useRef(0);
+    // The latest move (or Undo, or run) the warnings are for: the answer of a rules check for an older one is dropped
+    const moveSequence = useRef(0);
 
     useEffect(() => {
-        // localStorage can be null (or throw) when DOM storage is disabled - seen in production
-        // from a Chrome Mobile WebView (Sentry JAVASCRIPT-REACT-Y). This is just a UX nicety to
-        // auto-collapse the info panel after a few visits, so fail silently and leave it expanded.
-        try {
-            const visitCountStr = localStorage.getItem('scheduling_info_visits');
-            let visitCount = visitCountStr ? parseInt(visitCountStr, 10) : 0;
-            visitCount++;
-            localStorage.setItem('scheduling_info_visits', visitCount.toString());
+        taskRef.current = navigationTask;
+    }, [navigationTask]);
 
-            if (visitCount > 3) {
-                setIsInfoCollapsed(true);
-            }
+    // Counts the visits that collapse the information panel after a few
+    useEffect(() => {
+        try {
+            const visits = parseInt(localStorage.getItem('scheduling_info_visits') ?? '0', 10);
+            localStorage.setItem('scheduling_info_visits', String(visits + 1));
         } catch {
-            // Ignore - see comment above.
+            // Without storage the panel simply stays as it is
         }
     }, []);
 
-    const refreshCapacityPreview = useCallback(async (selectedContestTeamIds: number[], firstTakeoffIso?: string | null) => {
+    const applyLoaded = useCallback((teams: any[], task: any) => {
+        const state = accessStateOf({ userHasChangePermission: task?.user_has_change_permission }, { authenticated: isSignedIn() });
+        setAccess(state);
+        setContestTeams(teams);
+        setNavigationTask(task);
+    }, []);
+
+    const refusal = useCallback(
+        (error: any): boolean => {
+            if (error instanceof ApiAccessError && [401, 403, 404].includes(error.status)) {
+                setAccess(accessStateOf({ refusedWithStatus: error.status }, { authenticated: isSignedIn() }));
+                return true;
+            }
+            showToast(error.message, 'error');
+            return false;
+        },
+        [showToast],
+    );
+
+    // The first load: two requests (the contest's teams, with their team in full, and the task), whatever the number of teams
+    useEffect(() => {
+        if (!contestId || !navigationTaskId) return;
+        let active = true;
+        Promise.all([fetchContestTeams(Number(contestId)), fetchNavigationTask(Number(contestId), Number(navigationTaskId))])
+            .then(([teams, task]) => {
+                if (active) applyLoaded(teams, task);
+            })
+            .catch((error) => {
+                if (active) refusal(error);
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, [contestId, navigationTaskId, applyLoaded, refusal]);
+
+    // Reload after a run, without the spinner
+    const reload = useCallback(async () => {
         if (!contestId || !navigationTaskId) return;
         try {
-            const preview = await fetchScheduleCapacityPreview(
-                Number(contestId),
-                Number(navigationTaskId),
-                selectedContestTeamIds,
-                firstTakeoffIso || undefined,
-            );
-            setCapacityPreview(preview);
+            const [teams, task] = await Promise.all([
+                fetchContestTeams(Number(contestId)),
+                fetchNavigationTask(Number(contestId), Number(navigationTaskId)),
+            ]);
+            applyLoaded(teams, task);
         } catch (error: any) {
-            console.error("Failed to fetch capacity preview", error);
+            refusal(error);
         }
-    }, [contestId, navigationTaskId]);
+    }, [contestId, navigationTaskId, applyLoaded, refusal]);
 
+    const handleCapacityChange = useCallback((ids: number[], first?: string) => setCapacityQuery({ ids, first }), []);
+
+    // The capacity of the task for the ticked teams. Until the form has said which are ticked, those that have a flight.
     useEffect(() => {
-        if (!navigationTask || !firstTakeoffTime) return;
-        const selectedContestTeamIds = contestTeams
-            .filter((ct: any) => navigationTask?.contestant_set?.some((c: any) => c.team?.id === ct.team?.id))
-            .map((ct: any) => ct.id);
-        const firstTakeoffIso = firstTakeoffTime instanceof Date ? firstTakeoffTime.toISOString() : undefined;
-        refreshCapacityPreview(selectedContestTeamIds, firstTakeoffIso);
-    }, [navigationTask, contestTeams, firstTakeoffTime]);
+        if (!contestId || !navigationTaskId || !navigationTask || !firstTakeoffTime) return;
+        const ids =
+            capacityQuery?.ids ??
+            contestTeams
+                .filter((ct: any) => navigationTask?.contestant_set?.some((c: any) => c.team?.id === ct.team?.id))
+                .map((ct: any) => ct.id);
+        const first = capacityQuery?.first ?? (firstTakeoffTime instanceof Date ? firstTakeoffTime.toISOString() : undefined);
+        let active = true;
+        fetchScheduleCapacityPreview(Number(contestId), Number(navigationTaskId), ids, first)
+            .then((preview) => {
+                if (active) setCapacityPreview(preview);
+            })
+            .catch((error) => console.error('Failed to fetch capacity preview', error));
+        return () => {
+            active = false;
+        };
+    }, [contestId, navigationTaskId, navigationTask, contestTeams, firstTakeoffTime, capacityQuery]);
 
     // A run is made in two steps: the server works out what it would do (nothing is written), and a run that deletes or moves
     // flights waits for the organiser to confirm that list. The fingerprint of the checked plan is sent with the real run, which
@@ -148,7 +236,8 @@ const ContestantScheduling = () => {
     const showResult = (result: any) => {
         if (result.status === 'success') {
             showToast('Scheduling successful', 'success');
-            loadData(true); // Reload to get new contestants
+            setUndo(null);
+            reload(); // Reload to get new contestants
         }
         // One panel for everything the run has to say, instead of a toast per warning.
         setFeedback({ kind: 'result', notes: result.notes ?? [], warnings: result.warnings ?? [] });
@@ -157,6 +246,7 @@ const ContestantScheduling = () => {
     const handleSchedule = async (formData: any) => {
         const startedOn = taskKey;
         const stillHere = () => currentTaskKey.current === startedOn;
+        moveSequence.current += 1;
         setScheduling(true);
         setFeedback(null);
         setFieldErrors({});
@@ -199,29 +289,62 @@ const ContestantScheduling = () => {
         }
     };
 
-    const handleContestantUpdate = async (contestantId: number, updates: any): Promise<boolean> => {
+    const replaceContestant = (updated: any) =>
+        setNavigationTask((prev: any) => {
+            if (!prev) return prev;
+            return {
+                ...prev,
+                contestant_set: prev.contestant_set.map((c: any) => {
+                    if (c.id !== updated.id) return c;
+                    // Preserve the nested team object if the response only returns an ID
+                    const team = typeof updated.team === 'object' && updated.team !== null ? updated.team : c.team;
+                    return { ...updated, team };
+                }),
+            };
+        });
+
+    /** After a flight was moved by hand: the one toast with Undo, and a warning for what the move breaks (it is never blocked). */
+    const afterMove = async (before: any, updated: any, move: MoveRecord) => {
+        const task = taskRef.current;
+        const zone = knownZone(task?.time_zone);
+        const label = barLabel(before);
+        const sequence = ++moveSequence.current;
+        undoCounter.current += 1;
+        setUndo({
+            id: undoCounter.current,
+            contestantId: before.id,
+            move,
+            message: `Moved ${label} from ${formatInZone(move.from.takeoff_time, zone, 'time')} to ${formatInZone(move.to.takeoff_time, zone, 'time')} (${zone}).`,
+        });
+        const warnings = [
+            ...moveWarnings(before, move.to, task, new Date(), zone),
+            ...(updated.overlap_warnings ?? []).map((text: string) => plainText(text)),
+        ];
+        let rulesChecked = !isLandingTask(task);
+        if (rulesChecked) {
+            try {
+                const { conflicts } = await checkFlightRules(Number(contestId), Number(navigationTaskId), settingsRef.current, before.id);
+                warnings.push(...conflicts.map((conflict) => conflict.message));
+            } catch {
+                rulesChecked = false;
+                warnings.push("The scheduler's rules (intervals, overtaking, switch times) could not be checked just now.");
+            }
+        }
+        if (sequence !== moveSequence.current) return;
+        setFeedback(
+            warnings.length > 0
+                ? { kind: 'move', title: `${label} was moved - please check`, warnings }
+                : null,
+        );
+    };
+
+    const handleContestantUpdate = async (contestantId: number, updates: any, move?: MoveRecord): Promise<boolean> => {
+        const before = taskRef.current?.contestant_set?.find((c: any) => c.id === contestantId);
         try {
             if (contestId && navigationTaskId) {
-                const updatedContestant = await updateContestant(Number(contestId), Number(navigationTaskId), contestantId, updates);
-
-                if (updatedContestant.overlap_warnings && updatedContestant.overlap_warnings.length > 0) {
-                    updatedContestant.overlap_warnings.forEach((msg: string) => showToast(msg, 'warning', 15000, true));
-                }
-
-                setNavigationTask((prev: any) => {
-                    if (!prev) return prev;
-                    const newContestantSet = prev.contestant_set.map((c: any) => {
-                        if (c.id === updatedContestant.id) {
-                            // Preserve the nested team object if the response only returns an ID
-                            const team = (typeof updatedContestant.team === 'object' && updatedContestant.team !== null)
-                                ? updatedContestant.team
-                                : c.team;
-                            return { ...updatedContestant, team };
-                        }
-                        return c;
-                    });
-                    return { ...prev, contestant_set: newContestantSet };
-                });
+                const updated = await updateContestant(Number(contestId), Number(navigationTaskId), contestantId, updates);
+                replaceContestant(updated);
+                if (move && before) afterMove(before, updated, move);
             }
             return true;
         } catch (error: any) {
@@ -229,29 +352,27 @@ const ContestantScheduling = () => {
             // Revert to server data for this contestant only
             if (contestId && navigationTaskId) {
                 try {
-                    const serverContestant = await fetchContestant(Number(contestId), Number(navigationTaskId), contestantId);
-                    setNavigationTask((prev: any) => {
-                        if (!prev) return prev;
-                        const newContestantSet = prev.contestant_set.map((c: any) => {
-                            if (c.id === serverContestant.id) {
-                                // Preserve the nested team object if the response only returns an ID
-                                const team = (typeof serverContestant.team === 'object' && serverContestant.team !== null)
-                                    ? serverContestant.team
-                                    : c.team;
-                                return { ...serverContestant, team };
-                            }
-                            return c;
-                        });
-                        return { ...prev, contestant_set: newContestantSet };
-                    });
+                    replaceContestant(await fetchContestant(Number(contestId), Number(navigationTaskId), contestantId));
                 } catch (fetchError: any) {
-                    console.error("Failed to revert contestant data:", fetchError);
-                    loadData(true); // Fallback to full reload if single fetch fails
+                    console.error('Failed to revert contestant data:', fetchError);
+                    reload(); // Fallback to full reload if single fetch fails
                 }
             }
             return false;
         }
-    }
+    };
+
+    // Puts the flight back by saving its old times: the same save as the drag
+    const handleUndo = async () => {
+        if (!undo) return;
+        const { contestantId, move } = undo;
+        moveSequence.current += 1;
+        setUndo(null);
+        setFeedback(null);
+        if (await handleContestantUpdate(contestantId, move.from)) {
+            showToast('The move was undone', 'success', 4000);
+        }
+    };
 
     const handleContestantDelete = async (contestantId: number) => {
         try {
@@ -261,14 +382,15 @@ const ContestantScheduling = () => {
                     if (!prev) return prev;
                     return {
                         ...prev,
-                        contestant_set: prev.contestant_set.filter((c: any) => c.id !== contestantId)
+                        contestant_set: prev.contestant_set.filter((c: any) => c.id !== contestantId),
                     };
                 });
+                setUndo((current) => (current?.contestantId === contestantId ? null : current));
                 showToast('Contestant deleted', 'success');
             }
         } catch (error: any) {
             showToast(error.message, 'error');
-            loadData(true); // Reload to restore state if delete failed
+            reload(); // Reload to restore state if delete failed
         }
     };
 
@@ -276,21 +398,42 @@ const ContestantScheduling = () => {
         await handleContestantUpdate(contestantId, { schedule_locked: !currentLockState });
     };
 
+    const timeZone = knownZone(navigationTask?.time_zone);
+
+    const handleDownloadCsv = () => {
+        if (!navigationTask) return;
+        const { rows } = buildStartList(navigationTask, timeZone);
+        const blob = new Blob([buildCsv(rows)], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = csvFileName(startListHeading(navigationTask, timeZone, rows));
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    };
+
     if (loading) return <Loading />;
 
-    const timeZone = navigationTask?.time_zone || 'UTC';
-    const formatTime = (date: string) => new Date(date).toLocaleString([], {
-        timeZone,
-        year: 'numeric',
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-    });
+    const backToTask = generatePath('NAVIGATION_TASK_DETAIL', { contestId: contestId!, navigationTaskId: navigationTaskId! });
+    if (access !== 'ok') return <AccessNotice state={access} backTo={backToTask} />;
+
+    const landing = isLandingTask(navigationTask);
+    const formatTime = (date: string) => formatInZone(date, timeZone, 'datetime') || '-';
+    const hasFlights = Boolean(navigationTask?.contestant_set?.length);
 
     return (
         <div className="container mx-auto p-4" data-theme="aviation">
             <ToastContainer toasts={toasts} removeToast={removeToast} />
+            {undo && (
+                <UndoToast
+                    id={undo.id}
+                    message={undo.message}
+                    onUndo={handleUndo}
+                    onDismiss={() => setUndo(null)}
+                />
+            )}
             <ScheduleConfirmDialog
                 pending={pendingRun}
                 timeZone={timeZone}
@@ -298,43 +441,39 @@ const ContestantScheduling = () => {
                 onConfirm={handleConfirmRun}
                 onCancel={() => setPendingRun(null)}
             />
-            <div className="flex justify-between items-center mb-4">
-                <div className="flex items-center gap-4">
-                    <Link
-                        to={generatePath('NAVIGATION_TASK_DETAIL', { contestId: contestId!, navigationTaskId: navigationTaskId! })}
-                        className="btn btn-sm btn-outline gap-2"
-                    >
+            <div id="scheduling-header" className="flex flex-wrap justify-between items-start gap-3 mb-4">
+                <div className="flex flex-wrap items-center gap-3 min-w-0">
+                    <Link to={backToTask} className="btn btn-sm btn-outline gap-2">
                         <ArrowLeft size={16} />
                         Back to navigation task
                     </Link>
-                    <div>
-                        <h1 className="text-3xl font-bold">
-                            <span className="print:hidden">Schedule Contestants: </span>
-                            {navigationTask?.name}
-                        </h1>
-                        <p className="text-sm opacity-70 print:hidden">
+                    <div className="min-w-0">
+                        <h1 className="text-2xl sm:text-3xl font-bold break-words">Schedule Contestants: {navigationTask?.name}</h1>
+                        <p className="text-sm opacity-70">
                             Window: {formatTime(navigationTask?.start_time)} - {formatTime(navigationTask?.finish_time)} ({timeZone})
                         </p>
                     </div>
                 </div>
-                <div className="flex gap-2">
-                    <button onClick={() => window.print()} className="btn btn-primary btn-sm">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 mr-1">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.055 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z" />
-                        </svg>
-                        Print Schedule
+                <div className="flex flex-wrap gap-2">
+                    <button onClick={handleDownloadCsv} className="btn btn-outline btn-sm gap-1" disabled={!hasFlights}>
+                        <Download size={16} />
+                        Download CSV
+                    </button>
+                    <button onClick={() => window.print()} className="btn btn-primary btn-sm gap-1" disabled={!hasFlights}>
+                        <Printer size={16} />
+                        Print start list
                     </button>
                 </div>
             </div>
 
-            <div className="alert alert-info shadow-sm mb-6 text-sm">
+            <div id="scheduling-info" className="alert alert-info shadow-sm mb-6 text-sm">
                 <div className="w-full">
                     <div className="flex items-start gap-2">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" className="stroke-current flex-shrink-0 w-6 h-6"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                         <div className="w-full">
                             <div className="flex justify-between items-center cursor-pointer" onClick={() => setIsInfoCollapsed(!isInfoCollapsed)}>
                                 <h3 className="font-bold">Scheduling flights</h3>
-                                <button className="btn btn-ghost btn-xs btn-circle">
+                                <button className="btn btn-ghost btn-xs btn-circle" aria-label={isInfoCollapsed ? 'Show the instructions' : 'Hide the instructions'}>
                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={`w-4 h-4 transition-transform ${isInfoCollapsed ? 'rotate-180' : ''}`}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 15.75l7.5-7.5 7.5 7.5" />
                                     </svg>
@@ -342,17 +481,20 @@ const ContestantScheduling = () => {
                             </div>
                             {!isInfoCollapsed && (
                                 <ul className="list-disc list-inside space-y-1 mt-2">
+                                    {landing && (
+                                        <li><strong>Landing task:</strong> every flight gets the same take-off time (<strong>Takeoff Time</strong>) and a run is made at once, without a check. The intervals, switch times and tracker lead time do not apply.</li>
+                                    )}
                                     <li>The scheduler manages all flights ending after <strong>Reschedule From</strong>. Flights before this time are untouched.</li>
-                                    <li><strong>Locked Flights (🔒 / 📡):</strong> 
+                                    <li><strong>Locked Flights (🔒 / 📡):</strong>
                                         <ul className="list-disc list-inside ml-4 mt-1">
-                                            <li><strong>Manual Lock (🔒):</strong> Double-click a flight in the timeline to lock/unlock. These are never moved or deleted by the scheduler.</li>
+                                            <li><strong>Manual Lock (🔒):</strong> Select a flight on the timeline and press <strong>Lock / Unlock</strong> (or double-click it, or press Enter). These are never moved or deleted by the scheduler.</li>
                                             <li><strong>Tracking Started (📡):</strong> Flights where the calculator has started, or that have a track or a score, are never moved or deleted by a run. They cannot be moved or removed on the timeline either; use the contestant's own page to delete one.</li>
                                             <li><strong>Declaration (🔒):</strong> On tasks that need a declaration, a flight with a complete declaration locks itself.</li>
                                         </ul>
                                     </li>
                                     <li><strong>Unlocked Flights:</strong> Flights in the scheduling window are re-timed (they keep their own speed, wind and tracker, and their number). If a team is not selected, its unlocked flight is deleted, and so are the extra flights of a selected team. <strong>Run Scheduler</strong> first shows what it would delete, re-time and create, and asks you to confirm before it changes anything.</li>
                                     <li><strong>Flights booked by the pilots:</strong> A flight a pilot booked themselves is kept as it is and counts as a fixed flight, unless you tick "Also reschedule flights pilots booked themselves".</li>
-                                    <li><strong>Manual Adjustment:</strong> After the automatic scheduling process, you can click and drag a contestant along the timeline to change its scheduling manually.</li>
+                                    <li><strong>Manual Adjustment:</strong> After the automatic scheduling process, you can drag a flight along the timeline. It lands on a whole minute; a message offers <strong>Undo</strong>, and a warning says if the move breaks a rule the scheduler keeps (intervals, overtaking, aircraft, crew or tracker switch time), is in the past, or is outside the task's window. The move is never blocked.</li>
                                     <li><strong>Initial Scheduling:</strong> Set <strong>Takeoff Time</strong>, select all teams that will be flying, and press "Run Scheduler". This will populate all contestants.</li>
                                     <li><strong>Updates During Competition:</strong> If changes are needed (e.g. delays or roster changes):
                                         <ul className="list-disc list-inside ml-4 mt-1">
@@ -362,50 +504,58 @@ const ContestantScheduling = () => {
                                             <li>Run scheduler again.</li>
                                         </ul>
                                     </li>
+                                    <li><strong>Printing:</strong> <em>Print start list</em> prints the timetable (contest, task, date and time zone at the top). The timeline is not printed. <em>Download CSV</em> gives the same list for a spreadsheet.</li>
                                 </ul>
                             )}
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <div className="lg:col-span-1">
+                <div id="scheduling-form" className="lg:col-span-1 min-w-0">
                     <div className="card bg-base-100 shadow-xl">
                         <div className="card-body">
                             <h2 className="card-title">Configuration</h2>
-                            <SchedulingForm 
-                                contestTeams={contestTeams} 
+                            <SchedulingForm
+                                contestTeams={contestTeams}
                                 navigationTask={navigationTask}
                                 contestId={contestId ? Number(contestId) : undefined}
                                 capacityPreview={capacityPreview}
                                 firstTakeoffTime={firstTakeoffTime}
                                 setFirstTakeoffTime={setFirstTakeoffTime}
                                 onSubmit={handleSchedule}
-                                onCapacityPreviewChange={refreshCapacityPreview}
+                                onCapacityPreviewChange={handleCapacityChange}
                                 isLoading={scheduling}
                                 fieldErrors={fieldErrors}
-                                onFieldChange={field => setFieldErrors(prev => clearFieldErrors(prev, field))}
+                                onFieldChange={(field) => setFieldErrors((prev) => clearFieldErrors(prev, field))}
+                                onSettingsChange={(settings) => {
+                                    settingsRef.current = settings;
+                                }}
                             />
                             <ScheduleFeedbackPanel feedback={feedback} onDismiss={() => setFeedback(null)} />
                         </div>
                     </div>
                 </div>
-                <div className="lg:col-span-2">
+                <div className="lg:col-span-2 min-w-0">
                     <div id="timeline-container">
-                        <div className="card bg-base-100 shadow-xl h-[700px]">
-                            <div className="card-body flex flex-col h-full">
+                        <div className="card bg-base-100 shadow-xl">
+                            <div className="card-body">
                                 <h2 className="card-title">Timeline</h2>
-                                <p className="text-sm text-gray-500 mb-2">Select a flight, then drag it to move it. Double-click a flight to lock or unlock it (padlock). A flight is also locked when tracking has started and, on tasks that need a declaration, when a complete declaration is saved. Select an unlocked flight and press Delete to remove it; you are asked to confirm. A flight that has started, or has a track or a score, cannot be removed here.</p>
-                                <div className="flex-grow">
-                                    <Timeline 
-                                        navigationTask={navigationTask} 
-                                        firstTakeoffTime={firstTakeoffTime}
-                                        onUpdate={handleContestantUpdate}
-                                        onToggleLock={handleToggleLock}
-                                        onDelete={handleContestantDelete}
-                                    />
-                                </div>
+                                <p className="text-sm text-gray-500 mb-2">
+                                    Select a flight, then drag it to move it: it lands on a whole minute and a message offers Undo. Use Lock / Unlock
+                                    and Delete below, or double-click a flight to lock or unlock it. With the keyboard: Tab to the timeline, arrow keys
+                                    pick a flight, Enter locks or unlocks it, Delete removes it (you are asked to confirm). A flight is also locked when
+                                    tracking has started and, on tasks that need a declaration, when a complete declaration is saved. A flight that has
+                                    started, or has a track or a score, cannot be moved or removed here.
+                                </p>
+                                <Timeline
+                                    navigationTask={navigationTask}
+                                    firstTakeoffTime={firstTakeoffTime}
+                                    onUpdate={handleContestantUpdate}
+                                    onToggleLock={handleToggleLock}
+                                    onDelete={handleContestantDelete}
+                                />
                             </div>
                         </div>
                     </div>
