@@ -113,6 +113,9 @@ COPY --chown=django:django src /src
 COPY --chown=django:django --from=frontend_builder /app/assets_vite /assets_vite
 COPY --chown=django:django --from=frontend_builder /app/airsports_static/dist /marketing_dist
 COPY --chown=django:django react_vite/src/routes.json /react_vite/src/
+# The background removal model (see the model_fetcher stage). Read-only for the worker, which runs as django.
+COPY --from=model_fetcher /rembg /opt/rembg
+RUN test -s /opt/rembg/models/u2net_human_seg/u2net_human_seg.onnx && chmod -R a+rX /opt/rembg
 COPY --chown=django:django --from=frontend_builder /app/src/static/css/output.css /src/static/css
 
 WORKDIR /src

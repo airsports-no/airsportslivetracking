@@ -4,7 +4,7 @@ import os
 from typing import Optional
 
 import redis_lock
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.core.files.base import ContentFile
 from django.db import connections
 from django.core.exceptions import ObjectDoesNotExist
@@ -694,7 +694,8 @@ def remove_person_picture_background_task(person_id: int, job_id: str = "") -> d
 
     def finish(result: dict) -> dict:
         if job_id:
-            cache.set(person_picture_background_cache_key(person_id, job_id), result, timeout=3600)
+            # The durable cache: the default one is cleared whenever the position processor starts
+            caches["durable"].set(person_picture_background_cache_key(person_id, job_id), result, timeout=3600)
         return result
 
     person = Person.objects.filter(pk=person_id).first()

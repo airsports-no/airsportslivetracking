@@ -1,5 +1,40 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { extractPictureFile, waitForPictureBackground } from './api';
+import {
+    extractPictureFile,
+    PictureBackgroundTimeoutError,
+    removePersonPictureBackground,
+    waitForPictureBackground,
+} from './api';
+
+describe('removePersonPictureBackground: checking again after a timeout', () => {
+    const reply = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
+    const noSleep = vi.fn().mockResolvedValue(undefined);
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('starts one job, and checking again waits for the same job without a new POST', async () => {
+        const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+            if (init?.method === 'POST') return reply({ job_id: 'j', status_check_url: '/status?job=j' });
+            return reply({ status: 'pending' });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        let statusUrl: string | null = null;
+
+        await expect(
+            removePersonPictureBackground(1, 2, { onStarted: (url) => (statusUrl = url), sleep: noSleep })
+        ).rejects.toBeInstanceOf(PictureBackgroundTimeoutError);
+        expect(statusUrl).toBe('/status?job=j');
+        const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').length;
+        expect(posts()).toBe(1);
+
+        fetchMock.mockImplementation(async () => reply({ status: 'complete', picture: '/media/p.png' }));
+        await expect(removePersonPictureBackground(1, 2, { resumeStatusUrl: statusUrl, sleep: noSleep })).resolves.toBe(
+            '/media/p.png'
+        );
+        expect(posts()).toBe(1);
+    });
+});
 
 describe('waitForPictureBackground', () => {
     const reply = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
@@ -45,7 +80,7 @@ describe('waitForPictureBackground', () => {
     it('gives up when the job never finishes', async () => {
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply({ status: 'pending' })));
 
-        await expect(waitForPictureBackground('/status?job=1', noSleep)).rejects.toThrow('did not answer in time');
+        await expect(waitForPictureBackground('/status?job=1', noSleep)).rejects.toBeInstanceOf(PictureBackgroundTimeoutError);
     });
 });
 

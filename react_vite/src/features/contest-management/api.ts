@@ -173,6 +173,14 @@ type PictureBackgroundStatus =
     | { status: 'complete'; picture: string }
     | { status: 'error'; message: string };
 
+/** The job did not finish while we waited; it may still be running, so the caller can wait for it again. */
+export class PictureBackgroundTimeoutError extends Error {
+    constructor() {
+        super('The background could not be removed yet: the server has not answered in time. You can check again.');
+        this.name = 'PictureBackgroundTimeoutError';
+    }
+}
+
 /**
  * Asks for the status of the job that removes a background until it is complete (resolves with the url of the new
  * picture) or has failed (throws, with a message the user can read). `sleep` is a parameter so tests do not wait.
@@ -193,25 +201,37 @@ export async function waitForPictureBackground(
         if (status?.status === 'error') throw new Error(status.message);
         await sleep(PICTURE_BACKGROUND_POLL_INTERVAL_MS);
     }
-    throw new Error('The background could not be removed: the server did not answer in time. Try again later.');
+    throw new PictureBackgroundTimeoutError();
 }
 
-/** Starts the removal of the background of the person's picture and resolves with the url of the new picture. */
+/**
+ * Removes the background of the person's picture and resolves with the url of the new picture. Without
+ * `resumeStatusUrl` it starts a job (and tells its status url to `onStarted`); with one it only waits for that job
+ * again, so that checking again after a timeout does not start a second job.
+ */
 export const removePersonPictureBackground = async (
     contestId: number,
     personId: number,
-    sleep?: (milliseconds: number) => Promise<void>
+    options: {
+        resumeStatusUrl?: string | null;
+        onStarted?: (statusUrl: string) => void;
+        sleep?: (milliseconds: number) => Promise<void>;
+    } = {}
 ): Promise<string> => {
-    const url = reverse('contests-remove-person-picture-background', contestId, personId);
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-    });
-    if (!response.ok) {
-        throw new Error(`The background could not be removed: ${await getErrorMessages(response)}`);
+    let statusUrl = options.resumeStatusUrl ?? null;
+    if (!statusUrl) {
+        const url = reverse('contests-remove-person-picture-background', contestId, personId);
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+        });
+        if (!response.ok) {
+            throw new Error(`The background could not be removed: ${await getErrorMessages(response)}`);
+        }
+        statusUrl = (await response.json()).status_check_url as string;
+        options.onStarted?.(statusUrl);
     }
-    const { status_check_url } = await response.json();
-    return waitForPictureBackground(status_check_url, sleep);
+    return waitForPictureBackground(statusUrl, options.sleep);
 };
 
 export const importTeams = async (

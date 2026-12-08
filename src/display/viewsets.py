@@ -13,7 +13,7 @@ import dateutil.parser
 import redis
 import rest_framework.exceptions as drf_exceptions
 from django.contrib.contenttypes.models import ContentType
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from display.services.person_devices import ensure_pending_person_devices
 from display.services.received_positions import last_received_position_time
 from django.core.exceptions import ObjectDoesNotExist
@@ -2038,7 +2038,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         job_id = request.query_params.get("job", "")
         if not job_id or len(job_id) > 64:
             raise drf_exceptions.ValidationError({"job": "The job from the request that started the work is required."})
-        result = cache.get(person_picture_background_cache_key(int(person_pk), job_id)) or {"status": "pending"}
+        result = caches["durable"].get(person_picture_background_cache_key(int(person_pk), job_id)) or {"status": "pending"}
         if result.get("status") == "complete":
             result = {**result, "picture": request.build_absolute_uri(result["picture"])}
         elif result.get("status") == "error":

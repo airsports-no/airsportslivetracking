@@ -5,7 +5,7 @@ import { PersonOption, personOptionFromPerson } from '../../../components/common
 import { copilotForMode, pilotForMode } from '../teamRegistrationFlow';
 import { TeamRegistrationFormValues } from '../schemas/teamRegistrationSchema';
 import ImageUploadField from './ImageUploadField';
-import { removePersonPictureBackground } from '../api';
+import { PictureBackgroundTimeoutError, removePersonPictureBackground } from '../api';
 
 interface PersonSearchOrCreateProps {
     field: 'pilot' | 'copilot';
@@ -44,6 +44,9 @@ const PersonSearchOrCreate: React.FC<PersonSearchOrCreateProps> = ({ field, labe
     // so switching the selection doesn't show a stale override for a different person.
     const [backgroundRemoved, setBackgroundRemoved] = useState<{ personId: number; pictureUrl: string } | null>(null);
     const [removingBackground, setRemovingBackground] = useState(false);
+    // The job that is not finished (we stopped waiting for it): "Check again" waits for it and does not start another
+    const [unfinishedJob, setUnfinishedJob] = useState<{ personId: number; statusUrl: string } | null>(null);
+    const resumableJob = unfinishedJob && unfinishedJob.personId === selectedExistingPerson?.value ? unfinishedJob : null;
     const [backgroundError, setBackgroundError] = useState<string | null>(null);
     const displayedPictureUrl =
         backgroundRemoved && backgroundRemoved.personId === selectedExistingPerson?.value
@@ -61,9 +64,16 @@ const PersonSearchOrCreate: React.FC<PersonSearchOrCreateProps> = ({ field, labe
         setRemovingBackground(true);
         setBackgroundError(null);
         try {
-            const pictureUrl = await removePersonPictureBackground(contestId, selectedExistingPerson.value);
-            setBackgroundRemoved({ personId: selectedExistingPerson.value, pictureUrl });
+            const personId = selectedExistingPerson.value;
+            const pictureUrl = await removePersonPictureBackground(contestId, personId, {
+                resumeStatusUrl: resumableJob?.statusUrl,
+                onStarted: (statusUrl) => setUnfinishedJob({ personId, statusUrl }),
+            });
+            setUnfinishedJob(null);
+            setBackgroundRemoved({ personId, pictureUrl });
         } catch (err) {
+            // After a timeout the job may still be running: keep it for "Check again". Any other failure ends it.
+            if (!(err instanceof PictureBackgroundTimeoutError)) setUnfinishedJob(null);
             setBackgroundError((err as Error).message);
         } finally {
             setRemovingBackground(false);
@@ -110,7 +120,7 @@ const PersonSearchOrCreate: React.FC<PersonSearchOrCreateProps> = ({ field, labe
                                         <span className="loading loading-spinner loading-xs"></span> Working…
                                     </>
                                 ) : (
-                                    'Remove bg'
+                                    resumableJob ? 'Check again' : 'Remove bg'
                                 )}
                             </button>
                         </div>

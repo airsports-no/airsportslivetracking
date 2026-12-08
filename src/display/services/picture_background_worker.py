@@ -29,11 +29,18 @@ class ModelMissingError(Exception):
     pass
 
 
-def model_files(model_name: str, model_dir: str) -> list:
-    folder = os.path.join(os.path.expanduser(model_dir), "models", model_name)
-    if not os.path.isdir(folder):
-        return []
-    return [name for name in os.listdir(folder) if name.endswith(".onnx")]
+def model_path(model_name: str) -> str:
+    """
+    The file rembg 2.0.89 reads the model from: ``<home>/models/<name>/<name>.onnx``, where the home is U2NET_HOME if it
+    is set, else REMBG_HOME, else $XDG_DATA_HOME/rembg, else ~/.rembg (BaseSession.rembg_home and model_dir).
+    """
+    if os.environ.get("U2NET_HOME"):
+        home = os.path.expanduser(os.environ["U2NET_HOME"])
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME")
+        default = os.path.join(xdg, "rembg") if xdg else os.path.join("~", ".rembg")
+        home = os.path.expanduser(os.environ.get("REMBG_HOME", default))
+    return os.path.join(home, "models", model_name, f"{model_name}.onnx")
 
 
 def _run_model(image, model_name: str, threads: int):
@@ -41,9 +48,9 @@ def _run_model(image, model_name: str, threads: int):
     import onnxruntime
     from rembg import new_session, remove
 
-    model_dir = os.environ.get("REMBG_HOME", "")
-    # rembg downloads a model that it does not find. The model is part of the image, so a missing file is an error.
-    if model_dir and not model_files(model_name, model_dir):
+    # rembg downloads a model that it does not find. The model is part of the image, so a missing file is an error,
+    # whatever the directory setting is.
+    if not os.path.isfile(model_path(model_name)):
         raise ModelMissingError(model_name)
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = threads

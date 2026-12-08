@@ -9,10 +9,11 @@ import io
 import os
 import subprocess
 import sys
+from unittest import skipUnless
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
 from PIL import Image
@@ -274,10 +275,41 @@ class TestPictureBackgroundWorker(SimpleTestCase):
             )
         self.assertEqual(picture_background_worker.main([]), picture_background_worker.EXIT_ERROR)
 
+    def _run_real_model_with_environment(self, **environment):
+        base = {
+            key: value for key, value in os.environ.items() if key not in ("REMBG_HOME", "U2NET_HOME", "XDG_DATA_HOME")
+        }
+        with patch.dict(os.environ, {**base, **environment}, clear=True):
+            return picture_background_worker._run_model(Image.new("RGB", (4, 4)), "u2net_human_seg", 1)
+
     def test_a_model_directory_without_the_model_file_is_an_error_and_not_a_download(self):
-        with patch.dict(os.environ, {"REMBG_HOME": "/nonexistent/rembg"}):
+        with self.assertRaises(picture_background_worker.ModelMissingError):
+            self._run_real_model_with_environment(REMBG_HOME="/nonexistent/rembg")
+
+    def test_without_a_directory_setting_a_missing_file_in_the_default_place_is_still_an_error(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as home:
             with self.assertRaises(picture_background_worker.ModelMissingError):
-                picture_background_worker._run_model(Image.new("RGB", (4, 4)), "u2net_human_seg", 1)
+                self._run_real_model_with_environment(HOME=home)
+
+    def test_another_onnx_file_in_the_model_directory_is_not_the_model(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as home:
+            folder = os.path.join(home, "models", "u2net_human_seg")
+            os.makedirs(folder)
+            open(os.path.join(folder, "something_else.onnx"), "wb").close()
+            with self.assertRaises(picture_background_worker.ModelMissingError):
+                self._run_real_model_with_environment(REMBG_HOME=home)
+
+    def test_the_model_path_follows_the_rules_of_rembg(self):
+        with patch.dict(os.environ, {"REMBG_HOME": "/r"}, clear=True):
+            self.assertEqual(picture_background_worker.model_path("m"), "/r/models/m/m.onnx")
+        with patch.dict(os.environ, {"REMBG_HOME": "/r", "U2NET_HOME": "/u"}, clear=True):
+            self.assertEqual(picture_background_worker.model_path("m"), "/u/models/m/m.onnx")
+        with patch.dict(os.environ, {"XDG_DATA_HOME": "/x"}, clear=True):
+            self.assertEqual(picture_background_worker.model_path("m"), "/x/rembg/models/m/m.onnx")
 
     def test_the_child_does_not_import_django(self):
         output = subprocess.run(
@@ -295,25 +327,26 @@ class TestPictureBackgroundWorker(SimpleTestCase):
         self.assertEqual(output.stdout.strip(), "False")
 
 
-_MODEL_DIR = settings.PICTURE_BACKGROUND_MODEL_DIR
-_MODEL_PRESENT = bool(_MODEL_DIR) and bool(
-    picture_background_worker.model_files(settings.PICTURE_BACKGROUND_MODEL, _MODEL_DIR)
+@skipUnless(
+    settings.PICTURE_BACKGROUND_MODEL_DIR,
+    "PICTURE_BACKGROUND_MODEL_DIR is not set: this is not the Docker image, which carries the model.",
 )
+class TestImageCarriesTheModel(SimpleTestCase):
+    """Where the directory of the model is set (the Docker image sets it) the model file has to be there."""
 
+    def _environment(self):
+        base = {k: v for k, v in os.environ.items() if k not in ("REMBG_HOME", "U2NET_HOME", "XDG_DATA_HOME")}
+        return patch.dict(os.environ, {**base, "REMBG_HOME": settings.PICTURE_BACKGROUND_MODEL_DIR}, clear=True)
 
-class TestRealModel(SimpleTestCase):
-    @classmethod
-    def setUpClass(cls):
-        if not _MODEL_PRESENT:
-            from unittest import SkipTest
+    def test_the_model_file_is_in_the_model_directory(self):
+        with self._environment():
+            path = picture_background_worker.model_path(settings.PICTURE_BACKGROUND_MODEL)
+        self.assertTrue(os.path.isfile(path) and os.path.getsize(path) > 0, f"The model file {path} is missing.")
 
-            raise SkipTest("The background removal model file is not installed.")
-        super().setUpClass()
-
-    def test_real_model_makes_the_background_transparent(self):
-        # A skin-coloured block on a dark background: not a real person, so only that the pipeline runs end to end is checked
-        image = Image.new("RGB", (320, 320), (20, 20, 20))
-        image.paste((240, 200, 170), (80, 60, 240, 300))
+    def test_one_real_removal_runs_through_the_child(self):
+        # A skin-coloured block on a dark background is not a real person, so only that the whole chain runs is checked
+        image = Image.new("RGB", (160, 160), (20, 20, 20))
+        image.paste((240, 200, 170), (40, 30, 120, 150))
 
         try:
             result = Image.open(io.BytesIO(remove_picture_background(_encode(image))))
@@ -322,7 +355,7 @@ class TestRealModel(SimpleTestCase):
             return
 
         self.assertEqual(result.mode, "RGBA")
-        self.assertLessEqual(max(result.size), 320)
+        self.assertLessEqual(max(result.size), 160)
 
 
 class TestRemovePersonPictureBackgroundTask(TestCase):
@@ -336,8 +369,8 @@ class TestRemovePersonPictureBackgroundTask(TestCase):
         )
         self.job = "job-for-task-tests"
         self.key = person_picture_background_cache_key(self.person.pk, self.job)
-        cache.delete(self.key)
-        self.addCleanup(cache.delete, self.key)
+        caches["durable"].delete(self.key)
+        self.addCleanup(caches["durable"].delete, self.key)
 
     def test_success_replaces_the_picture_and_records_the_outcome(self):
         with patch(
@@ -352,7 +385,7 @@ class TestRemovePersonPictureBackgroundTask(TestCase):
         self.assertTrue(self.person.picture.name.endswith(".png"))
         self.assertEqual(self.person.picture.read(), b"png-bytes")
         self.assertEqual(result, {"status": "complete", "picture": self.person.picture.url})
-        self.assertEqual(cache.get(self.key), result)
+        self.assertEqual(caches["durable"].get(self.key), result)
 
     def test_success_changes_nothing_but_the_picture(self):
         Person.objects.filter(pk=self.person.pk).update(last_name="Changed meanwhile")
@@ -373,7 +406,7 @@ class TestRemovePersonPictureBackgroundTask(TestCase):
         service.assert_not_called()
         self.assertEqual(result["status"], "error")
         self.assertIn("does not exist", result["message"])
-        self.assertEqual(cache.get(person_picture_background_cache_key(pk, self.job)), result)
+        self.assertEqual(caches["durable"].get(person_picture_background_cache_key(pk, self.job)), result)
 
     def test_person_without_a_picture_is_reported(self):
         Person.objects.filter(pk=self.person.pk).update(picture=None)
@@ -409,7 +442,7 @@ class TestRemovePersonPictureBackgroundTask(TestCase):
         self.assertEqual(
             result, {"status": "error", "message": "No person or other subject could be found in the picture."}
         )
-        self.assertEqual(cache.get(self.key), result)
+        self.assertEqual(caches["durable"].get(self.key), result)
         self.person.refresh_from_db()
         self.assertEqual(self.person.picture.name, name_before)
 
@@ -433,9 +466,16 @@ class TestRemovePersonPictureBackgroundTask(TestCase):
         self.assertGreater(remove_person_picture_background_task.time_limit, 120)
         self.assertNotIn(remove_person_picture_background_task.name, settings.CELERY_TASK_ROUTES)
 
+    def test_the_outcome_is_in_the_durable_cache_and_not_in_the_default_one(self):
+        with patch("display.services.picture_background.remove_picture_background", return_value=b"png-bytes"):
+            result = remove_person_picture_background_task(self.person.pk, self.job)
+
+        self.assertEqual(caches["durable"].get(self.key), result)
+        self.assertIsNone(cache.get(self.key), "the default cache is cleared whenever the position processor starts")
+
     def test_no_result_is_stored_without_a_job(self):
         with patch("display.services.picture_background.remove_picture_background", return_value=b"png-bytes"):
             result = remove_person_picture_background_task(self.person.pk)
 
         self.assertEqual(result["status"], "complete")
-        self.assertIsNone(cache.get(self.key))
+        self.assertIsNone(caches["durable"].get(self.key))

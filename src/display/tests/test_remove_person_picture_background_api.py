@@ -11,7 +11,7 @@ import datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
+from django.core.cache import caches
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework import status
@@ -109,10 +109,10 @@ class TestRemovePersonPictureBackgroundStatusApi(TestCase):
         self.person = Person.objects.create(first_name="Has", last_name="Picture", email="bg-status@example.com")
         self.job = "abc123"
         self.url = f"/api/v1/contests/{self.contest.pk}/remove-person-picture-background/{self.person.pk}/status/"
-        cache.delete(person_picture_background_cache_key(self.person.pk, self.job))
+        caches["durable"].delete(person_picture_background_cache_key(self.person.pk, self.job))
 
     def tearDown(self):
-        cache.delete(person_picture_background_cache_key(self.person.pk, self.job))
+        caches["durable"].delete(person_picture_background_cache_key(self.person.pk, self.job))
 
     def test_pending_until_the_worker_has_stored_a_result(self):
         response = self.client.get(self.url, {"job": self.job})
@@ -121,7 +121,7 @@ class TestRemovePersonPictureBackgroundStatusApi(TestCase):
         self.assertEqual(response.json(), {"status": "pending"})
 
     def test_complete_gives_the_absolute_url_of_the_new_picture(self):
-        cache.set(
+        caches["durable"].set(
             person_picture_background_cache_key(self.person.pk, self.job),
             {"status": "complete", "picture": "/media/nobg_a.png"},
         )
@@ -131,7 +131,7 @@ class TestRemovePersonPictureBackgroundStatusApi(TestCase):
         self.assertEqual(response.json(), {"status": "complete", "picture": "http://testserver/media/nobg_a.png"})
 
     def test_error_message_is_readable(self):
-        cache.set(
+        caches["durable"].set(
             person_picture_background_cache_key(self.person.pk, self.job),
             {"status": "error", "message": "The file is not a picture that can be read."},
         )
@@ -147,7 +147,7 @@ class TestRemovePersonPictureBackgroundStatusApi(TestCase):
         )
 
     def test_a_result_of_another_person_is_not_shown(self):
-        cache.set(
+        caches["durable"].set(
             person_picture_background_cache_key(self.person.pk + 1, self.job),
             {"status": "complete", "picture": "/media/other.png"},
         )
@@ -155,7 +155,7 @@ class TestRemovePersonPictureBackgroundStatusApi(TestCase):
         response = self.client.get(self.url, {"job": self.job})
 
         self.assertEqual(response.json(), {"status": "pending"})
-        cache.delete(person_picture_background_cache_key(self.person.pk + 1, self.job))
+        caches["durable"].delete(person_picture_background_cache_key(self.person.pk + 1, self.job))
 
     def test_job_is_required(self):
         response = self.client.get(self.url)
