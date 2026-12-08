@@ -164,17 +164,74 @@ export const removeTeamFromContest = async (contestId: number, contestTeamId: nu
     }
 };
 
-export const removePersonPictureBackground = async (contestId: number, personId: number): Promise<string> => {
-    const url = reverse('contests-remove-person-picture-background', contestId, personId);
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-    });
-    if (!response.ok) {
-        throw new Error(`Failed to remove background: ${await getErrorMessages(response)}`);
+const PICTURE_BACKGROUND_POLL_INTERVAL_MS = 2000;
+// The server works on one picture in some seconds; a minute or two without an answer means the worker is not there.
+const PICTURE_BACKGROUND_MAX_POLLS = 90;
+
+type PictureBackgroundStatus =
+    | { status: 'pending' }
+    | { status: 'complete'; picture: string }
+    | { status: 'error'; message: string };
+
+/** The job did not finish while we waited; it may still be running, so the caller can wait for it again. */
+export class PictureBackgroundTimeoutError extends Error {
+    constructor() {
+        super('The background could not be removed yet: the server has not answered in time. You can check again.');
+        this.name = 'PictureBackgroundTimeoutError';
     }
-    const data = await response.json();
-    return data.picture as string;
+}
+
+/**
+ * Asks for the status of the job that removes a background until it is complete (resolves with the url of the new
+ * picture) or has failed (throws, with a message the user can read). `sleep` is a parameter so tests do not wait.
+ */
+export async function waitForPictureBackground(
+    statusCheckUrl: string,
+    sleep: (milliseconds: number) => Promise<void> = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+): Promise<string> {
+    for (let attempt = 0; attempt < PICTURE_BACKGROUND_MAX_POLLS; attempt++) {
+        let status: PictureBackgroundStatus | null = null;
+        try {
+            const response = await fetch(statusCheckUrl, { headers: { Accept: 'application/json' } });
+            if (response.ok) status = await response.json();
+        } catch {
+            // A failed request is tried again
+        }
+        if (status?.status === 'complete') return status.picture;
+        if (status?.status === 'error') throw new Error(status.message);
+        await sleep(PICTURE_BACKGROUND_POLL_INTERVAL_MS);
+    }
+    throw new PictureBackgroundTimeoutError();
+}
+
+/**
+ * Removes the background of the person's picture and resolves with the url of the new picture. Without
+ * `resumeStatusUrl` it starts a job (and tells its status url to `onStarted`); with one it only waits for that job
+ * again, so that checking again after a timeout does not start a second job.
+ */
+export const removePersonPictureBackground = async (
+    contestId: number,
+    personId: number,
+    options: {
+        resumeStatusUrl?: string | null;
+        onStarted?: (statusUrl: string) => void;
+        sleep?: (milliseconds: number) => Promise<void>;
+    } = {}
+): Promise<string> => {
+    let statusUrl = options.resumeStatusUrl ?? null;
+    if (!statusUrl) {
+        const url = reverse('contests-remove-person-picture-background', contestId, personId);
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+        });
+        if (!response.ok) {
+            throw new Error(`The background could not be removed: ${await getErrorMessages(response)}`);
+        }
+        statusUrl = (await response.json()).status_check_url as string;
+        options.onStarted?.(statusUrl);
+    }
+    return waitForPictureBackground(statusUrl, options.sleep);
 };
 
 export const importTeams = async (

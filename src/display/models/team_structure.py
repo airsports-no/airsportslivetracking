@@ -2,9 +2,7 @@ import logging
 import typing
 from typing import Optional
 
-import requests
 from django.core.exceptions import ValidationError
-from django.core.files.base import ContentFile
 from django.db import models
 from django.db.models import QuerySet
 from django.utils.html import format_html
@@ -12,7 +10,6 @@ from django_countries.fields import CountryField
 from phonenumber_field.modelfields import PhoneNumberField
 from phonenumbers import PhoneNumber
 
-from live_tracking_map import settings
 
 if typing.TYPE_CHECKING:
     from display.models import MyUser
@@ -130,23 +127,6 @@ class Person(models.Model):
         if possible_person is None or possible_person.count() == 0:
             return Person.objects.create(phone=phone, email=email, first_name=first_name, last_name=last_name)
         return possible_person.first()
-
-    def remove_profile_picture_background(self):
-        """
-        Uses the remove.bg service to automatically remove the background from the uploaded profile image.
-
-        Note that we are using a free account which is limited to 50 calls per month.
-        """
-        response = requests.post(
-            "https://api.remove.bg/v1.0/removebg",
-            data={"image_url": self.picture.url, "size": "auto", "crop": "true"},
-            headers={"X-Api-Key": settings.REMOVE_BG_KEY},
-        )
-        if response.status_code == requests.codes.ok:
-            self.picture.save("nobg_" + self.picture.name, ContentFile(response.content))
-            return None
-        logger.error("Error: %s %s", response.status_code, response.text)
-        return response.text
 
     def validate(self):
         if Person.objects.filter(email=self.email).exclude(pk=self.pk).exists():
