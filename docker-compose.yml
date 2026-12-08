@@ -21,7 +21,6 @@ services:
       - MBTILES_PUBLISH_ROOT=/maptiles/user_uploaded_maps
       - MBTILES_RELOAD_METHOD=local
       - MBTILES_RELOAD_LOCAL_URL=http://mbtiles:8000/services/
-      - REMOVE_BG_KEY
       - GOOGLE_APPLICATION_CREDENTIALS=/secret/application_default_credentials.json
       - GOOGLE_CLOUD_PROJECT=airsports-613ce
       - DISABLE_FIREBASE

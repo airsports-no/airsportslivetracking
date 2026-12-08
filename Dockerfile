@@ -57,10 +57,22 @@ COPY requirements.txt /
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip wheel --wheel-dir /wheels cython shapely -r /requirements.txt
 
+# Stage 2b: Fetch the model that removes the background of profile pictures (u2net_human_seg, Apache-2.0, from the U-2-Net
+# project). It is part of the image so that no pod depends on GitHub while running. The build fails if the file is not
+# the one with this SHA-256. rembg looks for it in <PICTURE_BACKGROUND_MODEL_DIR>/models/<model name>/<model name>.onnx.
+FROM python:3.13-slim-bookworm AS model_fetcher
+ARG PICTURE_BACKGROUND_MODEL_URL=https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net_human_seg.onnx
+ARG PICTURE_BACKGROUND_MODEL_SHA256=01eb6a29a5c4d8edb30b56adad9bb3a2a0535338e480724a213e0acfd2d1c73c
+RUN mkdir -p /rembg/models/u2net_human_seg \
+    && python -c "import urllib.request, sys; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" \
+        "$PICTURE_BACKGROUND_MODEL_URL" /rembg/models/u2net_human_seg/u2net_human_seg.onnx \
+    && echo "$PICTURE_BACKGROUND_MODEL_SHA256  /rembg/models/u2net_human_seg/u2net_human_seg.onnx" | sha256sum -c -
+
 # Stage 3: Setup runtime environment
 FROM python:3.13-slim-bookworm AS tracker_base
 ENV PYTHONUNBUFFERED=1 \
     MPLCONFIGDIR=/tmp/matplotlib \
+    PICTURE_BACKGROUND_MODEL_DIR=/opt/rembg \
     LC_ALL=C.UTF-8 \
     LANG=C.UTF-8
 

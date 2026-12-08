@@ -105,7 +105,13 @@ const PersonSearchOrCreate: React.FC<PersonSearchOrCreateProps> = ({ field, labe
                                 onClick={handleRemoveBackground}
                                 title="Remove the background from this photo"
                             >
-                                {removingBackground ? <span className="loading loading-spinner loading-xs"></span> : 'Remove bg'}
+                                {removingBackground ? (
+                                    <>
+                                        <span className="loading loading-spinner loading-xs"></span> Working…
+                                    </>
+                                ) : (
+                                    'Remove bg'
+                                )}
                             </button>
                         </div>
                     )}

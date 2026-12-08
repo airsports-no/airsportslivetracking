@@ -174,7 +174,13 @@ GATE_CIMA_TASK_VISIBILITY = os.environ.get("GATE_CIMA_TASK_VISIBILITY", "false")
 
 MEDIA_LOCATION = os.environ.get("MEDIA_LOCATION", "")
 
-REMOVE_BG_KEY = os.environ.get("REMOVE_BG_KEY", "")
+# Removal of the background of profile pictures, on our own server in the Celery worker (display.services.picture_background).
+# The model file is part of the Docker image (see the Dockerfile) and is never downloaded while running.
+PICTURE_BACKGROUND_MODEL = os.environ.get("PICTURE_BACKGROUND_MODEL", "u2net_human_seg")
+# The directory the model is under (rembg calls it REMBG_HOME; the models are in <directory>/models/<model name>/). Empty: rembg's own default.
+PICTURE_BACKGROUND_MODEL_DIR = os.environ.get("PICTURE_BACKGROUND_MODEL_DIR", "")
+# The longest side, in pixels, of the picture that is given to the model. Larger pictures are scaled down first.
+PICTURE_BACKGROUND_MAX_SIDE = int(os.environ.get("PICTURE_BACKGROUND_MAX_SIDE", 1600))
 
 SLACK_DEVELOPMENT_WEBHOOK = os.environ.get("SLACK_DEVELOPMENT_WEBHOOK", "")
 SLACK_COMPETITIONS_WEBHOOK = os.environ.get("SLACK_COMPETITIONS_WEBHOOK", "")

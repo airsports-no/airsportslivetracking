@@ -665,3 +665,63 @@ def generate_flight_summary(summary_pk: int):
         FlightSummary.objects.filter(pk=summary_pk).update(
             status=FlightSummary.STATUS_FAILED, error="The summary could not be written."
         )
+
+
+def person_picture_background_cache_key(person_id: int, job_id: str) -> str:
+    return f"person_picture_background_{person_id}_{job_id}"
+
+
+# A hung inference must not block the only worker process for ever (the soft limit ends the task with an error that the
+# user can read, the hard limit kills it if it does not stop by itself).
+PICTURE_BACKGROUND_SOFT_TIME_LIMIT_SECONDS = 120
+PICTURE_BACKGROUND_TIME_LIMIT_SECONDS = 150
+
+
+@app.task(
+    soft_time_limit=PICTURE_BACKGROUND_SOFT_TIME_LIMIT_SECONDS, time_limit=PICTURE_BACKGROUND_TIME_LIMIT_SECONDS
+)
+def remove_person_picture_background_task(person_id: int, job_id: str = "") -> dict:
+    """
+    Removes the background from the profile picture of the person and replaces the picture with the result (the old
+    file stays where it is). The outcome, ``{"status": "complete", "picture": url}`` or ``{"status": "error", "message":
+    ...}``, is also stored for the status endpoint (ContestViewSet.remove_person_picture_background_status) to give to
+    the page that is waiting for it.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from display.models import Person
+    from display.services.picture_background import PictureBackgroundError, remove_picture_background
+
+    def finish(result: dict) -> dict:
+        if job_id:
+            cache.set(person_picture_background_cache_key(person_id, job_id), result, timeout=3600)
+        return result
+
+    person = Person.objects.filter(pk=person_id).first()
+    if person is None:
+        return finish({"status": "error", "message": "The person does not exist any more."})
+    if not person.picture:
+        return finish({"status": "error", "message": "The person has no profile picture."})
+    try:
+        with person.picture.open("rb") as picture_file:
+            data = picture_file.read()
+        png = remove_picture_background(data)
+    except PictureBackgroundError as error:
+        logger.warning("Background removal for person %s failed: %s", person_id, error)
+        return finish({"status": "error", "message": str(error)})
+    except SoftTimeLimitExceeded:
+        logger.error("Background removal for person %s took too long", person_id)
+        return finish({"status": "error", "message": "It took too long. Try a smaller picture."})
+    except (OSError, ValueError):
+        logger.exception("Could not read the picture of person %s", person_id)
+        return finish({"status": "error", "message": "The picture file could not be read."})
+    try:
+        stem = os.path.splitext(os.path.basename(person.picture.name))[0]
+        person.picture.save(f"nobg_{stem}.png", ContentFile(png), save=False)
+        person.save(update_fields=["picture"])
+    except SoftTimeLimitExceeded:
+        return finish({"status": "error", "message": "It took too long. Try a smaller picture."})
+    except Exception:
+        logger.exception("Could not save the picture of person %s", person_id)
+        return finish({"status": "error", "message": "The new picture could not be saved."})
+    return finish({"status": "complete", "picture": person.picture.url})

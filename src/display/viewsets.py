@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import math
+import uuid
 from collections import OrderedDict
 from urllib import parse
 
@@ -275,8 +276,10 @@ from display.tasks import (
     generate_task_images_async,
     prepared_pdf_cache_key,
     import_gpx_track,
+    person_picture_background_cache_key,
     recalculate_existing_positions,
     recalculate_live_data_for_contestant,
+    remove_person_picture_background_task,
 )
 from display.utilities.calculator_running_utilities import is_calculator_running, is_dispatch_pending
 from display.utilities.calculator_termination_utilities import cancel_termination_request
@@ -1992,22 +1995,55 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
     )
     def remove_person_picture_background(self, request, person_pk=None, *args, **kwargs):
         """
-        Calls the external remove.bg service to strip the background from a person's profile
-        picture - ported from the classic clear_profile_image_background view (deleted as
-        seemingly-orphaned in the RegisterTeamWizard->SPA migration, before this admin team
-        registration flow grew its own picture upload and needed it back). Gated by
-        change_contest on *this* contest, same as the classic view, since Person has no
-        contest of its own to check permissions against - being able to manage a contest is what
-        lets you clean up any pilot's photo for use in that contest's flight documents.
+        Strips the background from a person's profile picture with our own model in the Celery
+        worker (display.services.picture_background) - ported from the classic
+        clear_profile_image_background view (deleted as seemingly-orphaned in the
+        RegisterTeamWizard->SPA migration, before this admin team registration flow grew its own
+        picture upload and needed it back). Gated by change_contest on *this* contest, same as
+        the classic view, since Person has no contest of its own to check permissions against -
+        being able to manage a contest is what lets you clean up any pilot's photo for use in
+        that contest's flight documents.
+
+        Answers at once with 202 and ``status_check_url``; poll that (see
+        remove_person_picture_background_status) for the result.
         """
         self.get_object()  # Enforces ContestModificationPermissions on this contest.
         person = get_object_or_404(Person, pk=person_pk)
         if not person.picture:
             raise drf_exceptions.ValidationError("This person has no profile picture to process")
-        error = person.remove_profile_picture_background()
-        if error is not None:
-            raise drf_exceptions.ValidationError(f"Background removal failed: {error}")
-        return Response({"picture": request.build_absolute_uri(person.picture.url)})
+        job_id = uuid.uuid4().hex
+        remove_person_picture_background_task.delay(person.pk, job_id)
+        status_url = reverse(
+            "contests-remove-person-picture-background-status",
+            kwargs={"pk": self.kwargs["pk"], "person_pk": person.pk},
+        )
+        return Response(
+            {"job_id": job_id, "status_check_url": f"{status_url}?job={job_id}"},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @action(
+        detail=True,
+        methods=["GET"],
+        url_path=r"remove-person-picture-background/(?P<person_pk>\d+)/status",
+        permission_classes=[permissions.IsAuthenticated & ContestModificationPermissions],
+    )
+    def remove_person_picture_background_status(self, request, person_pk=None, *args, **kwargs):
+        """
+        Where the ``?job=`` that remove_person_picture_background started stands: ``pending``, or
+        ``complete`` with the ``picture`` url, or ``error`` with a ``message`` for the user (the
+        same contract as prepared_pdf_status).
+        """
+        self.get_object()  # Enforces ContestModificationPermissions on this contest.
+        job_id = request.query_params.get("job", "")
+        if not job_id or len(job_id) > 64:
+            raise drf_exceptions.ValidationError({"job": "The job from the request that started the work is required."})
+        result = cache.get(person_picture_background_cache_key(int(person_pk), job_id)) or {"status": "pending"}
+        if result.get("status") == "complete":
+            result = {**result, "picture": request.build_absolute_uri(result["picture"])}
+        elif result.get("status") == "error":
+            result = {**result, "message": f"The background could not be removed: {result.get('message', '')}"}
+        return Response(result)
 
     @action(
         detail=True,

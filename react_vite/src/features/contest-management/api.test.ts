@@ -1,5 +1,53 @@
-import { describe, expect, it } from 'vitest';
-import { extractPictureFile } from './api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { extractPictureFile, waitForPictureBackground } from './api';
+
+describe('waitForPictureBackground', () => {
+    const reply = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
+    const noSleep = vi.fn().mockResolvedValue(undefined);
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        noSleep.mockClear();
+    });
+
+    it('keeps asking while the job is pending and returns the new picture', async () => {
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(reply({ status: 'pending' }))
+            .mockResolvedValueOnce(reply({ status: 'complete', picture: '/media/nobg_a.png' }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(waitForPictureBackground('/status?job=1', noSleep)).resolves.toBe('/media/nobg_a.png');
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(noSleep).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws the message the server gives when the job failed', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(reply({ status: 'error', message: 'The background could not be removed: no subject' }))
+        );
+
+        await expect(waitForPictureBackground('/status?job=1', noSleep)).rejects.toThrow('no subject');
+    });
+
+    it('tries again after a failed request', async () => {
+        const fetchMock = vi
+            .fn()
+            .mockRejectedValueOnce(new Error('network'))
+            .mockResolvedValueOnce(reply({}, false))
+            .mockResolvedValueOnce(reply({ status: 'complete', picture: '/p.png' }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(waitForPictureBackground('/status?job=1', noSleep)).resolves.toBe('/p.png');
+    });
+
+    it('gives up when the job never finishes', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply({ status: 'pending' })));
+
+        await expect(waitForPictureBackground('/status?job=1', noSleep)).rejects.toThrow('did not answer in time');
+    });
+});
 
 describe('extractPictureFile', () => {
     it('returns undefined and leaves the entity untouched when there is no file', () => {
