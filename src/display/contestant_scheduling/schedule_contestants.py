@@ -249,6 +249,8 @@ def _solution_key(definitions: List[TeamDefinition], settings: list) -> str:
             d.pk,
             d.flight_time,
             d.tracker_id,
+            # Every tracker the flight uses, not only the first: a change of tracking mode can add the copilot's
+            sorted(d.tracker_keys()),
             d.tracker_service,
             d.aircraft_registration,
             d.member1,
@@ -650,7 +652,14 @@ def _fixed_definition(
     """
     minutes = None
     configuration = getattr(contestant, "contestanttaskconfiguration", None) if own_landing else None
-    if configuration is not None and configuration.is_valid and configuration.compiled_gate_times_payload:
+    # Only a declaration sets its own timing; the landing gate time of an ordinary flight is made from finished_by_time,
+    # which holds the tracking margin and would make the flight look longer than the scheduler plans it
+    if (
+        configuration is not None
+        and configuration.is_valid
+        and configuration.declaration_payload
+        and configuration.compiled_gate_times_payload
+    ):
         minutes = max((contestant.landing_time - contestant.takeoff_time).total_seconds() / 60, 1)
     elif _usable_own_values(contestant) and not contestant.adaptive_start:
         try:

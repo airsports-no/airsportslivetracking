@@ -54,6 +54,17 @@ class TestTrackersOfADefinition(TestCase):
         self.assertIsNone(a.shared_tracker(b))
 
 
+class TestTheStoredPlanIsForTheSameTrackers(TestCase):
+    def test_a_second_tracker_makes_it_another_problem(self):
+        from display.contestant_scheduling.schedule_contestants import _solution_key
+
+        one = TeamDefinition(1, 30, "phone-a", "traccar", "LN-A", 1, 5, False, None, tracker_ids=["phone-a", ""])
+        both = TeamDefinition(1, 30, "phone-a", "traccar", "LN-A", 1, 5, False, None, tracker_ids=["phone-a", "phone-x"])
+        same = TeamDefinition(1, 30, "phone-a", "traccar", "LN-A", 1, 5, False, None, tracker_ids=["phone-a", ""])
+        self.assertNotEqual(_solution_key([one], [1]), _solution_key([both], [1]))
+        self.assertEqual(_solution_key([one], [1]), _solution_key([same], [1]))
+
+
 class TestLockedFlightWithSecondsStaysExact(TestCase):
     def test_a_locked_flight_at_ten_thirty_seconds_keeps_the_aircraft_until_it_lands(self):
         locked = TeamDefinition(

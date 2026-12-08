@@ -26,6 +26,8 @@ export interface StartListRow {
     iso: string;
     /** The last time the row shows (the landing), as an instant: its offset can differ from the take-off's when the clocks change. */
     endIso: string;
+    /** The first time the row shows (the planning time, or when tracking opens), as an instant. */
+    firstIso: string;
     overlapWarnings: boolean;
 }
 
@@ -76,6 +78,15 @@ export const buildStartList = (navigationTask: any, zone: string): StartList => 
             trackingFrom: at(c.tracker_start_time),
             airSpeed: c.air_speed ? String(c.air_speed) : '',
             iso: formatInZone(reference, zone, 'iso'),
+            firstIso: formatInZone(
+                Math.min(
+                    ...[adaptive ? NaN : takeoffMs - planningMinutes * 60000, new Date(c.tracker_start_time).getTime(), new Date(reference).getTime()].filter(
+                        (ms) => !Number.isNaN(ms),
+                    ),
+                ),
+                zone,
+                'iso',
+            ),
             endIso: formatInZone(c.landing_time_after_final_gate || c.finished_by_time || reference, zone, 'iso'),
             overlapWarnings: Boolean(c.overlap_warnings && c.overlap_warnings.length > 0),
         };
@@ -96,7 +107,7 @@ export const startListHeading = (navigationTask: any, zone: string, rows: StartL
     const reference = navigationTask?.start_time;
     // The offset belongs to each time shown (a flight can take off before the clocks change and land after): one label when it is the same for all of them, otherwise the zone's
     // name with the offsets the list runs through (a day when the clocks change)
-    const labels = Array.from(new Set(rows.flatMap((row) => [zoneLabel(row.iso, zone), zoneLabel(row.endIso, zone)])));
+    const labels = Array.from(new Set(rows.flatMap((row) => [zoneLabel(row.firstIso, zone), zoneLabel(row.iso, zone), zoneLabel(row.endIso, zone)])));
     let zoneText = reference ? zoneLabel(reference, zone) : zone;
     if (labels.length === 1) zoneText = labels[0];
     else if (labels.length > 1) {
