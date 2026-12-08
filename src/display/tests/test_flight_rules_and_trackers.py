@@ -230,6 +230,7 @@ class TestCheckUsesTheFlightsOwnLanding(base.SchedulingSafetyBase):
             contestant=flight,
             task_subtype="contract_navigation",
             is_valid=True,
+            declaration_payload={"declared": True},
             compiled_gate_times_payload={gate: value.isoformat()},
         )
 
@@ -254,3 +255,14 @@ class TestCheckUsesTheFlightsOwnLanding(base.SchedulingSafetyBase):
         conflicts = self.check()
         self.assertEqual(1, len(conflicts), conflicts)
         self.assertIn("opposite order", conflicts[0]["message"])
+
+    def test_an_adaptive_flight_that_has_not_started_keeps_the_route_duration(self, *_args):
+        # Its compiled times are placeholders counted from midnight, not a landing
+        type(self.first).objects.filter(pk=self.first.pk).update(adaptive_start=True)
+        self.declare_landing(self.first, FIRST.replace(hour=0, minute=40))
+        self.declare_landing(self.second, FIRST + minutes(60))
+        from display.contestant_scheduling import schedule_contestants as sc
+
+        flight = type(self.first).objects.get(pk=self.first.pk)
+        definition = sc._fixed_definition(self.navigation_task, flight, {}, False, own_landing=True)
+        self.assertGreater(definition.flight_time, 1)

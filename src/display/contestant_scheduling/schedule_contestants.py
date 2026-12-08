@@ -659,6 +659,8 @@ def _fixed_definition(
         and configuration.is_valid
         and configuration.declaration_payload
         and configuration.compiled_gate_times_payload
+        # An adaptive flight's times are placeholders counted from midnight until it has started
+        and not contestant.adaptive_start
     ):
         minutes = max((contestant.landing_time - contestant.takeoff_time).total_seconds() / 60, 1)
     elif _usable_own_values(contestant) and not contestant.adaptive_start:
