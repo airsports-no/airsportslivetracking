@@ -260,7 +260,7 @@ export default defineTutorial({
     await page.getByRole("button", { name: "Register my team" }).click();
     await page.getByRole("heading", { name: /^Register for/ }).waitFor();
     await narrate("{They are the pilot}. They add a co-pilot if they have one, the aircraft, the speed and the club.", async () => {
-      await highlight(modal().locator(".modal-box").first(), { durationMs: 3500 });
+      await highlight(modal().locator(".card", { has: page.getByRole("heading", { name: /^Register for/ }) }).first(), { durationMs: 3500 });
     });
     await narrate("The form is the same, only {shorter}.", async () => {
       await modal().locator("label.form-control", { hasText: "Aircraft Registration" }).getByRole("combobox").focus();

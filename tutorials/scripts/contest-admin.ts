@@ -242,8 +242,10 @@ export default defineTutorial({
       await page.keyboard.insertText(ROUTE);
       await page.locator(".my-react-select__option").getByText(ROUTE, { exact: true }).click();
     });
-    await narrate("{Name it}, and give it the {start} and {finish} times.", async () => {
+    await narrate("Give it {a name}.", async () => {
       await page.getByRole("textbox", { name: "Name" }).fill(TASK_B);
+    });
+    await narrate("Then {the time} it starts, and {the time} it finishes.", async () => {
       await page.getByRole("textbox", { name: "Start time" }).fill(START);
       await page.getByRole("textbox", { name: "Finish time" }).fill(FINISH);
     });
