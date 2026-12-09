@@ -126,10 +126,10 @@ export default defineTutorial({
       await page.getByRole("button", { name: "Create navigation task" }).click();
     };
     await makeTask(TASK_A, true);
-    await page.getByRole("link", { name: TASK_A }).waitFor();
+    await page.getByRole("link", { name: TASK_A, exact: true }).waitFor();
     await backend("tutorial_flights", ["--owner", account.email, "--task", TASK_A, "--contest", CONTEST, "--flights", "3", "--json"]);
     await page.goto(`/mission-dashboard/${contestId}`);
-    await page.getByRole("link", { name: TASK_A }).waitFor();
+    await page.getByRole("link", { name: TASK_A, exact: true }).waitFor();
     await page.getByText("Registered teams").waitFor();
     await page.waitForTimeout(1500);
     await hideTasksRow();
@@ -242,7 +242,7 @@ export default defineTutorial({
       await page.keyboard.insertText(ROUTE);
       await page.locator(".my-react-select__option").getByText(ROUTE, { exact: true }).click();
     });
-    await narrate("Name {it}, and give it the times it runs between.", async () => {
+    await narrate("{Name it}, and give it the {start} and {finish} times.", async () => {
       await page.getByRole("textbox", { name: "Name" }).fill(TASK_B);
       await page.getByRole("textbox", { name: "Start time" }).fill(START);
       await page.getByRole("textbox", { name: "Finish time" }).fill(FINISH);
@@ -258,15 +258,15 @@ export default defineTutorial({
     await taskCard(TASK_B).waitFor();
     await page.waitForTimeout(800);
     await endHidden();
-    const taskBHref = await page.getByRole("link", { name: TASK_B }).getAttribute("href");
+    const taskBHref = await page.getByRole("link", { name: TASK_B, exact: true }).getAttribute("href");
     const taskBId = Number(taskBHref!.match(/task\/(\d+)/)![1]);
 
     // The same task again is a copy of this one. Hidden: the page of the task loads
     await narrate("To repeat a task, open {it}.", async () => {
-      await highlight(page.getByRole("link", { name: TASK_B }), { durationMs: 1800 });
+      await highlight(page.getByRole("link", { name: TASK_B, exact: true }), { durationMs: 1800 });
     });
     await startHidden();
-    await page.getByRole("link", { name: TASK_B }).click();
+    await page.getByRole("link", { name: TASK_B, exact: true }).click();
     await page.getByText("Manage", { exact: true }).waitFor();
     await page.getByText("Contestants (0)").waitFor();
     await page.waitForTimeout(800);
@@ -315,7 +315,7 @@ export default defineTutorial({
       ]);
     }
     await page.goto(`/mission-dashboard/${contestId}`);
-    await page.getByRole("link", { name: TASK_C }).waitFor();
+    await page.getByRole("link", { name: TASK_C, exact: true }).waitFor();
     await page.waitForTimeout(1500);
     await hideTasksRow();
     await endHidden();
@@ -326,12 +326,17 @@ export default defineTutorial({
       await page.getByRole("link", { name: "View Full Results" }).click();
       await page.getByText("Σ").first().waitFor();
     });
+    // The results page is the result of the line: time to look at it before going back
+    await pause(3500);
     await page.getByRole("link", { name: "Back to contest" }).or(page.getByRole("button", { name: "Back to contest" })).click();
-    await page.getByRole("link", { name: TASK_C }).waitFor();
+    await page.getByRole("link", { name: TASK_C, exact: true }).waitFor();
 
     await narrate("How tasks add up is set in {Contest settings}.", async () => {
-      await page.getByRole("button", { name: "Contest settings" }).first().click();
+      await highlight(page.getByRole("button", { name: "Contest settings" }).first(), { durationMs: 1800 });
     });
+    // The dialog takes a moment to open: the click is untied and the next line starts on the open dialog
+    await page.getByRole("button", { name: "Contest settings" }).first().click();
+    await modal.getByText("Overall result", { exact: true }).waitFor();
     await narrate("{Overall result} is the sum of scores, or {points for the place in each task}.", async () => {
       await modal.getByText("Overall result", { exact: true }).scrollIntoViewIfNeeded();
       await highlight(modal.locator("select").filter({ has: page.locator("option", { hasText: "Sum of task scores" }) }), { durationMs: 2500 });
@@ -351,7 +356,7 @@ export default defineTutorial({
     // Hidden: back to the contest page, loaded afresh so that its leaderboard has the new totals
     await startHidden();
     await page.goto(`/mission-dashboard/${contestId}`);
-    await page.getByRole("link", { name: TASK_C }).waitFor();
+    await page.getByRole("link", { name: TASK_C, exact: true }).waitFor();
     await page.waitForTimeout(1500);
     await hideTasksRow();
     await endHidden();
@@ -384,7 +389,7 @@ export default defineTutorial({
     // Back to the contest page for the last chapter
     await startHidden();
     await page.goto(`/mission-dashboard/${contestId}`);
-    await page.getByRole("link", { name: TASK_C }).waitFor();
+    await page.getByRole("link", { name: TASK_C, exact: true }).waitFor();
     await page.waitForTimeout(1200);
     await hideTasksRow();
     await endHidden();

@@ -184,7 +184,7 @@ export default defineTutorial({
     await page.getByRole("textbox", { name: "Start time" }).fill(START);
     await page.getByRole("textbox", { name: "Finish time" }).fill(FINISH);
     await page.getByRole("button", { name: "Create navigation task" }).click();
-    await page.getByRole("link", { name: TASK }).waitFor();
+    await page.getByRole("link", { name: TASK, exact: true }).waitFor();
     await loadContest(contestId);
     // The ten teams of an earlier contest
     await page.getByRole("button", { name: "Copy from a contest" }).click();

@@ -210,7 +210,7 @@ export default defineTutorial({
       await page.getByRole("button", { name: "Register", exact: true }).click();
     });
     await narrate("Now {open the task} you made.", async () => {
-      await page.getByRole("link", { name: TASK }).click();
+      await page.getByRole("link", { name: TASK, exact: true }).click();
     });
     await page.getByText("Contestants (0)").waitFor();
     await narrate("To put yourself on it, press {Quick Add}.", async () => {

@@ -17,6 +17,18 @@ const REMOVED_NAME = "Wanda Windsock";
 // The seeded fictional contest with ten teams, found by typing its whole name
 const SOURCE_CONTEST = "Starmoen Open";
 const TRACKER_ID = "FLY-0417";
+// The teams of the file import: fictional pilots, addresses that cannot receive mail and registrations only this video uses. The hidden
+// start removes them, because people, aircraft and clubs outlive the contest
+const FILE_TEAMS = [
+  { first: "Rudy", last: "Rudder", aircraft: "LN-ZQ3", type: "Piper PA-28", airspeed: 90 },
+  { first: "Wendy", last: "Winglet", aircraft: "LN-ZQ4", type: "Cessna 172", airspeed: 95 },
+  { first: "Percy", last: "Propwash", aircraft: "LN-ZQ5", type: "Robin DR400", airspeed: 100 },
+];
+const fileEmail = (team: { first: string; last: string }) => `${team.first}.${team.last}@demo.invalid`.toLowerCase();
+const TEAMS_FILE = [
+  "pilot_first_name,pilot_last_name,pilot_email,aircraft_registration,aircraft_type,club,airspeed",
+  ...FILE_TEAMS.map((t) => [t.first, t.last, fileEmail(t), t.aircraft, t.type, CLUB, t.airspeed].join(",")),
+].join("\n") + "\n";
 
 // The route of the other first-task videos: it saves with no warning
 const VIEW = [60.8, 11.315, 12] as const;
@@ -31,25 +43,22 @@ const modal = () => page.locator("#app-portal-root");
 const section = (heading: string) =>
   modal().locator("div.rounded-lg", { has: page.locator("span.font-semibold", { hasText: new RegExp(`^${heading}$`) }) }).first();
 const teamRow = (name: string) => page.locator("li", { hasText: name }).first();
-// The import panel still says that a second import duplicates the teams: the site refuses it, so the line is left out of the picture
-const hideStaleNote = () => page.addStyleTag({ content: "p.text-xs.text-gray-500.mt-1 { display: none !important; }" });
 const loadContest = async (contestId: number) => {
   await page.goto(`/mission-dashboard/${contestId}`);
   await page.getByText("Registered teams").waitFor();
   await page.waitForTimeout(1500);
-  await hideStaleNote();
 };
 
 export default defineTutorial({
   title: "Teams and pilots",
-  subtitle: "How the people and aircraft get into a contest: adding a team, importing teams, pilots registering themselves, tracking, and editing or removing a team.",
+  subtitle: "How the people and aircraft get into a contest: adding a team, copying teams from another contest, importing them from a file, pilots registering themselves, tracking, and editing or removing a team.",
   series: "For organisers",
   next: "Scheduling the start list",
   description: [
     "A team in Air Sports Live Tracking is a crew and an aircraft: a pilot, an optional co-pilot, the aircraft, a club, the speed the team usually flies, and how its positions reach the " +
       "system. A team joins a contest once. After that you can put it on as many of the contest's tasks as you like, and each of those flights is called a contestant.",
     "This video is for an organiser who has made a contest and now needs to fill it. It adds a team by hand, finding the pilot and the co-pilot among the people already in the system, " +
-      "and shows where the tracking is set. It imports the teams of an earlier contest, lets a pilot register their own team, edits a team and removes another, and ends on the " +
+      "and shows where the tracking is set. It copies the teams of an earlier contest, imports three teams from a spreadsheet file, lets a pilot register their own team, edits a team and removes another, and ends on the " +
       "task page where a team becomes a flight.",
     "Everything here is also open to the pilots themselves, so you can add only the teams that need help and let the rest register on their own.",
   ],
@@ -58,6 +67,7 @@ export default defineTutorial({
     "Find a person in the system by name or by e-mail address, and know what a new person needs",
     "Choose how a team is tracked: the pilot's or co-pilot's app, or a hardware tracker",
     "Copy the teams of an earlier contest into this one",
+    "Import teams from a spreadsheet saved as CSV, and check every row before it is saved",
     "Let pilots register their own team, and know what they need to see the contest",
     "Edit or remove a team, and know what happens to flights it already has",
     "See where a team becomes a contestant on a task",
@@ -81,7 +91,10 @@ export default defineTutorial({
     const FINISH = `${day(0)}T18:00`;
     // ── Hidden: what earlier runs left, the helper account, the route, the contest and its task ──
     await startHidden();
-    await backend("tutorial_remove_people", ["--aeroplane", AIRCRAFT_TEAM, "--aeroplane", AIRCRAFT_OWN, "--club", CLUB]);
+    await backend("tutorial_remove_people", [
+      "--aeroplane", AIRCRAFT_TEAM, "--aeroplane", AIRCRAFT_OWN, "--club", CLUB,
+      ...FILE_TEAMS.flatMap((t) => ["--aeroplane", t.aircraft, "--email", fileEmail(t)]),
+    ]);
     await backend("tutorial_account", ["--email", COPILOT_EMAIL, "--first-name", "Nimbus", "--last-name", "Tailwind"]);
     await page.goto("/routeeditor/");
     await page.getByText("Create new route").click();
@@ -111,7 +124,7 @@ export default defineTutorial({
     await page.getByRole("textbox", { name: "Start time" }).fill(START);
     await page.getByRole("textbox", { name: "Finish time" }).fill(FINISH);
     await page.getByRole("button", { name: "Create navigation task" }).click();
-    await page.getByRole("link", { name: TASK }).waitFor();
+    await page.getByRole("link", { name: TASK, exact: true }).waitFor();
     await loadContest(contestId);
     await endHidden();
 
@@ -127,7 +140,7 @@ export default defineTutorial({
       await page.getByRole("button", { name: "Add team" }).first().click();
       await page.getByRole("heading", { name: "Register a team" }).waitFor();
     });
-    await narrate("The pilot comes first. {New} is for somebody the system has not met: a name, an e-mail address and a photo.", async () => {
+    await narrate("The pilot comes first. {New} is for somebody the system has not met: {a name, an e-mail address and a photo}.", async () => {
       await section("Pilot").getByRole("tab", { name: "New" }).click();
       await highlight(section("Pilot"), { durationMs: 3000 });
     });
@@ -183,15 +196,15 @@ export default defineTutorial({
       await highlight(teamRow(PILOT_NAME), { durationMs: 3000 });
     });
 
-    // ── Phase: Import teams ──
-    await chapter("Import teams");
-    await narrate("Many events reuse teams from an earlier one. {Import teams} copies them from another contest.", async () => {
-      await highlight(page.getByRole("button", { name: "Import teams" }), { durationMs: 2500 });
+    // ── Phase: Copy teams from another contest ──
+    await chapter("Copy teams from another contest");
+    await narrate("Many events reuse teams from an earlier one. {Copy from a contest} brings them over.", async () => {
+      await highlight(page.getByRole("button", { name: "Copy from a contest" }), { durationMs: 2500 });
     });
     // Hidden: the panel loads the list of contests, which takes a while
     await startHidden();
-    await page.getByRole("button", { name: "Import teams" }).click();
-    await page.getByText("Source contest", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Copy from a contest" }).click();
+    await page.getByText("Source contest", { exact: true }).waitFor({ timeout: 90000 });
     await endHidden();
     await narrate("Choose {the contest}.", async () => {
       await modal().getByRole("combobox").focus();
@@ -200,24 +213,42 @@ export default defineTutorial({
     });
     await narrate("Press {Import teams}. Every team arrives with its aircraft, airspeed and tracking.", async () => {
       await modal().getByRole("button", { name: "Import teams" }).click();
-      await page.getByText("Import teams from another contest").waitFor({ state: "hidden" });
-      await teamRow(REMOVED_NAME).waitFor();
+      await modal().getByText(/teams? imported/).waitFor({ timeout: 60000 });
     });
-    // Hidden: the same import a second time
+    await narrate("{The panel} says how many came over. Teams that are already here are skipped, so copying again is safe.", async () => {
+      await highlight(modal().locator(".alert").first(), { durationMs: 4000 });
+    });
+    await modal().getByRole("button", { name: "Close" }).click();
+    await teamRow(REMOVED_NAME).waitFor();
+
+    // ── Phase: Import teams from a file ──
+    await chapter("Import teams from a file");
+    await narrate("A list from a spreadsheet goes in with {Import from a file}.", async () => {
+      await highlight(page.getByRole("button", { name: "Import from a file" }), { durationMs: 2500 });
+    });
     await startHidden();
-    await page.getByRole("button", { name: "Import teams" }).click();
-    await page.getByText("Source contest", { exact: true }).waitFor();
-    await modal().getByRole("combobox").focus();
-    await page.keyboard.insertText(SOURCE_CONTEST);
-    await page.locator(".my-react-select__option", { hasText: SOURCE_CONTEST }).first().click();
-    await modal().getByRole("button", { name: "Import teams" }).click();
-    await modal().getByText(/already registered/).waitFor();
+    await page.getByRole("button", { name: "Import from a file" }).click();
+    await page.getByRole("heading", { name: "Import teams from a file" }).waitFor();
     await endHidden();
-    await narrate("Doing it again is refused: {those teams} are already here.", async () => {
-      await highlight(modal().getByText(/already registered/), { durationMs: 3500 });
+    await narrate("{The template} has the columns. Fill in one row per team and save it as CSV.", async () => {
+      await highlight(page.getByRole("link", { name: "Download the template" }), { durationMs: 3500 });
     });
-    await modal().getByRole("button", { name: "Cancel" }).click();
-    await say("There is no spreadsheet import. A list that is in no other contest is added one team at a time.", { aside: true });
+    await say("Each row needs the pilot's name and e-mail, the aircraft registration and the club. A co-pilot, airspeed and tracking are optional.", { aside: true });
+    await narrate("Choose the file, then press {Check file}.", async () => {
+      await page.getByLabel("Team file").setInputFiles({ name: "lakeside-teams.csv", mimeType: "text/csv", buffer: Buffer.from(TEAMS_FILE) });
+      await page.getByRole("button", { name: "Check file" }).click();
+      await page.getByTestId("check-summary").waitFor({ timeout: 60000 });
+    });
+    await narrate("{Every row} shows what would happen. Nothing is saved yet.", async () => {
+      await highlight(page.getByTestId("check-summary").locator("xpath=../.."), { durationMs: 4500 });
+    });
+    await narrate("Press {Import 3 teams}.", async () => {
+      await page.getByRole("button", { name: "Import 3 teams" }).click();
+      await page.getByTestId("import-summary").waitFor({ timeout: 60000 });
+    });
+    await say("An address or a registration that is already known is reused as it is, so the same person is never made twice.", { aside: true });
+    await page.getByRole("button", { name: "Close" }).click();
+    await teamRow(`${FILE_TEAMS[0].first} ${FILE_TEAMS[0].last}`).waitFor();
 
     // ── Phase: Pilots register themselves ──
     await chapter("Pilots register themselves");
@@ -225,9 +256,11 @@ export default defineTutorial({
     await narrate("Pilots can register their own team. They see {Register my team} on the contest page.", async () => {
       await highlight(page.getByRole("button", { name: "Register my team" }), { durationMs: 3000 });
     });
+    // The dialog takes a moment: the click is untied and the next line is about the open dialog
+    await page.getByRole("button", { name: "Register my team" }).click();
+    await page.getByRole("heading", { name: /^Register for/ }).waitFor();
     await narrate("{They are the pilot}. They add a co-pilot if they have one, the aircraft, the speed and the club.", async () => {
-      await page.getByRole("button", { name: "Register my team" }).click();
-      await page.getByRole("heading", { name: /^Register for/ }).waitFor();
+      await highlight(modal().locator(".modal-box").first(), { durationMs: 3500 });
     });
     await narrate("The form is the same, only {shorter}.", async () => {
       await modal().locator("label.form-control", { hasText: "Aircraft Registration" }).getByRole("combobox").focus();
@@ -250,7 +283,7 @@ export default defineTutorial({
     await chapter("Change or remove a team");
     // Hidden: one flight for the first team, so that the next steps have something to show on the task
     await startHidden();
-    await page.getByRole("link", { name: TASK }).click();
+    await page.getByRole("link", { name: TASK, exact: true }).click();
     await page.getByText("Contestants (0)").waitFor();
     await page.getByRole("button", { name: "Quick Add" }).click();
     await page.getByLabel("Team").locator("option", { hasText: PILOT_NAME }).waitFor({ state: "attached" });
@@ -279,7 +312,7 @@ export default defineTutorial({
     });
     await say("Only somebody with the delete level can do that. A pilot withdraws their own team, unless a flight is still ahead.", { aside: true });
     await startHidden();
-    await page.getByRole("link", { name: TASK }).click();
+    await page.getByRole("link", { name: TASK, exact: true }).click();
     await page.getByText("Contestants (1)").waitFor();
     await page.waitForTimeout(800);
     await endHidden();
