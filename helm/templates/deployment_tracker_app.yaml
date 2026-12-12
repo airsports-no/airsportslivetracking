@@ -52,6 +52,10 @@ spec:
           - name: http
             containerPort: 8002
         env:
+          # glibc gives each thread (Django's sync views run in a thread pool) its own malloc arena and rarely returns
+          # freed memory. Measured locally with 150 live-map viewers: about 40 MB lower plateau (535 against 577 MB).
+          - name: MALLOC_ARENA_MAX
+            value: "2"
           # Not a request timeout under an ASGI worker - it only fires if the
           # event loop itself stalls. See config/asgi.sh.
           - name: GUNICORN_TIMEOUT
