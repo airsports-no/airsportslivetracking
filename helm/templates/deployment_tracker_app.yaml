@@ -73,12 +73,15 @@ spec:
         # CPU request is set by Autopilot's 1:6.5 vCPU:GiB ratio rule, not by
         # demand - real usage is a few milli-cores.
         resources:
+          # Memory raised 2026-12-12 (was request 768Mi, limit 1536Mi): during a contest each pod held 130-160 live-map
+          # connections and its one worker climbed from 500Mi to the 1536Mi limit in 10-15 minutes, and was killed five
+          # times in an hour. Autoscaling looks at CPU only, so more pods did not help.
           requests:
             cpu: 150m
-            memory: 768Mi
+            memory: 1Gi
           limits:
             cpu: 1000m
-            memory: 1536Mi
+            memory: 3Gi
         volumeMounts:
           - mountPath: /secret
             readOnly: true
