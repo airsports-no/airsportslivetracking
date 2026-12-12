@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { fetchNavigationTask, fetchContestantPaginatedTrack, fetchContestantScoreData, makeWebSocket, fetchContestantSlice } from '../api';
 import { mergePositions } from '../utils/mergePositions';
 import type { Contestant, NavigationTask, TrackPosition, PhotoObservation, ScoreAnnotation, ScoreLogEntry, DangerData, GateArrowData, Waypoint, CrossingEvent } from '../types';
+import { contestantsToRefetch as selectContestantsToRefetch } from './refetchSelection';
 import { evaluateIncomingMessage, mergeAcceptedVersions, takeHigherVersion, VersionState } from './wsMessageOrdering';
 
 export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: number, mode: 'realtime' | 'playback') {
@@ -101,6 +102,9 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectTimerRef = useRef<number | null>(null);
     const reconnectAttemptsRef = useRef(0);
+    // True once a websocket has opened at least once: a later open is a RECONNECT, and anything
+    // broadcast while we were disconnected has to be downloaded again.
+    const hasConnectedBeforeRef = useRef(false);
     const lastMessageTimeRef = useRef<number>(Date.now());
 
 
@@ -475,7 +479,7 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
         setIsReFetching(true);
         wsBufferRef.current = [];
 
-        const contestantsToRefetch = Object.values(contestantsByIdRef.current).filter(c => c && !c.contestanttrack?.calculator_finished);
+        const contestantsToRefetch = selectContestantsToRefetch(Object.values(contestantsByIdRef.current), new Date());
 
         if (contestantsToRefetch.length > 0) {
             const { positionUpdates, annotationUpdates, scoreLogUpdates, gateScoreUpdates, contestantUpdates } = await fetchAllContestantData(contestantsToRefetch, setProgress, navTaskRef.current?.display_secrets);
@@ -619,6 +623,10 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
                 reconnectAttemptsRef.current = 0; // Reset on successful connection
                 lastMessageTimeRef.current = Date.now();
                 heartbeat(); // Start the heartbeat loop
+                if (hasConnectedBeforeRef.current) {
+                    handleStaleConnection();
+                }
+                hasConnectedBeforeRef.current = true;
             };
 
             ws.onmessage = (ev) => {
