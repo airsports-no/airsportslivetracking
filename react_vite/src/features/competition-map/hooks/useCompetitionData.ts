@@ -482,6 +482,9 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
             // URLs, last_position_time/finished_by_time drive the planned range), so start from a
             // fresh copy. On failure, fall back to what the page holds.
             let current: Contestant[] = Object.values(contestantsByIdRef.current);
+            // Selected by the page's own state too: a contestant that was still flying when the page lost
+            // its connection needs its missed part even if the fresh copy says it finished long ago.
+            const neededBeforeRefresh = new Set(selectContestantsToRefetch(current, new Date()).map(c => c.id));
             try {
                 const fresh = await fetchNavigationTask(contestIdNum, navigationTaskIdNum);
                 if (fresh?.contestant_set) {
@@ -497,7 +500,8 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
                 console.error('Recovery: could not refresh navigation task, using current state', e);
             }
 
-            const contestantsToRefetch = selectContestantsToRefetch(current, new Date());
+            const selectedNow = new Set(selectContestantsToRefetch(current, new Date()).map(c => c.id));
+            const contestantsToRefetch = current.filter(c => c && (selectedNow.has(c.id) || neededBeforeRefresh.has(c.id)));
 
             if (contestantsToRefetch.length > 0) {
                 const { positionUpdates, annotationUpdates, scoreLogUpdates, gateScoreUpdates, contestantUpdates } = await fetchAllContestantData(contestantsToRefetch, setProgress, navTaskRef.current?.display_secrets);
