@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { fetchNavigationTask, fetchContestantPaginatedTrack, fetchContestantScoreData, makeWebSocket, fetchContestantSlice } from '../api';
 import { mergePositions } from '../utils/mergePositions';
 import type { Contestant, NavigationTask, TrackPosition, PhotoObservation, ScoreAnnotation, ScoreLogEntry, DangerData, GateArrowData, Waypoint, CrossingEvent } from '../types';
+import { createRecoveryScheduler, RecoveryScheduler } from './recoveryScheduler';
+import { contestantsToRefetch as selectContestantsToRefetch } from './refetchSelection';
 import { evaluateIncomingMessage, mergeAcceptedVersions, takeHigherVersion, VersionState } from './wsMessageOrdering';
 
 export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: number, mode: 'realtime' | 'playback') {
@@ -101,6 +103,9 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectTimerRef = useRef<number | null>(null);
     const reconnectAttemptsRef = useRef(0);
+    // True once a websocket has opened at least once: a later open is a RECONNECT, and anything
+    // broadcast while we were disconnected has to be downloaded again.
+    const hasConnectedBeforeRef = useRef(false);
     const lastMessageTimeRef = useRef<number>(Date.now());
 
 
@@ -467,43 +472,81 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
     }, [contestIdNum, navigationTaskIdNum]);
 
 
-    const handleStaleConnection = useCallback(async () => {
-        if (isReFetchingRef.current || !navTaskRef.current) {
-            return;
-        }
-
+    const runRecoveryPass = useCallback(async () => {
         setIsReFetching(true);
+        isReFetchingRef.current = true;
         wsBufferRef.current = [];
 
-        const contestantsToRefetch = Object.values(contestantsByIdRef.current).filter(c => c && !c.contestanttrack?.calculator_finished);
+        try {
+            // The page's contestant metadata predates the disconnect (versions drive the CDN-cached
+            // URLs, last_position_time/finished_by_time drive the planned range), so start from a
+            // fresh copy. On failure, fall back to what the page holds.
+            let current: Contestant[] = Object.values(contestantsByIdRef.current);
+            // Selected by the page's own state too: a contestant that was still flying when the page lost
+            // its connection needs its missed part even if the fresh copy says it finished long ago.
+            const neededBeforeRefresh = new Set(selectContestantsToRefetch(current, new Date()).map(c => c.id));
+            try {
+                const fresh = await fetchNavigationTask(contestIdNum, navigationTaskIdNum);
+                if (fresh?.contestant_set) {
+                    seedVersionsFromContestants(fresh.contestant_set);
+                    const freshById = fresh.contestant_set.reduce((acc, c) => {
+                        acc[c.id] = c;
+                        return acc;
+                    }, {} as Record<number, Contestant>);
+                    current = Object.values({ ...contestantsByIdRef.current, ...freshById });
+                    setContestantsById(prev => ({ ...prev, ...freshById }));
+                }
+            } catch (e) {
+                console.error('Recovery: could not refresh navigation task, using current state', e);
+            }
 
-        if (contestantsToRefetch.length > 0) {
-            const { positionUpdates, annotationUpdates, scoreLogUpdates, gateScoreUpdates, contestantUpdates } = await fetchAllContestantData(contestantsToRefetch, setProgress, navTaskRef.current?.display_secrets);
+            const selectedNow = new Set(selectContestantsToRefetch(current, new Date()).map(c => c.id));
+            const contestantsToRefetch = current.filter(c => c && (selectedNow.has(c.id) || neededBeforeRefresh.has(c.id)));
 
-            // Seed BEFORE replaying the buffer below, so any buffered message that's actually
-            // stale relative to what we just fetched gets correctly rejected instead of being
-            // judged against a baseline that doesn't know about this fetch yet.
-            seedVersionsFromContestants(Object.values(contestantUpdates));
+            if (contestantsToRefetch.length > 0) {
+                const { positionUpdates, annotationUpdates, scoreLogUpdates, gateScoreUpdates, contestantUpdates } = await fetchAllContestantData(contestantsToRefetch, setProgress, navTaskRef.current?.display_secrets);
 
-            // Merged, not replaced: a refetch (back from a replay, after a lost connection) must never leave a track
-            // shorter than the page already had it.
-            setPositionsByContestant(prev => {
-                const next = { ...prev };
-                for (const id of Object.keys(positionUpdates)) next[Number(id)] = mergePositions(prev[Number(id)], positionUpdates[Number(id)]);
-                return next;
-            });
-            setAnnotationsByContestant(prev => ({...prev, ...annotationUpdates}));
-            setScoreLogByContestant(prev => ({...prev, ...scoreLogUpdates}));
-            setGateScoresByContestant(prev => ({...prev, ...gateScoreUpdates}));
-            setContestantsById(prev => ({ ...prev, ...contestantUpdates }));
+                // Seed BEFORE replaying the buffer below, so any buffered message that's actually
+                // stale relative to what we just fetched gets correctly rejected instead of being
+                // judged against a baseline that doesn't know about this fetch yet.
+                seedVersionsFromContestants(Object.values(contestantUpdates));
+
+                // Merged, not replaced: a refetch (back from a replay, after a lost connection) must never leave a track
+                // shorter than the page already had it.
+                setPositionsByContestant(prev => {
+                    const next = { ...prev };
+                    for (const id of Object.keys(positionUpdates)) next[Number(id)] = mergePositions(prev[Number(id)], positionUpdates[Number(id)]);
+                    return next;
+                });
+                setAnnotationsByContestant(prev => ({...prev, ...annotationUpdates}));
+                setScoreLogByContestant(prev => ({...prev, ...scoreLogUpdates}));
+                setGateScoresByContestant(prev => ({...prev, ...gateScoreUpdates}));
+                setContestantsById(prev => ({ ...prev, ...contestantUpdates }));
+            }
+        } catch (e) {
+            console.error('Recovery failed', e);
         }
-
 
         wsBufferRef.current.forEach(msg => processWsMessage(msg));
         wsBufferRef.current = [];
 
+        isReFetchingRef.current = false;
         setIsReFetching(false);
-    }, [fetchAllContestantData, processWsMessage, seedVersionsFromContestants]);
+    }, [contestIdNum, navigationTaskIdNum, fetchAllContestantData, processWsMessage, seedVersionsFromContestants]);
+
+    const runRecoveryPassRef = useRef(runRecoveryPass);
+    useEffect(() => { runRecoveryPassRef.current = runRecoveryPass; }, [runRecoveryPass]);
+    const recoverySchedulerRef = useRef<RecoveryScheduler | null>(null);
+    useEffect(() => {
+        recoverySchedulerRef.current ??= createRecoveryScheduler(() => runRecoveryPassRef.current());
+    }, []);
+
+    const handleStaleConnection = useCallback(async () => {
+        if (!navTaskRef.current) {
+            return; // Nothing has been loaded yet, so there is nothing to recover.
+        }
+        await recoverySchedulerRef.current?.request();
+    }, []);
 
     // Effect to handle mode change to 'realtime'
     useEffect(() => {
@@ -515,6 +558,7 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
     // Fetch navigation task and initial data
     useEffect(() => {
         let cancelled = false;
+        recoverySchedulerRef.current?.reset();
         (async () => {
             try {
                 const task = await fetchNavigationTask(contestIdNum, navigationTaskIdNum);
@@ -539,6 +583,9 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
                         setScoreLogByContestant(scoreLogUpdates);
                         setGateScoresByContestant(gateScoreUpdates);
                         setContestantsById(prev => ({ ...prev, ...contestantUpdates }));
+                        // A reconnect during the download asked for recovery; run it now that
+                        // this (replacing) initial load can no longer overwrite its result.
+                        recoverySchedulerRef.current?.markReady();
                     }
                 }
             } catch (e: any) {
@@ -619,6 +666,10 @@ export function useCompetitionData(contestIdNum: number, navigationTaskIdNum: nu
                 reconnectAttemptsRef.current = 0; // Reset on successful connection
                 lastMessageTimeRef.current = Date.now();
                 heartbeat(); // Start the heartbeat loop
+                if (hasConnectedBeforeRef.current) {
+                    handleStaleConnection();
+                }
+                hasConnectedBeforeRef.current = true;
             };
 
             ws.onmessage = (ev) => {
