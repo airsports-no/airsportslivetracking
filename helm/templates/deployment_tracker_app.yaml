@@ -52,6 +52,10 @@ spec:
           - name: http
             containerPort: 8002
         env:
+          # glibc gives each thread (Django's sync views run in a thread pool) its own malloc arena and rarely returns
+          # freed memory. Measured locally with 150 live-map viewers: about 40 MB lower plateau (535 against 577 MB).
+          - name: MALLOC_ARENA_MAX
+            value: "2"
           # Not a request timeout under an ASGI worker - it only fires if the
           # event loop itself stalls. See config/asgi.sh.
           - name: GUNICORN_TIMEOUT
@@ -73,12 +77,15 @@ spec:
         # CPU request is set by Autopilot's 1:6.5 vCPU:GiB ratio rule, not by
         # demand - real usage is a few milli-cores.
         resources:
+          # Memory raised 2026-12-12 (was request 768Mi, limit 1536Mi): during a contest each pod held 130-160 live-map
+          # connections and its one worker climbed from 500Mi to the 1536Mi limit in 10-15 minutes, and was killed five
+          # times in an hour. Autoscaling looks at CPU only, so more pods did not help.
           requests:
             cpu: 150m
-            memory: 768Mi
+            memory: 1Gi
           limits:
             cpu: 1000m
-            memory: 1536Mi
+            memory: 3Gi
         volumeMounts:
           - mountPath: /secret
             readOnly: true
