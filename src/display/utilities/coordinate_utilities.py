@@ -8,7 +8,6 @@ from typing import Tuple, Optional, List
 from shapely import LineString
 import utm
 from geopy.distance import geodesic, great_circle
-import nvector as nv
 import numpy as np
 
 R = 6371000  # metres
@@ -318,24 +317,6 @@ class Projector:
         fractional_point = line.interpolate(fraction * line.length)
         lon_lat = self.from_projection.transform(fractional_point.x, fractional_point.y)
         return tuple(reversed(lon_lat))
-
-
-def nv_intersect(start1, stop1, start2, stop2, on_segments: bool = False):
-    pointA1 = nv.GeoPoint(start1[0], start1[1], degrees=True)
-    pointA2 = nv.GeoPoint(stop1[0], stop1[1], degrees=True)
-    pointB1 = nv.GeoPoint(start2[0], start2[1], degrees=True)
-    pointB2 = nv.GeoPoint(stop2[0], stop2[1], degrees=True)
-    pathA = nv.GeoPath(pointA1, pointA2)
-    pathB = nv.GeoPath(pointB1, pointB2)
-    if pathA == pathB:
-        return None
-    c = pathA.intersect(pathB)
-    c_geo = c.to_geo_point()
-    m1 = (c_geo.latitude_deg - start1[0]) / (c_geo.longitude_deg - start1[1])
-    m2 = (c_geo.latitude_deg - stop1[0]) / (c_geo.longitude_deg - stop1[1])
-    if m1 == m2 or not on_segments:
-        return c_geo.latitude_deg, c_geo.longitude_deg
-    return None
 
 
 def fraction_of_leg(start, finish, intersect_point):

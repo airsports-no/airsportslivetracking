@@ -215,9 +215,9 @@ class RequestMbtilesReloadTests(TestCase):
         MBTILES_RELOAD_NAMESPACE="default",
         MBTILES_RELOAD_POD_LABEL_SELECTOR="service=mbtiles",
     )
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.stream")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.client.CoreV1Api")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.config.load_incluster_config")
+    @patch("kubernetes.stream.stream")
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
     def test_request_mbtiles_reload_uses_kubernetes_exec(self, load_config_mock, core_api_cls, stream_mock):
         from display.flight_order_and_maps.user_uploaded_mbtiles_publish import request_mbtiles_reload
 
@@ -240,9 +240,9 @@ class RequestMbtilesReloadTests(TestCase):
         MBTILES_RELOAD_NAMESPACE="default",
         MBTILES_RELOAD_POD_LABEL_SELECTOR="service=mbtiles",
     )
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.stream")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.client.CoreV1Api")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.config.load_incluster_config")
+    @patch("kubernetes.stream.stream")
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
     def test_request_mbtiles_reload_signals_every_matching_pod(self, load_config_mock, core_api_cls, stream_mock):
         from display.flight_order_and_maps.user_uploaded_mbtiles_publish import request_mbtiles_reload
 
@@ -262,9 +262,9 @@ class RequestMbtilesReloadTests(TestCase):
         MBTILES_RELOAD_NAMESPACE="default",
         MBTILES_RELOAD_POD_LABEL_SELECTOR="service=mbtiles",
     )
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.stream")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.client.CoreV1Api")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.config.load_incluster_config")
+    @patch("kubernetes.stream.stream")
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
     def test_request_mbtiles_reload_signals_remaining_pods_after_one_failure(
         self, load_config_mock, core_api_cls, stream_mock
     ):
@@ -289,9 +289,9 @@ class RequestMbtilesReloadTests(TestCase):
         MBTILES_RELOAD_NAMESPACE="default",
         MBTILES_RELOAD_POD_LABEL_SELECTOR="service=mbtiles",
     )
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.stream")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.client.CoreV1Api")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.config.load_incluster_config")
+    @patch("kubernetes.stream.stream")
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
     def test_request_mbtiles_reload_skips_not_ready_and_terminating_pods(
         self, load_config_mock, core_api_cls, stream_mock
     ):
@@ -318,9 +318,9 @@ class RequestMbtilesReloadTests(TestCase):
         MBTILES_RELOAD_NAMESPACE="default",
         MBTILES_RELOAD_POD_LABEL_SELECTOR="service=mbtiles",
     )
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.stream")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.client.CoreV1Api")
-    @patch("display.flight_order_and_maps.user_uploaded_mbtiles_publish.config.load_incluster_config")
+    @patch("kubernetes.stream.stream")
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
     def test_request_mbtiles_reload_raises_when_no_pod_is_ready(self, load_config_mock, core_api_cls, stream_mock):
         from display.flight_order_and_maps.user_uploaded_mbtiles_publish import request_mbtiles_reload
 
