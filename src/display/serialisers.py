@@ -375,6 +375,31 @@ def viewer_manages_contest(context, contest) -> bool:
     return cache[key]
 
 
+def viewer_manages_contest_id(context, contest_id) -> bool:
+    """viewer_manages_contest by the contest's id: the contest is only loaded once per viewer, not once per row."""
+    user = _viewer_of(context)
+    if user is None or contest_id is None:
+        return False
+    cache = context.setdefault("_manages_contest", {}) if isinstance(context, dict) else {}
+    if (user.pk, contest_id) not in cache:
+        return viewer_manages_contest(context, Contest.objects.filter(pk=contest_id).first())
+    return cache[(user.pk, contest_id)]
+
+
+class CrewContactContestMixin:
+    """
+    For a serialiser that nests TeamNestedSerialiser: the contest whose managers may see the crew's contact details is
+    this row's contest (its id, from crew_contact_contest_id), so the team field does not have to look it up per row.
+    """
+
+    def crew_contact_contest_id(self, instance):
+        return instance.contest_id
+
+    def to_representation(self, instance):
+        self._crew_contact_contest_id = self.crew_contact_contest_id(instance)
+        return super().to_representation(instance)
+
+
 def limit_crew_contact(crew_data: Optional[dict], crew, context, contests, manager: bool = False) -> None:
     """
     Removes the private person fields from a serialised crew, in place, unless the viewer manages one of the contests
@@ -439,16 +464,18 @@ class TeamNestedSerialiser(CountryFieldMixin, serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
 
+        # Inside a flight or a contest team the contest is that row's; otherwise every contest the team takes part in
+        contest_id = getattr(self.parent, "_crew_contact_contest_id", None)
+        manager = contest_id is not None and viewer_manages_contest_id(self.context, contest_id)
+
         def contests():
-            # Inside a flight the contest is the flight's; otherwise every contest the team takes part in
-            contest = getattr(self.parent, "_crew_contact_contest", None)
-            if contest is not None:
-                return [contest]
+            if contest_id is not None:
+                return []
             return Contest.objects.filter(
                 Q(contestteam__team=instance) | Q(navigationtask__contestant__team=instance)
             ).distinct()
 
-        limit_crew_contact(data.get("crew"), instance.crew, self.context, contests)
+        limit_crew_contact(data.get("crew"), instance.crew, self.context, contests, manager=manager)
         return data
 
     def create(self, validated_data):
@@ -483,7 +510,7 @@ class TeamNestedSerialiser(CountryFieldMixin, serializers.ModelSerializer):
         return aeroplane, crew, club
 
 
-class ContestSummaryNestedSerialiser(serializers.ModelSerializer):
+class ContestSummaryNestedSerialiser(CrewContactContestMixin, serializers.ModelSerializer):
     team = TeamNestedSerialiser()
 
     class Meta:
@@ -1004,7 +1031,7 @@ class ContestTeamSerialiser(serializers.ModelSerializer):
         return team
 
 
-class ContestTeamWithTeamSerialiser(ContestTeamSerialiser):
+class ContestTeamWithTeamSerialiser(CrewContactContestMixin, ContestTeamSerialiser):
     """The contest team with its team in full (what GET teams/<id> gives), so a page needs one request, not one per team."""
 
     team = TeamNestedSerialiser(read_only=True)
@@ -1558,7 +1585,7 @@ class AdminTeamRegistrationSerialiser(serializers.Serializer):
             raise ValidationError(exc.messages if hasattr(exc, "messages") else str(exc))
 
 
-class ContestTeamManagementSerialiser(serializers.ModelSerializer):
+class ContestTeamManagementSerialiser(CrewContactContestMixin, serializers.ModelSerializer):
     contest = ContestParticipationSerialiser(read_only=True)
     team = TeamNestedSerialiser(read_only=True)
     can_edit = serializers.BooleanField(read_only=True)
@@ -1568,7 +1595,7 @@ class ContestTeamManagementSerialiser(serializers.ModelSerializer):
         fields = "__all__"
 
 
-class ContestTeamNestedSerialiser(serializers.ModelSerializer):
+class ContestTeamNestedSerialiser(CrewContactContestMixin, serializers.ModelSerializer):
     team = TeamNestedSerialiser()
 
     class Meta:
@@ -2617,7 +2644,7 @@ class ContestantNestedTeamSerialiser(ContestantSerialiser):
 
     def to_representation(self, instance):
         # The team field limits the crew's contact details by the contest of this flight
-        self._crew_contact_contest = instance.navigation_task.contest
+        self._crew_contact_contest_id = instance.navigation_task.contest_id
         return super().to_representation(instance)
 
     def create(self, validated_data):
