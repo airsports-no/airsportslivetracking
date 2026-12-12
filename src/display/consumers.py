@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import json
 import logging
@@ -14,6 +15,8 @@ from display.services.contest_visibility import can_view_contest, can_view_navig
 from websocket_channels import WebsocketFacade
 
 logger = logging.getLogger(__name__)
+
+RECEIVE_BUFFER_SWEEP_DELAY_SECONDS = 30
 
 
 class ParallelDispatchMixin(SyncConsumer):
@@ -65,6 +68,28 @@ class ParallelDispatchMixin(SyncConsumer):
             super().send(*args, **kwargs)
         except RuntimeError as e:
             logger.debug(f"Dropped websocket send after client disconnect: {e}")
+
+    async def __call__(self, scope, receive, send):
+        """
+        channels_redis reads every message for this process off ONE shared Redis list and files it in
+        layer.receive_buffer[<channel name>], a BoundedQueue (capacity 100) per channel, which is only deleted by the
+        consumer's own receive() once it has drained it. A consumer that disconnects while messages are still queued
+        for it (a handler behind the live message rate, or a message already in flight) leaves that queue behind for
+        the lifetime of the process, with up to a hundred already-serialised score/track messages in it. With
+        clients that reconnect all the time this is a steady leak. The buffer is dropped here, once the consumer's
+        receive tasks are finished (dropping it earlier makes the pending receive() raise KeyError), and once more
+        shortly after for messages that were still in flight when the client left.
+        """
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._drop_receive_buffer()
+            asyncio.get_running_loop().call_later(RECEIVE_BUFFER_SWEEP_DELAY_SECONDS, self._drop_receive_buffer)
+
+    def _drop_receive_buffer(self):
+        buffers = getattr(getattr(self, "channel_layer", None), "receive_buffer", None)
+        if buffers is not None:
+            buffers.pop(self.channel_name, None)
 
 
 class DateTimeEncoder(json.JSONEncoder):
