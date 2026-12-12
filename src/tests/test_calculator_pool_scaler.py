@@ -241,9 +241,7 @@ class TestReconcileOnceIndependentFloor:
         mock_broker_redis = MagicMock()
         mock_broker_redis.llen.return_value = queued
         with patch("calculator_pool_scaler._patch_replicas") as mock_patch:
-            _reconcile_once(
-                MagicMock(), mock_broker_redis, redis.Redis.from_url(settings.REDIS_CACHE_URL), self.CONFIG
-            )
+            _reconcile_once(MagicMock(), mock_broker_redis, redis.Redis.from_url(settings.REDIS_CACHE_URL), self.CONFIG)
         return mock_patch
 
     @patch("calculator_pool_scaler._current_replicas", return_value=2)
@@ -261,9 +259,11 @@ class TestReconcileOnceIndependentFloor:
         mock_patch.assert_called_once()
         assert mock_patch.call_args.args[-1] == 2
 
+    # Not the real heartbeat count: a heartbeat left by another test (or a dev calculator) must not hold the pool.
+    @patch("calculator_pool_scaler.count_all_running", return_value=0)
     @patch("calculator_pool_scaler._current_replicas", return_value=2)
     @patch("calculator_pool_scaler._scheduled_contestant_pks", return_value=[])
-    def test_shrinks_once_nothing_runs(self, mock_scheduled, mock_current):
+    def test_shrinks_once_nothing_runs(self, mock_scheduled, mock_current, mock_running):
         mock_patch = self._reconcile()
         mock_patch.assert_called_once()
         assert mock_patch.call_args.args[-1] == 0

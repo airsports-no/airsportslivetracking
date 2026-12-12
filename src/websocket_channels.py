@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import datetime
 import json
 import logging
@@ -9,7 +10,8 @@ from typing import List, Optional, Dict, Any, TYPE_CHECKING
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
-from redis.exceptions import RedisError, ReadOnlyError
+from redis.exceptions import ReadOnlyError, RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 if TYPE_CHECKING:
     from display.models import (
@@ -348,10 +350,33 @@ def _get_persistent_loop() -> asyncio.AbstractEventLoop:
         return _persistent_loop
 
 
+# Extra wait beyond the send's own deadline before the caller gives up on a loop that does not respond at all.
+PERSISTENT_LOOP_STALL_GRACE_SECONDS = 10
+
+
+async def _group_send_with_deadline(channel_layer, group_key: str, data: dict, timeout: float):
+    # wait_for cancels the send at the deadline and only returns once the cancellation has completed, so a timed-out
+    # send never finishes after a later one (the live map drops a message older than the last it showed, by msg_id).
+    try:
+        return await asyncio.wait_for(channel_layer.group_send(group_key, data), timeout)
+    except asyncio.TimeoutError as error:
+        # A RedisError: WebsocketFacade keeps the message and sends it again before the next one.
+        raise RedisTimeoutError(f"group_send to {group_key} timed out after {timeout} s") from error
+
+
 def _group_send(channel_layer, group_key: str, data: dict):
     if _persistent_loop_enabled:
-        future = asyncio.run_coroutine_threadsafe(channel_layer.group_send(group_key, data), _get_persistent_loop())
-        return future.result(timeout=PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS)
+        loop = _get_persistent_loop()
+        future = asyncio.run_coroutine_threadsafe(
+            _group_send_with_deadline(channel_layer, group_key, data, PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS), loop
+        )
+        try:
+            return future.result(timeout=PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS + PERSISTENT_LOOP_STALL_GRACE_SECONDS)
+        except concurrent.futures.TimeoutError as error:
+            # The loop itself is not running the send (blocked). The cancellation is queued on the loop ahead of
+            # any later send, which the loop runs in submission order, so ordering still holds.
+            future.cancel()
+            raise RedisTimeoutError(f"group_send to {group_key}: websocket sender loop not responding") from error
     return async_to_sync(channel_layer.group_send)(group_key, data)
 
 

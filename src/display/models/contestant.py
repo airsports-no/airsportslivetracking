@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 import time
 from io import BytesIO
 from typing import Optional
@@ -128,22 +129,28 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
 
 
 
+# The form datetime.isoformat() writes for a stored gate time: a four-digit year, optional fraction, optional UTC offset
+# of whole hours and quarter hours. Only these take the fast path; anything else (corrupt values seen in production,
+# such as "0026-09-23T00:22:07.608034-00:14:44" or an offset with seconds) is left to dateutil, which decides as before.
+_GATE_TIME_FAST_PATH = re.compile(
+    r"(?P<year>\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-](?P<hours>\d{2}):(?P<minutes>00|15|30|45))?"
+)
+
+
 def _parse_gate_time(value: str) -> datetime.datetime:
     """
-    A stored gate time (an ISO 8601 string, as written by datetime.isoformat()). datetime.fromisoformat() reads every
-    such string the same as dateutil does and is about 50 times faster: Contestant.gate_times parses every gate's time
-    on each call, and the live calculators call it for every position they send (11 ms for a 162-gate route).
+    A stored gate time (an ISO 8601 string, as written by datetime.isoformat()). For the well-formed values above,
+    datetime.fromisoformat() gives the same result as dateutil and is about 50 times faster: Contestant.gate_times
+    parses every gate's time on each call, and the live calculators call it for every position they send (11 ms for a
+    162-gate route). Everything else goes to dateutil, so a value it rejects is still rejected.
     """
-    try:
-        parsed = datetime.datetime.fromisoformat(value)
-    except ValueError:
-        return dateutil.parser.parse(value)
-    offset = parsed.utcoffset()
-    if offset is not None and offset.total_seconds() % 60:
-        # A sub-minute UTC offset only comes from a corrupt value (seen in production: "...-00:14:44"), which
-        # dateutil rejects: keep rejecting it, Contestant.gate_times then falls back to the predefined times.
-        return dateutil.parser.parse(value)
-    return parsed
+    match = _GATE_TIME_FAST_PATH.fullmatch(value)
+    if match and 1900 <= int(match["year"]) <= 2200 and int(match["hours"] or 0) <= 14:
+        try:
+            return datetime.datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    return dateutil.parser.parse(value)
 
 
 class Contestant(models.Model):

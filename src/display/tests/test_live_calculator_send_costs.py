@@ -2,6 +2,7 @@
 half real-time speed): gate times parsed without dateutil, hidden gate names kept per configuration version, and
 channel-layer sends over one persistent event loop."""
 
+import asyncio
 import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from unittest.mock import patch
 import dateutil.parser
 from asgiref.sync import async_to_sync
 from channels.layers import InMemoryChannelLayer
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 import websocket_channels
 from display.models.contestant import _parse_gate_time
@@ -31,10 +32,15 @@ class ParseGateTimeTest(SimpleTestCase):
                 self.assertEqual(parsed, expected)
                 self.assertEqual(parsed.utcoffset(), expected.utcoffset())
 
-    def test_a_corrupt_offset_is_still_rejected(self):
-        # See test_gate_times_falls_back_to_predefined_when_compiled_payload_is_unparsable
-        with self.assertRaises(Exception):
-            _parse_gate_time("0026-09-23T00:22:07.608034-00:14:44")
+    def test_values_dateutil_rejects_are_still_rejected(self):
+        # Contestant.gate_times falls back to the predefined times when a stored value does not parse (see
+        # test_gate_times_falls_back_to_predefined_when_compiled_payload_is_unparsable); fromisoformat accepts these.
+        for value in ("0026-09-23T00:22:07.608034-00:14:44", "0026-09-23T00:22:07.608034-00:14:00"):
+            with self.subTest(value=value):
+                with self.assertRaises(dateutil.parser.ParserError):
+                    dateutil.parser.parse(value)
+                with self.assertRaises(dateutil.parser.ParserError):
+                    _parse_gate_time(value)
 
     def test_falls_back_to_dateutil(self):
         self.assertEqual(
@@ -85,18 +91,66 @@ class HiddenGateNamesCacheTest(SimpleTestCase):
             build.assert_not_called()
 
 
+class StallingLayer:
+    """A channel layer whose first send of each message never completes; records what happens, in order."""
+
+    def __init__(self):
+        self.events = []
+        self.attempts = {}
+
+    async def group_send(self, group, message):
+        name = message["name"]
+        self.attempts[name] = self.attempts.get(name, 0) + 1
+        if self.attempts[name] == 1 and message.get("stall"):
+            self.events.append(f"start {name}")
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                self.events.append(f"cancelled {name}")
+                raise
+        self.events.append(f"delivered {name}")
+
+
+# The guard keeps the unit tests on async_to_sync (see use_persistent_event_loop); these tests are about the loop.
+@override_settings(IS_UNIT_TESTING=False)
 class PersistentLoopSendTest(SimpleTestCase):
+    def setUp(self):
+        websocket_channels.use_persistent_event_loop()
+
     def tearDown(self):
         websocket_channels._persistent_loop_enabled = False
 
-    def test_sends_over_one_loop(self):
+    def test_sends_over_one_running_loop(self):
+        self.assertTrue(websocket_channels._persistent_loop_enabled)
         layer = InMemoryChannelLayer()
         channel = async_to_sync(layer.new_channel)()
         async_to_sync(layer.group_add)("tracking_test", channel)
-        websocket_channels.use_persistent_event_loop()
         websocket_channels._group_send(layer, "tracking_test", {"type": "tracking.data", "n": 1})
         loop = websocket_channels._persistent_loop
+        self.assertIsNotNone(loop)
+        self.assertTrue(loop.is_running())
         websocket_channels._group_send(layer, "tracking_test", {"type": "tracking.data", "n": 2})
         self.assertIs(websocket_channels._persistent_loop, loop)
         received = [async_to_sync(layer.receive)(channel)["n"] for _ in range(2)]
         self.assertEqual(received, [1, 2])
+
+    def test_a_timed_out_send_is_cancelled_kept_and_sent_before_the_next(self):
+        # The live map drops a message older (msg_id) than the last it showed: a stalled send must never complete
+        # after a later one. It is cancelled at the deadline, kept as a Redis error is, and sent first next time.
+        layer = StallingLayer()
+        facade = websocket_channels.WebsocketFacade()
+        facade.channel_layer = layer
+        with patch.object(websocket_channels, "PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS", 0.2):
+            facade._safe_group_send("tracking_test", {"name": "A", "stall": True})
+            self.assertEqual(layer.events, ["start A", "cancelled A"])
+            self.assertEqual(len(facade._buffer), 1)
+            facade._safe_group_send("tracking_test", {"name": "B"})
+        self.assertEqual(layer.events, ["start A", "cancelled A", "delivered A", "delivered B"])
+        self.assertEqual(facade._buffer, [])
+
+    def test_a_timeout_is_a_redis_error(self):
+        layer = StallingLayer()
+        with patch.object(websocket_channels, "PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS", 0.1):
+            with self.assertRaises(websocket_channels.RedisError):
+                websocket_channels._group_send(layer, "tracking_test", {"name": "A", "stall": True})
+        self.assertEqual(layer.events, ["start A", "cancelled A"])

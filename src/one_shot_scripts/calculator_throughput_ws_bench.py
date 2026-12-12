@@ -61,6 +61,13 @@ def persistent_send(g, m):
     asyncio.run_coroutine_threadsafe(layer.group_send(g, m), loop).result()
 
 
+def drop_bench_queues():
+    # channels_redis keys a channel's queue as prefix + name with no separator ("asgispecific.calcperfbench0!"),
+    # the group as "asgi:group:calcperf_bench": this matches only this script's keys.
+    for key in r.scan_iter("asgi*calcperf*"):
+        r.delete(key)
+
+
 res = []
 for n in (0, 10, 100, 300, 1000):
     names = [f"specific.calcperfbench{i}!x" for i in range(n)]
@@ -70,6 +77,10 @@ for n in (0, 10, 100, 300, 1000):
         ("async_to_sync_per_call", lambda: async_to_sync(layer.group_send)(G, msg)),
         ("persistent_loop", lambda: persistent_send(G, msg)),
     ):
+        # Each mode starts from empty queues: a fake channel is at its capacity (100) after 100 sends, and an
+        # over-capacity channel skips the write, which would make the second mode look cheaper.
+        for key in r.scan_iter("asgi*calcperfbench*"):
+            r.delete(key)
         k = 100 if n <= 300 else 30
         c0 = clients()
         w0 = time.perf_counter()
@@ -90,8 +101,6 @@ for n in (0, 10, 100, 300, 1000):
         print(json.dumps(res[-1]), flush=True)
     for nm in names:
         async_to_sync(layer.group_discard)(G, nm)
-    # drop the queued messages for the fake channels
-    for key in r.scan_iter("asgi:specific.calcperfbench*"):
+    for key in r.scan_iter("asgi*calcperfbench*"):
         r.delete(key)
-for key in r.scan_iter("asgi*calcperf*"):
-    r.delete(key)
+drop_bench_queues()

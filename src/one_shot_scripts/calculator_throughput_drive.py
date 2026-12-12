@@ -59,6 +59,9 @@ if a.minutes:
         < t0 + datetime.timedelta(minutes=a.minutes)
     ]
 
+if len(pts) < 2:
+    sys.exit(f"Only {len(pts)} positions selected (--start {a.start!r}, --minutes {a.minutes}): nothing to replay")
+
 # clean state
 c.reset_track_and_score()
 c.contestanttrack.calculator_finished = False
