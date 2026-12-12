@@ -83,6 +83,21 @@ spec:
           - mountPath: /secret
             readOnly: true
             name: firebase
+        # The heartbeat file is first written about 10 s after the worker is ready. Start-up took 20 s on a quiet
+        # node but over 60 s on a busy one, where a liveness check that started after 30 s killed every new pod
+        # before it was ready (crash loop during a contest). The startup probe allows up to 3 minutes; the liveness
+        # check only starts once it has succeeded.
+        startupProbe:
+          exec:
+            command: [
+                "bash",
+                "-c",
+                "python /src/celery_liveness.py"
+            ]
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 16
         livenessProbe:
           exec:
             # bash is needed to replace the environment variable
@@ -91,7 +106,6 @@ spec:
                 "-c",
                 "python /src/celery_liveness.py"
             ]
-          initialDelaySeconds: 30  # startup takes some time
           periodSeconds: 12  # default is quite often and celery uses a lot cpu/ram then.
           timeoutSeconds: 10
           failureThreshold: 2
