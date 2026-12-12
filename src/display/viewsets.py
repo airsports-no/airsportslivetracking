@@ -1761,7 +1761,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         """
         contest = self.get_object()
         contest_teams = ContestTeam.objects.filter(contest=contest)
-        response = Response(ContestTeamNestedSerialiser(contest_teams, many=True).data)
+        response = Response(ContestTeamNestedSerialiser(contest_teams, many=True, context={"request": request}).data)
 
         if contest.is_public and not request.user.is_authenticated:
             # Team lists can change during signup/withdrawal.
@@ -2124,7 +2124,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
             raise drf_exceptions.ValidationError(exc.messages if hasattr(exc, "messages") else str(exc))
         return Response(
             {
-                "imported": ContestTeamNestedSerialiser(imported, many=True).data,
+                "imported": ContestTeamNestedSerialiser(imported, many=True, context={"request": request}).data,
                 "already_registered": already_registered,
                 "not_imported": not_imported,
             },
@@ -3198,7 +3198,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         contestant.save()
         ContestantTaskCompiler(contestant).compile(force=True)
 
-        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(contestant)
+        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(contestant, context={"request": request})
         return Response(response_serialiser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
@@ -4745,7 +4745,7 @@ class ContestantViewSet(ModelViewSet):
             transaction.on_commit(lambda: ws.transmit_contestant(new_contestant))
             transaction.on_commit(lambda: recalculate_existing_positions.delay(new_contestant.pk))
 
-        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(new_contestant)
+        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(new_contestant, context={"request": request})
         return Response(response_serialiser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])

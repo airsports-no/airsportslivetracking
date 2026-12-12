@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-12
+#### Backend
+- **Crew e-mail and phone are only included for contest managers (no app release needed unless the app reads them from these payloads):** in the nested crew (`team.crew.member1`/`member2`) of the navigation task detail, contestants, teams and contest team lists, and in the websocket `contest.teams` message, `email`, `phone`, `validated`, `creation_time` and `app_aircraft_registration` are left out for everyone except users who may manage the contest and the person themselves; names, picture, country and id are unchanged. The `tracker` of a pilot or co-pilot entry in `tracker_id_display` (the person's e-mail) is an empty string for the same viewers. The app's own profile endpoint is unchanged.
+
 ### 2026-12-07
 #### Backend
 - **Task detail: faster and one additive key (no app release needed):** the detail of a navigation task (`navigationtasks/<id>/`, which the scheduling page and the task page read) works out the clashes with other tasks (`overlap_warnings`, `overlapping_tasks`, with the same `visible` and `null` values for a user without access) and the first/last position times of all flights together, so the number of queries no longer grows with the number of flights; the values are the same as before. It gains the read-only key `contest_name`. The batch update of the flights of a task (website only) now answers 400 with a message for an invalid change and lists the flights it skipped; nothing in the app's endpoints changed.
