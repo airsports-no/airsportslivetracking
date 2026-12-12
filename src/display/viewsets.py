@@ -23,6 +23,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 import pytz
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Prefetch, Q
+from django.core.files.uploadhandler import FileUploadHandler, StopUpload
 from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -3723,6 +3724,33 @@ def generate_score_data(contestant_pk):
     return data
 
 
+MAX_GPX_UPLOAD_BYTES = 25 * 1024 * 1024
+GPX_TOO_LARGE_MESSAGE = f"The GPX file is too large (maximum {MAX_GPX_UPLOAD_BYTES // (1024 * 1024)} MB)."
+
+
+class _MaxSizeUploadHandler(FileUploadHandler):
+    """Counts the bytes of every file part and stops the upload once they pass ``limit``.
+
+    Runs before Django's own handlers, so an oversized upload is never written to memory or a temporary file.
+    """
+
+    def __init__(self, request=None, limit: int = MAX_GPX_UPLOAD_BYTES):
+        super().__init__(request)
+        self.limit = limit
+        self.received = 0
+        self.exceeded = False
+
+    def receive_data_chunk(self, raw_data, start):
+        self.received += len(raw_data)
+        if self.received > self.limit:
+            self.exceeded = True
+            raise StopUpload(connection_reset=False)
+        return raw_data
+
+    def file_complete(self, file_size):
+        return None
+
+
 @extend_schema_view(
     **{
         action_name: extend_schema(parameters=_NAVIGATION_TASK_NESTED_PATH_PARAMETERS)
@@ -4328,7 +4356,8 @@ class ContestantViewSet(ModelViewSet):
     @action(detail=True, methods=["post"])
     def gpx_track(self, request, pk=None, **kwargs):
         """
-        Consumes a FC GPX file that contains the GPS track of a contestant. Mirrors the classic
+        Consumes a FC GPX file that contains the GPS track of a contestant, either as a multipart
+        file field ``track_file`` or (legacy) a JSON body with base64 ``track_file``. Mirrors the classic
         upload_gpx_track_for_contesant view's guards: refuses while the calculator is running,
         and validates the GPX content itself (not just its base64 encoding) before wiping the
         existing track.
@@ -4343,10 +4372,36 @@ class ContestantViewSet(ModelViewSet):
         # existing track: reset_track_and_score() used to run unconditionally first, so a
         # missing or malformed upload destroyed the contestant's positions/score log and
         # returned a 400 with nothing to replace them.
-        serialiser = self.get_serializer(data=request.data)
-        serialiser.is_valid(raise_exception=True)
-        track_file = serialiser.validated_data["track_file"]
-        decoded_track_file = base64.decodebytes(bytes(track_file, "utf-8")).decode("utf-8")
+        # Refuse an oversized multipart body before Django parses it (and spools it to a temporary file). The
+        # Content-Length check rejects honest clients at once; the upload handler stops reading a body without
+        # one (chunked) as soon as it passes the limit.
+        if request.content_type.startswith("multipart/"):
+            declared_length = int(request.META.get("CONTENT_LENGTH") or 0)
+            if declared_length > MAX_GPX_UPLOAD_BYTES:
+                raise drf_exceptions.ValidationError({"track_file": GPX_TOO_LARGE_MESSAGE})
+            size_limit = _MaxSizeUploadHandler(request._request, limit=MAX_GPX_UPLOAD_BYTES)
+            request._request.upload_handlers.insert(0, size_limit)
+        else:
+            size_limit = None
+        uploaded_file = request.FILES.get("track_file")
+        if size_limit is not None and size_limit.exceeded:
+            raise drf_exceptions.ValidationError({"track_file": GPX_TOO_LARGE_MESSAGE})
+        if uploaded_file is not None:
+            # Multipart upload: file parts are not subject to DATA_UPLOAD_MAX_MEMORY_SIZE.
+            if uploaded_file.size > MAX_GPX_UPLOAD_BYTES:
+                raise drf_exceptions.ValidationError(
+                    {"track_file": GPX_TOO_LARGE_MESSAGE}
+                )
+            try:
+                decoded_track_file = uploaded_file.read().decode("utf-8")
+            except UnicodeDecodeError:
+                raise drf_exceptions.ValidationError({"track_file": "The GPX file must be UTF-8 encoded text."})
+        else:
+            # Legacy form: JSON body with a base64 encoded file (kept for existing external clients).
+            serialiser = self.get_serializer(data=request.data)
+            serialiser.is_valid(raise_exception=True)
+            track_file = serialiser.validated_data["track_file"]
+            decoded_track_file = base64.decodebytes(bytes(track_file, "utf-8")).decode("utf-8")
         try:
             validate_gpx_file(decoded_track_file)
         except Exception as e:

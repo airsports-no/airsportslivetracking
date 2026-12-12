@@ -8,19 +8,6 @@ interface UploadGpxModalProps {
   onUploaded: () => void;
 }
 
-const readFileAsBase64 = (file: File): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      // readAsDataURL prefixes with "data:<mime>;base64," - the API wants just the base64 body.
-      const commaIndex = result.indexOf(',');
-      resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
-    reader.readAsDataURL(file);
-  });
-
 const UploadGpxModal = forwardRef<HTMLDialogElement, UploadGpxModalProps>(
   ({ contestId, navigationTaskId, contestantId, onUploaded }, ref) => {
     const [file, setFile] = useState<File | null>(null);
@@ -33,8 +20,7 @@ const UploadGpxModal = forwardRef<HTMLDialogElement, UploadGpxModalProps>(
       setBusy(true);
       setError(null);
       try {
-        const base64 = await readFileAsBase64(file);
-        await uploadGpxTrack(contestId, navigationTaskId, contestantId, base64);
+        await uploadGpxTrack(contestId, navigationTaskId, contestantId, file);
         setFile(null);
         (ref as React.RefObject<HTMLDialogElement>).current?.close();
         onUploaded();
