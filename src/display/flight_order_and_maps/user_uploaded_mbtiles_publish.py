@@ -6,8 +6,6 @@ from pathlib import Path
 
 import requests
 from django.conf import settings
-from kubernetes import client, config
-from kubernetes.stream import stream
 
 from display.models.user_uploaded_map import UserUploadedMap
 
@@ -54,6 +52,10 @@ def request_mbtiles_reload() -> None:
 
     namespace = getattr(settings, "MBTILES_RELOAD_NAMESPACE", "default")
     label_selector = getattr(settings, "MBTILES_RELOAD_POD_LABEL_SELECTOR", "service=mbtiles")
+
+    # Imported lazily: the kubernetes client costs ~40 MB and is only needed here.
+    from kubernetes import client, config
+    from kubernetes.stream import stream
 
     config.load_incluster_config()
     core_v1_api = client.CoreV1Api()
