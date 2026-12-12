@@ -2,6 +2,9 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './personpickerwidget.css';
 import PersonPickerMount from './components/common/PersonPickerMount';
+import { installDomMutationGuard } from './utils/domMutationGuard';
+
+installDomMutationGuard();
 
 /**
  * Mounts the person type-ahead on server-rendered Django pages. Put

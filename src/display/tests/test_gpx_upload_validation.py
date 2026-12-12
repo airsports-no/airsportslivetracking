@@ -145,3 +145,60 @@ class TestGpxTrackRestActionValidatesBeforeDestroying(APITestCase):
         self.assertEqual(self.contestant.track_version, track_version_before + 1)
         mock_import.apply_async.assert_called_once()
 
+
+    @patch("display.viewsets.import_gpx_track")
+    def test_multipart_upload_resets_track_and_dispatches_import(self, mock_import, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        track_version_before = self.contestant.track_version
+        upload = SimpleUploadedFile("track.gpx", GPX_VALID_TZ_AWARE.encode("utf-8"), content_type="application/gpx+xml")
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.contestant.refresh_from_db()
+        self.assertEqual(self.contestant.track_version, track_version_before + 1)
+        mock_import.apply_async.assert_called_once_with((self.contestant.pk, GPX_VALID_TZ_AWARE))
+
+    def test_multipart_invalid_gpx_does_not_reset_track(self, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        track_version_before = self.contestant.track_version
+        upload = SimpleUploadedFile("track.gpx", GPX_TIMELESS_POINT.encode("utf-8"))
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 400)
+        self.contestant.refresh_from_db()
+        self.assertEqual(self.contestant.track_version, track_version_before)
+
+    @patch("display.viewsets.MAX_GPX_UPLOAD_BYTES", 10)
+    def test_multipart_too_large_file_is_rejected_without_reset(self, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        track_version_before = self.contestant.track_version
+        upload = SimpleUploadedFile("track.gpx", GPX_VALID_TZ_AWARE.encode("utf-8"))
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("too large", str(response.content))
+        self.contestant.refresh_from_db()
+        self.assertEqual(self.contestant.track_version, track_version_before)
+
+
+class TestMaxSizeUploadHandler(TestCase):
+    """A body without Content-Length (chunked) is cut off while it is read, before it reaches memory or disk."""
+
+    def test_passes_chunks_through_up_to_the_limit(self):
+        from display.viewsets import _MaxSizeUploadHandler
+
+        handler = _MaxSizeUploadHandler(limit=10)
+        self.assertEqual(handler.receive_data_chunk(b"12345", 0), b"12345")
+        self.assertEqual(handler.receive_data_chunk(b"67890", 5), b"67890")
+        self.assertFalse(handler.exceeded)
+
+    def test_stops_the_upload_past_the_limit(self):
+        from django.core.files.uploadhandler import StopUpload
+
+        from display.viewsets import _MaxSizeUploadHandler
+
+        handler = _MaxSizeUploadHandler(limit=10)
+        handler.receive_data_chunk(b"12345678", 0)
+        with self.assertRaises(StopUpload):
+            handler.receive_data_chunk(b"901", 8)
+        self.assertTrue(handler.exceeded)

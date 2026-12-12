@@ -1,4 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  exitFullscreen,
+  getFullscreenElement,
+  isFullscreenSupported,
+  onFullscreenChange,
+  requestElementFullscreen,
+} from '../../utils/fullscreen';
 import { ColumnDef, createColumnHelper } from '@tanstack/react-table';
 import { DataTable } from '../../components/common/DataTable/DataTable';
 import { useContestResultsWebSocket } from '../../hooks/useContestResultsWebSocket';
@@ -67,18 +74,17 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenSupported = useMemo(() => isFullscreenSupported(), []);
 
   useEffect(() => {
-    const handleFullscreenChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    return onFullscreenChange(() => setIsFullscreen(getFullscreenElement() === containerRef.current));
   }, []);
 
   const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+    if (getFullscreenElement()) {
+      exitFullscreen().catch(() => {});
     } else {
-      containerRef.current?.requestFullscreen().catch(() => {});
+      requestElementFullscreen(containerRef.current).catch(() => {});
     }
   }, []);
 
@@ -621,10 +627,12 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
           </div>
           <h2 className="text-2xl font-bold text-center">{results.name}</h2>
           <div className="flex-1 flex justify-end gap-2">
-            <button type="button" onClick={toggleFullscreen} className="btn btn-sm btn-outline gap-2">
-              {isFullscreen ? <Minimize2Icon size={16} /> : <Maximize2Icon size={16} />}
-              {isFullscreen ? 'Exit full screen' : 'Full screen'}
-            </button>
+            {fullscreenSupported && (
+              <button type="button" onClick={toggleFullscreen} className="btn btn-sm btn-outline gap-2">
+                {isFullscreen ? <Minimize2Icon size={16} /> : <Maximize2Icon size={16} />}
+                {isFullscreen ? 'Exit full screen' : 'Full screen'}
+              </button>
+            )}
             <a
               href={reverse('contests-results-csv', contestId ?? 0)}
               className="btn btn-sm btn-outline gap-2"
