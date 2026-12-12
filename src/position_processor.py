@@ -62,7 +62,10 @@ def on_message(ws, message):
 
 
 def on_error(ws, error):
-    logger.error(f"Websocket error: {error}")
+    # Also called for an ordinary lost connection (e.g. Traccar restarting); the main loop reconnects.
+    # A persistent outage is reported once as an ERROR by check_connection() and the connection-count
+    # error below, so this is only a warning (Sentry turns ERROR logs into issues, WARNING stays a breadcrumb).
+    logger.warning(f"Websocket error: {error}")
 
 
 def on_close(ws, *args, **kwargs):
@@ -172,10 +175,12 @@ if __name__ == "__main__":
         try:
             traccar = Traccar.create_from_configuration()
             cookies = traccar.session.cookies.get_dict()
-        except Exception:
-            logger.exception("Connection error connecting to traccar")
+        except Exception as error:
+            # Retried every 5 seconds, so a single failure (Traccar restarting) is only a warning; an ERROR is
+            # raised once, when the failure has persisted.
+            logger.warning("Connection error connecting to traccar: %s: %s", type(error).__name__, error)
             failed_connecting_count += 1
-            if failed_connecting_count >= FAILED_TRACCAR_CONNECTION_COUNT_LIMIT:
+            if failed_connecting_count == FAILED_TRACCAR_CONNECTION_COUNT_LIMIT:
                 logger.error("Failed connecting to traccar %d consecutive times", failed_connecting_count)
             time.sleep(5)
             continue
