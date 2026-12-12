@@ -235,7 +235,8 @@ def _main_stream(points: list[dict]) -> list[dict]:
         candidates = [stream for stream in streams[-GPX_MAXIMUM_STREAMS_COMPARED:] if _is_reachable(stream[-1], point)]
         if candidates:
             stream = max(candidates, key=len)
-            streams.remove(stream)
+            # By identity: list.remove() compares the streams' contents point by point
+            del streams[next(i for i in range(len(streams) - 1, -1, -1) if streams[i] is stream)]
         else:
             stream = []
         stream.append(point)
