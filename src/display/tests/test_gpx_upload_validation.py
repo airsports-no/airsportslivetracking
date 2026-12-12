@@ -179,3 +179,26 @@ class TestGpxTrackRestActionValidatesBeforeDestroying(APITestCase):
         self.assertIn("too large", str(response.content))
         self.contestant.refresh_from_db()
         self.assertEqual(self.contestant.track_version, track_version_before)
+
+
+class TestMaxSizeUploadHandler(TestCase):
+    """A body without Content-Length (chunked) is cut off while it is read, before it reaches memory or disk."""
+
+    def test_passes_chunks_through_up_to_the_limit(self):
+        from display.viewsets import _MaxSizeUploadHandler
+
+        handler = _MaxSizeUploadHandler(limit=10)
+        self.assertEqual(handler.receive_data_chunk(b"12345", 0), b"12345")
+        self.assertEqual(handler.receive_data_chunk(b"67890", 5), b"67890")
+        self.assertFalse(handler.exceeded)
+
+    def test_stops_the_upload_past_the_limit(self):
+        from django.core.files.uploadhandler import StopUpload
+
+        from display.viewsets import _MaxSizeUploadHandler
+
+        handler = _MaxSizeUploadHandler(limit=10)
+        handler.receive_data_chunk(b"12345678", 0)
+        with self.assertRaises(StopUpload):
+            handler.receive_data_chunk(b"901", 8)
+        self.assertTrue(handler.exceeded)

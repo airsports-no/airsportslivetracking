@@ -77,7 +77,8 @@ function Crew({ members, club, slim }: { members: Member[]; club?: string | null
     const shown = pinned ?? auto;
     return (
         <div className="flex items-center gap-3 min-w-0">
-            <CrewMember person={members[shown]} club={shown === 0 ? club : undefined} slim={slim} />
+            {/* Keyed by who is shown, so a picture that failed for one member is tried again when they come round again */}
+            <CrewMember key={shown} person={members[shown]} club={shown === 0 ? club : undefined} slim={slim} />
             <div className="flex flex-col gap-1 flex-none" role="group" aria-label="Pilot or navigator">
                 {members.map((member, index) => (
                     <button key={index} type="button"

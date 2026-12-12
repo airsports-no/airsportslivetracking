@@ -25,6 +25,12 @@ from live_position_transmitter import live_position_transmitter_process
 from calculator_pool_scaler import run_forever as run_calculator_pool_scaler, scaling_enabled
 
 import websocket
+from sentry_sdk.integrations.logging import ignore_logger
+
+# websocket-client logs its own ERROR for every refused or lost connection (Traccar restarting), which Sentry turns
+# into an issue per retry. Our on_error() logs these as warnings, and a persistent outage is reported once as an
+# ERROR by the connection-count check below; the library's own records stay in the logs but are not sent to Sentry.
+ignore_logger("websocket")
 
 dictConfig(log_configuration.LOG_CONFIGURATION)
 
