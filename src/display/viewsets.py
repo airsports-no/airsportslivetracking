@@ -298,6 +298,11 @@ from live_tracking_map import settings
 from playback_tools.playback import validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
+
+# See ContestantViewSet.slice: how long after finished_by_time a slice is trusted to be complete even if the
+# calculator never reported finished.
+SLICE_IMMUTABLE_GRACE_AFTER_FINISH = datetime.timedelta(hours=24)
+
 logger = logging.getLogger(__name__)
 
 
@@ -4077,8 +4082,14 @@ class ContestantViewSet(ModelViewSet):
         current_count = positions_qs.count()
 
         # 2. Determine if this specific slice is truly immutable.
+        # finished_by_time passing is NOT enough on its own: a calculator that is running behind real
+        # time (it processes and stores positions late) is still appending to old slices, and the CDN
+        # would keep an incomplete one for a year. Only trust the clock once the flight has been over
+        # for SLICE_IMMUTABLE_GRACE_AFTER_FINISH, so a calculator that never finished does not leave
+        # slices uncacheable forever.
         is_immutable = (hasattr(contestant, "contestanttrack") and contestant.contestanttrack.calculator_finished) or (
-            contestant.finished_by_time and contestant.finished_by_time < now
+            contestant.finished_by_time is not None
+            and contestant.finished_by_time < now - SLICE_IMMUTABLE_GRACE_AFTER_FINISH
         )
 
         # 3. Create a sensitive ETag including the count of positions.
