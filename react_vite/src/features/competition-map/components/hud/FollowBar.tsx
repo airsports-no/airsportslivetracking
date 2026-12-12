@@ -96,14 +96,16 @@ function Crew({ members, club, slim }: { members: Member[]; club?: string | null
 
 function CrewMember({ person, club, slim = false }: { person: Member; club?: string | null; slim?: boolean }) {
     const initials = `${person.first_name?.[0] ?? ''}${person.last_name?.[0] ?? ''}`;
+    // A picture that fails to load (flaky connection, deleted file) falls back to the initials placeholder.
+    const [failedPicture, setFailedPicture] = useState<string | null>(null);
     // Slim (above the replay bar): a small photo, the same size everywhere.
     const photo = slim
         ? 'w-8 h-10 min-[100rem]:w-12 min-[100rem]:h-[3.75rem]'
         : 'w-11 h-14 sm:w-14 sm:h-[4.5rem] min-[100rem]:w-24 min-[100rem]:h-[7.5rem]';
     return (
         <div className="flex items-center gap-2.5 min-[100rem]:gap-4 min-w-0">
-            {person.picture ? (
-                <img src={person.picture} alt="" className={`${photo} rounded-md object-cover object-top flex-none [@media(max-height:500px)]:hidden`} />
+            {person.picture && failedPicture !== person.picture ? (
+                <img src={person.picture} alt="" onError={() => setFailedPicture(person.picture ?? null)} className={`${photo} rounded-md object-cover object-top flex-none [@media(max-height:500px)]:hidden`} />
             ) : (
                 <div className={`${photo} rounded-md flex-none flex items-center justify-center hud-figure text-xl [@media(max-height:500px)]:hidden`} style={{ background: 'var(--hud-raised)' }}>
                     {initials}
