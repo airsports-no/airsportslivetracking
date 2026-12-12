@@ -1,6 +1,9 @@
+import asyncio
 import datetime
 import json
 import logging
+import os
+import threading
 import time
 from typing import List, Optional, Dict, Any, TYPE_CHECKING
 
@@ -216,17 +219,44 @@ def serialize_contestant(c: "Contestant") -> dict:
     }
 
 
+# hidden_gate_names() is called for (nearly) every websocket message a live calculator sends, i.e. several times per
+# position. For a contestant whose compiled route is in the legacy names-only format (every legacy task type, e.g. Air
+# Sports Challenge) effective_waypoints_for() rebuilds the whole effective route each time: 40 ms for a 162-point
+# route, which alone held a calculator below real-time speed (contest 1025, 2026-12-12). The names only change with
+# the contestant's task configuration, so they are kept per configuration version, and for at most
+# HIDDEN_GATE_NAMES_TTL_SECONDS to bound staleness for changes that do not touch the configuration (a route edit).
+HIDDEN_GATE_NAMES_TTL_SECONDS = 30
+_HIDDEN_GATE_NAMES_CACHE_SIZE = 256
+_hidden_gate_names_cache: Dict[tuple, tuple] = {}
+
+
 def hidden_gate_names(contestant: "Contestant") -> set:
     """
     The names of the secret and unknown-leg gates, for a task that keeps them hidden (display_secrets off): nothing
     about them may leave the server, as the map's own filtering is only advisory. Empty when the task shows secrets.
+    Read only: callers must not change the returned set.
     """
     if contestant.navigation_task.display_secrets:
         return set()
     from display.services.gate_results import HIDDEN_GATES, effective_waypoints_for
 
-    waypoints = effective_waypoints_for(contestant)
-    return {w.name for w in waypoints if w.type in HIDDEN_GATES}
+    config = getattr(contestant, "contestanttaskconfiguration", None)
+    key = (
+        contestant.pk,
+        contestant.navigation_task.route_id,
+        getattr(config, "pk", None),
+        getattr(config, "updated_at", None),
+        getattr(config, "is_valid", None),
+    )
+    now = time.monotonic()
+    cached = _hidden_gate_names_cache.get(key)
+    if cached is not None and cached[0] > now:
+        return cached[1]
+    names = {w.name for w in effective_waypoints_for(contestant) if w.type in HIDDEN_GATES}
+    if len(_hidden_gate_names_cache) >= _HIDDEN_GATE_NAMES_CACHE_SIZE:
+        _hidden_gate_names_cache.clear()
+    _hidden_gate_names_cache[key] = (now + HIDDEN_GATE_NAMES_TTL_SECONDS, names)
+    return names
 
 
 def generate_contestant_data_block(
@@ -284,6 +314,47 @@ def generate_contestant_data_block(
     return data
 
 
+# async_to_sync() called from a plain thread (a live calculator) runs every send in a brand-new event loop, and
+# channels_redis keeps its connection pools per event loop: each group_send opened a new Redis connection (connect,
+# AUTH, HELLO, CLIENT SETINFO), ran, and closed it again - 5 ms locally, 12 ms in production, several times per
+# position. A process that sends continuously opts in to one long-lived event loop thread instead, so the channel
+# layer's connections are reused (0.5 ms a send locally). Per process: a forked child (celery prefork) starts its own.
+_persistent_loop: Optional[asyncio.AbstractEventLoop] = None
+_persistent_loop_pid: Optional[int] = None
+_persistent_loop_lock = threading.Lock()
+_persistent_loop_enabled = False
+PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS = 30
+
+
+def use_persistent_event_loop():
+    """
+    Send this process's websocket messages through one long-lived event loop (see above). Not under the unit tests:
+    there the in-memory channel layer is read from the tests' own event loops.
+    """
+    global _persistent_loop_enabled
+    from django.conf import settings
+
+    if not getattr(settings, "IS_UNIT_TESTING", False):
+        _persistent_loop_enabled = True
+
+
+def _get_persistent_loop() -> asyncio.AbstractEventLoop:
+    global _persistent_loop, _persistent_loop_pid
+    with _persistent_loop_lock:
+        if _persistent_loop is None or _persistent_loop_pid != os.getpid() or _persistent_loop.is_closed():
+            loop = asyncio.new_event_loop()
+            threading.Thread(target=loop.run_forever, name="websocket-sender", daemon=True).start()
+            _persistent_loop, _persistent_loop_pid = loop, os.getpid()
+        return _persistent_loop
+
+
+def _group_send(channel_layer, group_key: str, data: dict):
+    if _persistent_loop_enabled:
+        future = asyncio.run_coroutine_threadsafe(channel_layer.group_send(group_key, data), _get_persistent_loop())
+        return future.result(timeout=PERSISTENT_LOOP_SEND_TIMEOUT_SECONDS)
+    return async_to_sync(channel_layer.group_send)(group_key, data)
+
+
 class WebsocketFacade:
     def __init__(self):
         self.channel_layer = get_channel_layer()
@@ -307,7 +378,7 @@ class WebsocketFacade:
         for group_key, data in self._buffer:
             if redis_available:
                 try:
-                    async_to_sync(self.channel_layer.group_send)(group_key, data)
+                    _group_send(self.channel_layer, group_key, data)
                 except (RedisError, ReadOnlyError):
                     redis_available = False
                     still_buffered.append((group_key, data))
@@ -329,7 +400,7 @@ class WebsocketFacade:
         self._flush_buffer()
 
         try:
-            async_to_sync(self.channel_layer.group_send)(group_key, data)
+            _group_send(self.channel_layer, group_key, data)
         except (RedisError, ReadOnlyError) as e:
             if len(self._buffer) < self._max_buffer_size:
                 self._buffer.append((group_key, data))
