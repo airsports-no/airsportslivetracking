@@ -93,13 +93,17 @@ export async function uploadGpxTrack(
   contestId: number,
   navigationTaskId: number,
   contestantId: number,
-  base64TrackFile: string
+  trackFile: File
 ): Promise<void> {
   const url = reverse('contestants-gpx-track', contestId, navigationTaskId, contestantId);
+  // Multipart so the file is not counted against Django's JSON/body memory limit.
+  // Do not set Content-Type: the browser adds the multipart boundary.
+  const formData = new FormData();
+  formData.append('track_file', trackFile);
   const response = await fetch(url, {
     method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ track_file: base64TrackFile }),
+    headers: { 'X-CSRFToken': getCookie('csrftoken')! },
+    body: formData,
   });
   if (!response.ok) {
     const errorMessages = await getErrorMessages(response);
