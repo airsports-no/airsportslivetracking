@@ -8,7 +8,7 @@ import datetime
 import gpxpy
 from django.test import SimpleTestCase
 
-from playback_tools.playback import gpx_points_to_positions
+from playback_tools.playback import GpxPointsSummary, gpx_points_to_positions, summarise_gpx_points
 
 START = datetime.datetime(2026, 12, 12, 10, 55, 0, 153000, tzinfo=datetime.timezone.utc)
 # About 80 knots northwards
@@ -89,3 +89,61 @@ class GpxNoiseBurstAndInvalidPointsTest(SimpleTestCase):
         positions = imported(points)
         self.assertEqual(2, len(positions))
         self.assertTrue(all(p["latitude"] < 90 for p in positions))
+
+
+def summary(points) -> GpxPointsSummary:
+    return summarise_gpx_points(gpxpy.parse(gpx_file(points)))
+
+
+class GpxPointsSummaryTest(SimpleTestCase):
+    def test_nothing_left_out(self):
+        result = summary([aircraft(second) for second in range(30)])
+        self.assertEqual(GpxPointsSummary(total=30, kept=30), result)
+        self.assertEqual(0, result.left_out)
+        self.assertEqual("", result.message())
+
+    def test_interleaved_stray_points_count_as_a_second_track(self):
+        points = []
+        for second in range(60):
+            points.append(aircraft(second))
+            if 20 <= second < 40:
+                points.append(stray(second))
+        result = summary(points)
+        self.assertEqual(GpxPointsSummary(total=80, kept=60, second_track=20), result)
+        self.assertEqual(
+            "20 of 80 points in the uploaded file were left out: 20 belonged to a second track interleaved with the "
+            "aircraft's. The track was imported without them; check the file if this is unexpected.",
+            result.message(),
+        )
+
+    def test_a_burst_of_noise_counts_as_impossible_speeds_and_bad_coordinates_are_counted(self):
+        noise = [(START + datetime.timedelta(seconds=100 + i), float(i % 2), float(i + 1), 0.0) for i in range(25)]
+        points = (
+            [aircraft(s) for s in range(100)]
+            + noise
+            + [aircraft(s) for s in range(125, 225)]
+            + [(START + datetime.timedelta(seconds=300), 91.0, 1.7, 700.0)]
+        )
+        result = summary(points)
+        self.assertEqual(GpxPointsSummary(total=226, kept=200, impossible_speed=25, invalid_coordinates=1), result)
+        self.assertEqual(
+            "26 of 226 points in the uploaded file were left out: 25 implied impossible speeds and 1 had invalid "
+            "coordinates. The track was imported without them; check the file if this is unexpected.",
+            result.message(),
+        )
+
+    def test_the_summary_matches_the_positions_imported(self):
+        points = [stray(0)]
+        for second in range(1, 60):
+            points.append(aircraft(second))
+            if second % 2:
+                points.append(stray(second))
+        result = summary(points)
+        self.assertEqual(len(imported(points)), result.kept)
+        self.assertEqual(result.total, result.kept + result.left_out)
+
+    def test_large_numbers_are_grouped_and_a_single_point_is_singular(self):
+        message = GpxPointsSummary(total=4567, kept=4566, impossible_speed=1).message()
+        self.assertTrue(
+            message.startswith("1 of 4,567 points in the uploaded file was left out: 1 implied an impossible speed.")
+        )

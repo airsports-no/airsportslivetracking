@@ -295,7 +295,7 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import validate_gpx_file
+from playback_tools.playback import summarise_gpx_points, validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
 
@@ -4371,7 +4371,9 @@ class ContestantViewSet(ModelViewSet):
         file field ``track_file`` or (legacy) a JSON body with base64 ``track_file``. Mirrors the classic
         upload_gpx_track_for_contesant view's guards: refuses while the calculator is running,
         and validates the GPX content itself (not just its base64 encoding) before wiping the
-        existing track.
+        existing track. Answers 201 with ``{}``, or, when the import will leave points of the file out
+        (see playback_tools.playback.GpxPointsSummary), with ``warning`` (plain words for the organiser)
+        and the counts in ``left_out_points``.
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         if is_calculator_running(contestant.pk):
@@ -4414,12 +4416,19 @@ class ContestantViewSet(ModelViewSet):
             track_file = serialiser.validated_data["track_file"]
             decoded_track_file = base64.decodebytes(bytes(track_file, "utf-8")).decode("utf-8")
         try:
-            validate_gpx_file(decoded_track_file)
+            gpx = validate_gpx_file(decoded_track_file)
         except Exception as e:
             raise drf_exceptions.ValidationError(str(e))
+        # The import runs in the background, but which points it leaves out (a second interleaved track, impossible
+        # speeds, invalid coordinates) depends on the file alone, so the organiser is told here, with the upload's answer.
+        summary = summarise_gpx_points(gpx)
         contestant.reset_track_and_score()
         import_gpx_track.apply_async((contestant.pk, decoded_track_file))
-        return Response({}, status=status.HTTP_201_CREATED)
+        if not summary.left_out:
+            return Response({}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"warning": summary.message(), "left_out_points": summary.as_dict()}, status=status.HTTP_201_CREATED
+        )
 
     @action(detail=True, methods=["post"])
     def terminate(self, request, pk=None, **kwargs):

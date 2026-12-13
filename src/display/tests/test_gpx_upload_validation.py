@@ -51,6 +51,17 @@ GPX_VALID_TZ_AWARE = """<?xml version="1.0" encoding="UTF-8"?>
   </trkseg></trk>
 </gpx>"""
 
+# The third point is 1 degree (60 NM) away, a second after the second one
+GPX_WITH_A_STRAY_POINT = """<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test">
+  <trk><trkseg>
+    <trkpt lat="60.0" lon="11.0"><time>2026-01-01T10:00:00Z</time></trkpt>
+    <trkpt lat="60.0005" lon="11.0"><time>2026-01-01T10:00:01Z</time></trkpt>
+    <trkpt lat="61.0" lon="11.0"><time>2026-01-01T10:00:02Z</time></trkpt>
+    <trkpt lat="60.001" lon="11.0"><time>2026-01-01T10:00:03Z</time></trkpt>
+  </trkseg></trk>
+</gpx>"""
+
 
 class TestValidateGpxFile(TestCase):
     def test_timeless_point_raises_invalid_gpx_time_exception_not_attributeerror(self):
@@ -179,6 +190,32 @@ class TestGpxTrackRestActionValidatesBeforeDestroying(APITestCase):
         self.assertIn("too large", str(response.content))
         self.contestant.refresh_from_db()
         self.assertEqual(self.contestant.track_version, track_version_before)
+
+
+    @patch("display.viewsets.import_gpx_track")
+    def test_valid_file_answers_without_a_warning(self, mock_import, *args):
+        encoded = base64.b64encode(GPX_VALID_TZ_AWARE.encode("utf-8")).decode("utf-8")
+        response = self.client.post(self.url, data={"track_file": encoded}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual({}, response.json())
+
+    @patch("display.viewsets.import_gpx_track")
+    def test_left_out_points_are_reported_to_the_uploader(self, mock_import, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        upload = SimpleUploadedFile(
+            "track.gpx", GPX_WITH_A_STRAY_POINT.encode("utf-8"), content_type="application/gpx+xml"
+        )
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(
+            "1 of 4 points in the uploaded file was left out: 1 implied an impossible speed. The track was imported "
+            "without them; check the file if this is unexpected.",
+            response.json()["warning"],
+        )
+        self.assertEqual(3, response.json()["left_out_points"]["kept"])
+        self.assertEqual(1, response.json()["left_out_points"]["impossible_speed"])
+        mock_import.apply_async.assert_called_once_with((self.contestant.pk, GPX_WITH_A_STRAY_POINT))
 
 
 class TestMaxSizeUploadHandler(TestCase):
