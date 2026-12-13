@@ -85,7 +85,9 @@ def _clone_reference_waypoint(reference_waypoint, name: str):
     return clone
 
 
-def _build_compat_effective_route_waypoints_from_names(route_waypoints, effective_names: list[str]):
+def _build_compat_effective_route_waypoints_from_names(
+    route_waypoints, effective_names: list[str], leg_geometry: bool = True
+):
     if not effective_names:
         return route_waypoints
     if not route_waypoints:
@@ -104,7 +106,8 @@ def _build_compat_effective_route_waypoints_from_names(route_waypoints, effectiv
             effective_waypoints.append(by_name[name])
         else:
             effective_waypoints.append(_clone_reference_waypoint(reference_waypoint, name))
-    _recompute_leg_geometry(effective_waypoints)
+    if leg_geometry:
+        _recompute_leg_geometry(effective_waypoints)
     return effective_waypoints or route_waypoints
 
 
@@ -295,7 +298,13 @@ def get_task_catalogue_targets(navigation_task, contestant=None) -> list[dict[st
     return targets
 
 
-def get_effective_route_waypoints(navigation_task, contestant=None, include_contestant_declarations: bool = True):
+def get_effective_route_waypoints(
+    navigation_task, contestant=None, include_contestant_declarations: bool = True, leg_geometry: bool = True
+):
+    """
+    leg_geometry=False skips recomputing the legs' distances and bearings of a names-only (legacy) compiled route - for
+    a caller that only asks which gates there are and of what kind: 40 ms for a 162-point route.
+    """
     if contestant is not None and include_contestant_declarations:
         config = getattr(contestant, "contestanttaskconfiguration", None)
         if config is not None and config.is_valid:
@@ -312,5 +321,6 @@ def get_effective_route_waypoints(navigation_task, contestant=None, include_cont
             return _build_compat_effective_route_waypoints_from_names(
                 list(navigation_task.route.waypoints),
                 contestant.get_effective_waypoint_names(),
+                leg_geometry=leg_geometry,
             )
     return list(navigation_task.route.waypoints)
