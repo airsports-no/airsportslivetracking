@@ -1658,13 +1658,25 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         )
 
     @action(detail=True, methods=["get"])
+    def my_permissions(self, request, *args, **kwargs):
+        """
+        What the requesting user may do with the contest. Kept out of the shared (CDN-cached) responses such as
+        results_details, which are the same for everyone.
+        """
+        contest = self.get_object()
+        response = Response({"change_contest": request.user.has_perm("display.change_contest", contest)})
+        # Depends on who asks, and the CDN does not key on the session
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=True, methods=["get"])
     def results_details(self, request, *args, **kwargs):
         """
         Retrieve the full list of contest summaries, tasks summaries, and individual test results for the contest
         """
         contest = self.get_object()
 
-        contest.permission_change_contest = request.user.has_perm("display.change_contest", contest)
+        # The same for every viewer, so the CDN can share it: what the viewer may do is in my_permissions
         serialiser = ContestResultsDetailsSerialiser(contest)
         response = Response(serialiser.data)
 
@@ -1906,7 +1918,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         TaskSummary.objects.filter(task__contest=contest, team__pk=team_id).delete()
         TeamTestScore.objects.filter(task_test__task__contest=contest, team__pk=team_id).delete()
         ws = WebsocketFacade()
-        ws.transmit_contest_results(request.user, contest)
+        ws.transmit_contest_results(contest)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(

@@ -133,7 +133,6 @@ describe('applyScoreUpdate', () => {
       },
     ],
     contest_teams: [],
-    permission_change_contest: false,
     name: 'Contest',
   });
 
@@ -206,40 +205,24 @@ describe('useContestResultsStore.applyRealtimeMessage', () => {
     expect(useContestResultsStore.getState().results).toBe(before);
   });
 
-  it('sets results wholesale on contest.results, preserving the existing permission_change_contest when the incoming payload omits it', () => {
+  it('sets results wholesale on contest.results', () => {
     useContestResultsStore.setState({
-      results: { permission_change_contest: true } as unknown as ContestResults,
+      results: { name: 'Old' } as unknown as ContestResults,
     });
     useContestResultsStore.getState().applyRealtimeMessage({
       type: 'contest.results',
       results: { name: 'Fresh', contestsummary_set: [], task_set: [], contest_teams: [] },
     });
-    expect(useContestResultsStore.getState().results?.permission_change_contest).toBe(true);
     expect(useContestResultsStore.getState().results?.name).toBe('Fresh');
   });
 
-  it('uses the incoming permission_change_contest only when there are no existing results to preserve it from', () => {
-    // The `??` fallback only kicks in when currentResults is null/undefined
-    // (e.g. first load) - once a value exists it always wins over the
-    // incoming payload, even an explicit `false`, because `??` doesn't
-    // fall through on a defined `false`.
-    useContestResultsStore.setState({ results: null });
+  it('leaves canChangeContest alone on contest.results (it never comes with the shared results)', () => {
+    useContestResultsStore.setState({ results: null, canChangeContest: true });
     useContestResultsStore.getState().applyRealtimeMessage({
       type: 'contest.results',
-      results: { name: 'Fresh', permission_change_contest: false, contestsummary_set: [], task_set: [], contest_teams: [] },
+      results: { name: 'Fresh', contestsummary_set: [], task_set: [], contest_teams: [] },
     });
-    expect(useContestResultsStore.getState().results?.permission_change_contest).toBe(false);
-  });
-
-  it('an existing permission_change_contest of true always wins over an incoming false (only null/undefined existing falls through)', () => {
-    useContestResultsStore.setState({
-      results: { permission_change_contest: true } as unknown as ContestResults,
-    });
-    useContestResultsStore.getState().applyRealtimeMessage({
-      type: 'contest.results',
-      results: { name: 'Fresh', permission_change_contest: false, contestsummary_set: [], task_set: [], contest_teams: [] },
-    });
-    expect(useContestResultsStore.getState().results?.permission_change_contest).toBe(true);
+    expect(useContestResultsStore.getState().canChangeContest).toBe(true);
   });
 
   it('ignores contest.tasks/contest.tests/contest.teams/score.update messages when there are no results loaded yet', () => {
@@ -249,7 +232,7 @@ describe('useContestResultsStore.applyRealtimeMessage', () => {
 
   it('routes contest.tasks to applyTasksUpdate once results exist', () => {
     useContestResultsStore.setState({
-      results: { task_set: [], contestsummary_set: [], contest_teams: [], name: 'C', permission_change_contest: false, summary_score_sorting_direction: 'ascending' },
+      results: { task_set: [], contestsummary_set: [], contest_teams: [], name: 'C', summary_score_sorting_direction: 'ascending' },
     });
     useContestResultsStore.getState().applyRealtimeMessage({ type: 'contest.tasks', tasks: [{ id: 1, index: 0 }] });
     expect(useContestResultsStore.getState().results?.task_set.map((t) => t.id)).toEqual([1]);
@@ -262,8 +245,7 @@ describe('useContestResultsStore.applyRealtimeMessage', () => {
         contestsummary_set: [{ id: 1, team_name: 'A', total_score: 0, rank: 1 }],
         contest_teams: [],
         name: 'C',
-        permission_change_contest: false,
-        summary_score_sorting_direction: 'ascending',
+            summary_score_sorting_direction: 'ascending',
       },
     });
     useContestResultsStore.getState().applyRealtimeMessage({
@@ -401,5 +383,42 @@ describe('a score update of a quality task', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1); // the load of contest 6
     await vi.advanceTimersByTimeAsync(5000);
     expect(fetchMock).toHaveBeenCalledTimes(1); // the refresh of contest 5 never fires
+  });
+});
+
+describe('fetchPermissions', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useContestResultsStore.setState({ canChangeContest: false });
+  });
+
+  it('takes change_contest from the uncached my_permissions answer', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ change_contest: true }) });
+    vi.stubGlobal('fetch', fetchMock);
+    await useContestResultsStore.getState().fetchPermissions(5);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
+    expect(useContestResultsStore.getState().canChangeContest).toBe(true);
+  });
+
+  it('shows no edit controls when the request fails', async () => {
+    useContestResultsStore.setState({ canChangeContest: true });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }));
+    await useContestResultsStore.getState().fetchPermissions(5);
+    expect(useContestResultsStore.getState().canChangeContest).toBe(false);
+  });
+
+  it('does not apply the answer for a contest that is no longer shown', async () => {
+    let answerFirst: (value: unknown) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ change_contest: false }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const first = useContestResultsStore.getState().fetchPermissions(5);
+    await useContestResultsStore.getState().fetchPermissions(6);
+    answerFirst({ ok: true, json: async () => ({ change_contest: true }) });
+    await first;
+    expect(useContestResultsStore.getState().canChangeContest).toBe(false);
   });
 });

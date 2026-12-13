@@ -95,7 +95,6 @@ export interface ContestResults {
   contestsummary_set: ContestSummary[];
   task_set: Task[];
   contest_teams: ContestTeam[];
-  permission_change_contest: boolean;
   name: string;
   [key: string]: any;
 }
@@ -121,8 +120,12 @@ export interface ContestResultsState {
   // smaller concern than "the fetch that loaded this page failed" and must never hide the
   // table - useContestResultsWebSocket only ever touches this field, never `error`.
   wsConnected: boolean;
+  // Whether the viewer may change the contest (edit controls). Not part of `results`: those are cached by the CDN and
+  // the same for everyone, so this comes from the uncached contests/<id>/my_permissions/.
+  canChangeContest: boolean;
 
   fetchResults: (id: number) => Promise<void>;
+  fetchPermissions: (id: number) => Promise<void>;
   setContestId: (id: number) => void;
   setResults: (results: ContestResultsState['results']) => void;
   setLoading: (loading: boolean) => void;
@@ -312,12 +315,15 @@ const cancelScoringRefresh = () => {
   scoringRefreshTimer = undefined;
 };
 
+let permissionsRequest = 0;
+
 export const useContestResultsStore = create<ContestResultsState>((set, get) => ({
   contestId: null,
   results: null,
   loading: false,
   error: null,
   wsConnected: true,
+  canChangeContest: false,
 
   setContestId: (id) => set({ contestId: id }),
   setResults: (results) => set({ results }),
@@ -331,13 +337,7 @@ export const useContestResultsStore = create<ContestResultsState>((set, get) => 
     }
 
     if (message.type === 'contest.results' && message.results) {
-      const currentResults = get().results;
-      set({
-        results: {
-          ...message.results,
-          permission_change_contest: currentResults?.permission_change_contest ?? message.results.permission_change_contest,
-        },
-      });
+      set({ results: message.results });
       return;
     }
 
@@ -410,6 +410,23 @@ export const useContestResultsStore = create<ContestResultsState>((set, get) => 
     } catch (error: any) {
       console.error('Error fetching results:', error);
       set({ error: error.message, loading: false });
+    }
+  },
+
+  fetchPermissions: async (id: number) => {
+    // Until the answer comes, and if it fails, the page shows no edit controls; the server checks every change anyway
+    const request = ++permissionsRequest;
+    set({ canChangeContest: false });
+    try {
+      const response = await fetch(reverse('contests-my-permissions', id), { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const data = await response.json();
+      // Another contest may have been opened while this one was asked about
+      if (request === permissionsRequest) {
+        set({ canChangeContest: data.change_contest === true });
+      }
+    } catch {
+      // No edit controls
     }
   },
 
