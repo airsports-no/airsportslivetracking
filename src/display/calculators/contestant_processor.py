@@ -7,12 +7,10 @@ from queue import Full, Queue
 from typing import List, Optional, Tuple, Dict
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import transaction
-from django.db.utils import IntegrityError
 
 from display.calculators.calculator_factory import calculator_factory
-from display.calculators.full_state_send_coalescer import FINAL_FLUSH_TIME_LIMIT_SECONDS, FullStateSendCoalescer
-from display.calculators.position_send_batcher import PositionSendBatcher
+from display.calculators.calculator_output import calculator_output
+from display.calculators.full_state_send_coalescer import FINAL_FLUSH_TIME_LIMIT_SECONDS
 from display.calculators.update_score_message import PERCENTAGE_PENALTY, UpdateScoreMessage
 from display.models.contestant_track import ContestantTrack
 from display.services.task_scoring import (
@@ -46,7 +44,7 @@ from display.utilities.coordinate_utilities import (
     calculate_distance_lat_lon,
 )
 from display.calculators.calculator_utilities import refresh_contestant_in_place
-from display.models import Contestant, TrackAnnotation, ScoreLogEntry, ContestantReceivedPosition
+from display.models import Contestant, ContestantReceivedPosition
 
 DANGER_LEVEL_REPORT_INTERVAL = 5
 CHECK_BUFFERED_DATA_TIME_LIMIT = 6
@@ -171,23 +169,26 @@ class ContestantProcessor:
         if scoring_parameters(self.contestant.navigation_task).is_quality:
             refresh_contestant_quality(self.contestant)
         self.time_zone = self.contestant.navigation_task.contest.time_zone
-        self.gate_scores = {}  # Cache for GateCumulativeScore objects
         self.position_update_lock = threading.Lock()
         self.accumulated_scores = ScoreAccumulator()
         # A calculator sends several websocket messages per position: keep the channel layer's Redis connections.
         use_persistent_event_loop()
         self.websocket_facade = WebsocketFacade()
-        # The score log, annotations and basic information go out at most once per interval while run() runs (see
-        # full_state_send_coalescer.py), each send still the complete current state.
-        # A recalculation batches its position messages too (see position_send_batcher.py), and flushes the pending
-        # positions before each of those sends.
-        self.position_sends = PositionSendBatcher(self.contestant, self.websocket_facade, live=self.live_processing)
-        self.full_state_sends = FullStateSendCoalescer(
+        # Where the results go, written and sent at once (live) or in batches (a recalculation or GPX import): the
+        # only place that decides how, see calculator_output.py. Its full-state sends (the score log,
+        # annotations and basic information) go out at most once per interval while run() runs, each send still the
+        # complete current state.
+        self.output = calculator_output(
             self.contestant,
-            self.websocket_facade,
             live=self.live_processing,
-            before_each_send=None if self.live_processing else self.position_sends.flush,
+            recalculate=recalculate,
+            websocket_facade=self.websocket_facade,
+            contestant_track=self.contestant_track,
+            on_contestant_deleted=self._finalize_track_termination,
+            heartbeat=lambda: calculator_is_alive(self.contestant.pk, 30),
         )
+        self.position_sends = self.output.position_sends
+        self.full_state_sends = self.output.full_state_sends
         self.timed_queue = TimedQueue()
         self.projector = self.contestant.navigation_task.get_projector()
         self.delay = datetime.timedelta(minutes=self.contestant.navigation_task.calculation_delay_minutes)
@@ -358,6 +359,7 @@ class ContestantProcessor:
         """
         try:
             refresh_contestant_in_place(self.contestant)
+            self.output.flush()
             self.contestant_track.refresh_from_db()
             # Synchronize local score state with database to account for manual manager adjustments
             self.score = self.contestant_track.score
@@ -369,17 +371,9 @@ class ContestantProcessor:
         self.full_state_sends.send_all_now()
 
     def save_positions(self, positions: List[ContestantReceivedPosition]):
-        """
-        Bulk-inserts positions, terminating the calculator instead of raising if the contestant
-        was deleted since these positions were computed. self.contestant is only refreshed every
-        CONTESTANT_REFRESH_INTERVAL, so a deletion can otherwise go undetected until an insert
-        referencing the now-missing contestant_id hits an IntegrityError (see GH #707).
-        """
-        try:
-            ContestantReceivedPosition.objects.bulk_create(positions)
-        except IntegrityError:
-            logger.info(f"{self.contestant}: Contestant deleted during position save, terminating")
-            self._finalize_track_termination()
+        """Bulk-inserts positions, terminating the calculator if the contestant was deleted (see
+        CalculatorOutput.save_positions)."""
+        self.output.save_positions(positions)
 
     def run(self):
         """
@@ -392,8 +386,13 @@ class ContestantProcessor:
         finally:
             stop_coalescing_full_state_sends(self.contestant.pk, self.full_state_sends)
             # Normally a no-op (_run flushed before it ended); after a crash, what is left, without renewing the
-            # heartbeat of a calculator that failed.
-            self.position_sends.flush()
+            # heartbeat of a calculator that failed (or, normally, has already counted as terminated).
+            self.output.stop_heartbeat()
+            try:
+                self.output.finish()
+            except Exception:
+                logger.exception("%s: could not write the remaining results", self.contestant)
+            self.position_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
             self.full_state_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
 
     def _run(self):
@@ -560,13 +559,13 @@ class ContestantProcessor:
                 break
 
             if not self.suppress_side_effects:
-                self.position_sends.add(all_positions)
+                self.output.send_positions(all_positions)
 
         if positions_to_save:
             self.save_positions(positions_to_save)
 
         # The positions of a recalculation not yet sent go out before the final state (a no-op for a live calculator).
-        self.position_sends.flush()
+        self.position_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
 
         if number_of_positions > 0:
             self.orchestrator.finished_processing()
@@ -599,6 +598,9 @@ class ContestantProcessor:
         self.score_processing_queue.join()
         self.score_thread.join()
         self.queuer_thread.join()
+        # Every result is in the database (a no-op for a live calculator, which wrote each at once) before the final
+        # state is sent and the calculator counts as terminated.
+        self.output.finish()
         # The final state goes out before the calculator counts as terminated (and a new one may start). The heartbeat
         # is renewed before each send, so slow sends cannot let it expire and a second calculator start meanwhile.
         self.full_state_sends.flush(
@@ -916,29 +918,16 @@ class ContestantProcessor:
             string += f"\n{times_string}"
         logger.info("UPDATE_SCORE {} {}: {}{}".format(update_score_message.score_type, self.contestant, "", string))
 
-        # Optimized record_score_by_gate logic with local caching
         gate_name = update_score_message.gate.name
-        if gate_name not in self.gate_scores:
-            from display.models import GateCumulativeScore
+        if not self.output.ensure_gate_score(gate_name):
+            self._finalize_track_termination()
+            return
 
-            try:
-                gate_score, _ = GateCumulativeScore.objects.get_or_create(gate=gate_name, contestant=self.contestant)
-                self.gate_scores[gate_name] = gate_score
-            except (ObjectDoesNotExist, IntegrityError):
-                # Contestant has been deleted since this position was computed (self.contestant is only
-                # refreshed every CONTESTANT_REFRESH_INTERVAL, see GH #707). Terminate rather than retrying
-                # this get_or_create - and hitting the same FK violation - on every subsequent gate crossing
-                # until the next refresh notices the deletion.
-                logger.info(f"{self.contestant}: Contestant deleted during score update, terminating")
-                self._finalize_track_termination()
-                return
-
-        gate_score = self.gate_scores[gate_name]
         if self.suppress_side_effects:
             self.score += score
             return
 
-        entry, created = ScoreLogEntry.get_or_create_and_push(
+        entry, created = self.output.record_score_entry(
             contestant=self.contestant,
             time=update_score_message.time,
             gate=update_score_message.gate.name,
@@ -957,41 +946,10 @@ class ContestantProcessor:
         if not created:
             return
 
-        from display.models import GateCumulativeScore
-
-        gate_score.points += score
-        try:
-            # save(update_fields=...) raises NotUpdated from inside its own
-            # atomic(savepoint=False) block, which - with no savepoint of its own to unwind
-            # to - marks the *enclosing* transaction for rollback (connection.needs_rollback).
-            # Without our own savepoint here, the recovery queries in the except block below
-            # would immediately fail with TransactionManagementError instead of running.
-            # Wrapping the save in its own atomic() creates a real savepoint, so a NotUpdated
-            # here only unwinds to that savepoint and leaves the rest of the transaction usable.
-            with transaction.atomic():
-                gate_score.save(update_fields=["points"])
-        except GateCumulativeScore.NotUpdated:
-            # The row was deleted concurrently - e.g. an organizer used delete_score_item
-            # (views.py) to remove the only ScoreLogEntry for this gate, which deletes the
-            # GateCumulativeScore row too. self.gate_scores is a per-process cache that's
-            # never invalidated when a *different* request/process deletes the row out from
-            # under it, so the cached object here no longer corresponds to a real row.
-            # Recreate it seeded with just this increment, not the stale cached total.
-            gate_score, recreated = GateCumulativeScore.objects.get_or_create(
-                gate=gate_name, contestant=self.contestant, defaults={"points": score}
-            )
-            if not recreated:
-                # Another thread/process already recreated it between our failed save and
-                # this get_or_create - same safe increment-then-save as the normal path, and
-                # the same savepoint reasoning applies if it races again.
-                gate_score.points += score
-                with transaction.atomic():
-                    gate_score.save(update_fields=["points"])
-            self.gate_scores[gate_name] = gate_score
-
+        self.output.add_to_gate_score(gate_name, score)
         self.score += score
 
-        TrackAnnotation.create_and_push(
+        self.output.add_annotation(
             contestant=self.contestant,
             latitude=update_score_message.latitude,
             longitude=update_score_message.longitude,
@@ -1007,6 +965,6 @@ class ContestantProcessor:
             # without points: a flight with something in its log has flown, and one with an empty log has not.
             if logged_points != 0 or not getattr(self, "_refreshed_for_first_entry", False):
                 self._refreshed_for_first_entry = True
-                refresh_contestant_quality(self.contestant)
+                self.output.refresh_quality()
         elif score != 0:
-            self.contestant_track.increment_score(score)
+            self.output.add_to_total(score)

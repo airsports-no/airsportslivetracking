@@ -1,0 +1,406 @@
+"""
+A calculator's output (calculator_output.py): a live calculator writes every result at once, a recalculation or GPX
+import keeps them in memory and writes them in bulk at each flush - before a full-state send, when the processor reads
+its score back, when it ends (also after a crash) - and the results tables once, at the end. Both end with the same
+database.
+"""
+
+import datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from django.db import OperationalError
+from django.db.models.signals import post_save
+from django.test import TestCase, TransactionTestCase
+
+from display.calculators.calculator_output import BatchCalculatorOutput, LiveCalculatorOutput
+from display.calculators.contestant_processor import ContestantProcessor
+from display.calculators.update_score_message import UpdateScoreMessage
+from display.models import (
+    Aeroplane,
+    Contest,
+    Contestant,
+    Crew,
+    GateCumulativeScore,
+    NavigationTask,
+    Person,
+    Route,
+    ScoreLogEntry,
+    Scorecard,
+    Team,
+    TeamTestScore,
+    TrackAnnotation,
+)
+from display.models.contestant_track import ContestantTrack
+from redis_queue import RedisEmpty
+from utilities.mock_utilities import TraccarMock
+
+START = datetime.datetime(2026, 1, 1, 8, 0, tzinfo=datetime.timezone.utc)
+
+
+def message(gate_name: str, points: float, minute: int, text: str = "passing gate") -> UpdateScoreMessage:
+    return UpdateScoreMessage(
+        time=START + datetime.timedelta(minutes=minute),
+        gate=SimpleNamespace(name=gate_name, type="tp"),
+        score=points,
+        message=text,
+        latitude=60.0 + minute / 100,
+        longitude=11.0,
+        annotation_type="anomaly",
+        score_type="gate_score",
+        planned=START + datetime.timedelta(minutes=minute),
+        actual=START + datetime.timedelta(minutes=minute, seconds=points),
+    )
+
+
+def flight() -> list:
+    """Score messages of a short flight, with a repeated entry (deduplicated) and one without points."""
+    return [
+        message("SP", 3, 1),
+        message("TP1", 0, 2, "information"),
+        message("TP1", 7.5, 3),
+        message("TP1", 7.5, 3),
+        message("TP2", 0.25, 4),
+        message("FP", 12, 5),
+    ]
+
+
+class ContestantFixture:
+    @patch("display.models.contestant.get_traccar_instance", return_value=TraccarMock)
+    @patch("display.signals.get_traccar_instance", return_value=TraccarMock)
+    def setUp(self, *args):
+        self.scorecard = Scorecard.objects.create(name="Output Scorecard")
+        self.contest = Contest.objects.create(name="Output Contest", start_time=START, finish_time=START)
+        self.navigation_task = NavigationTask.objects.create(
+            name="Output Task",
+            route=Route.objects.create(name="Output Route"),
+            original_scorecard=self.scorecard,
+            scorecard=self.scorecard,
+            contest=self.contest,
+            start_time=START,
+            finish_time=START,
+        )
+        if not hasattr(self.navigation_task, "tasktest"):
+            self.navigation_task.create_results_service_test()
+            self.navigation_task.refresh_from_db()
+        self.contestants = [self.make_contestant(number) for number in (1, 2)]
+
+    def make_contestant(self, number: int) -> Contestant:
+        person = Person.objects.create(
+            first_name="Pilot", last_name=str(number), email=f"pilot{number}@example.invalid"
+        )
+        crew = Crew.objects.create(member1=person)
+        team = Team.objects.create(crew=crew, aeroplane=Aeroplane.objects.create(registration=f"OUT-{number}"))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        return Contestant.objects.create(
+            team=team,
+            navigation_task=self.navigation_task,
+            takeoff_time=now,
+            finished_by_time=now + datetime.timedelta(hours=1),
+            tracker_start_time=now - datetime.timedelta(minutes=30),
+            tracker_device_id=f"output-device-{number}",
+            contestant_number=number,
+        )
+
+    def state(self, contestant: Contestant) -> dict:
+        """What the scoring wrote for the contestant, without its ids."""
+        entry_fields = ("time", "gate", "message", "string", "points", "planned", "actual", "type")
+        entry_fields += ("offset_string", "times_string", "score_type", "score_kind")
+        entries = list(ScoreLogEntry.objects.filter(contestant=contestant).order_by("time", "pk"))
+        entry_index = {entry.pk: index for index, entry in enumerate(entries)}
+        annotation_fields = ("time", "gate", "gate_type", "type", "message", "latitude", "longitude")
+        return {
+            "score_log": [{field: getattr(entry, field) for field in entry_fields} for entry in entries],
+            "annotations": [
+                {
+                    **{field: getattr(annotation, field) for field in annotation_fields},
+                    "entry": entry_index[annotation.score_log_entry_id],
+                }
+                for annotation in TrackAnnotation.objects.filter(contestant=contestant).order_by("time", "pk")
+            ],
+            "gate_scores": dict(
+                GateCumulativeScore.objects.filter(contestant=contestant).values_list("gate", "points")
+            ),
+            "score": ContestantTrack.objects.get(contestant=contestant).score,
+            "team_test_score": TeamTestScore.objects.filter(
+                team=contestant.team, task_test=self.navigation_task.tasktest
+            )
+            .values_list("points", flat=True)
+            .first(),
+        }
+
+
+PROCESSOR_PATCHES = (
+    patch("display.models.contestant.get_traccar_instance", return_value=TraccarMock),
+    patch("display.signals.get_traccar_instance", return_value=TraccarMock),
+    patch("websocket_channels.WebsocketFacade"),
+    patch("display.calculators.contestant_processor.calculator_is_alive"),
+    patch("display.calculators.contestant_processor.get_traccar_instance"),
+    patch("display.calculators.contestant_processor.RedisQueue"),
+    patch("display.calculators.contestant_processor.calculator_factory", return_value=MagicMock()),
+    patch("display.calculators.contestant_processor.post_slack_competition_message"),
+    patch("threading.Thread"),
+)
+
+
+class CalculatorOutputTest(ContestantFixture, TestCase):
+    def setUp(self):
+        super().setUp()
+        for patcher in PROCESSOR_PATCHES:
+            mock = patcher.start()
+            self.addCleanup(patcher.stop)
+            if patcher.attribute == "calculator_is_alive":
+                self.alive = mock
+        facade_patcher = patch("display.calculators.contestant_processor.WebsocketFacade")
+        self.facade = facade_patcher.start().return_value
+        self.addCleanup(facade_patcher.stop)
+
+    def processor(self, contestant: Contestant, live: bool) -> ContestantProcessor:
+        if live:
+            return ContestantProcessor(contestant, live_processing=True)
+        return ContestantProcessor(contestant, live_processing=False, recalculate=True)
+
+    def score(self, processor: ContestantProcessor, messages: list):
+        for update in messages:
+            processor.update_score_from_thread(update)
+
+    def test_the_mode_decides_the_output(self):
+        live = self.processor(self.contestants[0], live=True).output
+        self.assertIsInstance(live, LiveCalculatorOutput)
+        self.assertTrue(live.position_sends.live)
+        recalculation = self.processor(self.contestants[1], live=False).output
+        self.assertIsInstance(recalculation, BatchCalculatorOutput)
+        self.assertFalse(recalculation.position_sends.live)
+        # A replay that continues where an earlier one stopped writes at once (its own restart depends on that), and
+        # sends in batches.
+        continued = ContestantProcessor(self.contestants[1], live_processing=False).output
+        self.assertIsInstance(continued, LiveCalculatorOutput)
+        self.assertFalse(continued.position_sends.live)
+        self.assertFalse(continued.full_state_sends.live)
+
+    def test_the_sends_renew_the_heartbeat(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=False)
+        alive = self.alive
+        alive.reset_mock()
+        processor.output.send_positions([SimpleNamespace(n=n) for n in range(3)])
+        processor.position_sends.flush()
+        self.assertEqual(alive.call_count, 1)
+        self.score(processor, flight())
+        processor.full_state_sends.flush()  # the score log, annotations and basic information
+        self.assertEqual(alive.call_count, 4)
+        self.assertTrue(all(call.args == (contestant.pk, 30) for call in alive.call_args_list))
+
+    def test_a_flush_that_failed_is_written_by_the_next(self):
+        live, batch = self.contestants
+        live_processor = self.processor(live, live=True)
+        batch_processor = self.processor(batch, live=False)
+        self.score(live_processor, flight())
+        self.score(batch_processor, flight())
+        with patch.object(GateCumulativeScore.objects, "bulk_create", side_effect=OperationalError("lost connection")):
+            with self.assertRaises(OperationalError):
+                batch_processor.output.flush()
+        self.assertEqual(ScoreLogEntry.objects.filter(contestant=batch).count(), 0)
+        batch_processor.output.finish()
+        self.assertEqual(self.state(batch), self.state(live))
+
+    def test_a_live_calculator_writes_every_result_at_once(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=True)
+        initial = self.state(contestant)
+        processor.update_score_from_thread(message("SP", 3, 1))
+        state = self.state(contestant)
+        self.assertEqual(len(state["score_log"]), 1)
+        self.assertEqual(len(state["annotations"]), 1)
+        self.assertEqual(state["gate_scores"], {"SP": 3})
+        self.assertEqual(state["score"], initial["score"] + 3)
+        self.assertEqual(state["team_test_score"], initial["score"] + 3)
+
+    def test_a_recalculation_writes_at_the_flush_and_the_results_at_the_end(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=False)
+        initial = self.state(contestant)
+        self.score(processor, flight())
+        self.assertEqual(self.state(contestant), initial)
+
+        processor.output.flush()
+        state = self.state(contestant)
+        self.assertEqual(len(state["score_log"]), 5)  # the repeated entry once
+        self.assertEqual([annotation["entry"] for annotation in state["annotations"]], [0, 1, 2, 3, 4])
+        self.assertEqual(state["gate_scores"], {"SP": 3, "TP1": 7.5, "TP2": 0.25, "FP": 12})
+        self.assertEqual(state["score"], initial["score"] + 22.75)
+        self.assertEqual(state["team_test_score"], initial["team_test_score"])
+
+        processor.output.finish()
+        self.assertEqual(self.state(contestant)["team_test_score"], initial["score"] + 22.75)
+
+    def test_a_recalculation_ends_with_the_database_of_a_live_calculator(self):
+        live, batch = self.contestants
+        live_processor = self.processor(live, live=True)
+        batch_processor = self.processor(batch, live=False)
+        # Flushed in the middle too: a gate's score continues from what an earlier flush wrote.
+        self.score(live_processor, flight())
+        self.score(batch_processor, flight()[:3])
+        batch_processor.output.flush()
+        self.score(batch_processor, flight()[3:] + [message("TP1", 1.5, 6)])
+        self.score(live_processor, [message("TP1", 1.5, 6)])
+        batch_processor.output.finish()
+        self.assertEqual(self.state(batch), self.state(live))
+        self.assertEqual(batch_processor.score, live_processor.score)
+
+    def test_the_results_tables_are_written_once_in_a_recalculation(self):
+        saves = []
+
+        def count(sender, instance, **kwargs):
+            saves.append(instance.points)
+
+        post_save.connect(count, sender=TeamTestScore)
+        self.addCleanup(post_save.disconnect, count, sender=TeamTestScore)
+        live, batch = self.contestants
+        live_processor = self.processor(live, live=True)
+        batch_processor = self.processor(batch, live=False)
+        saves.clear()  # the reset of each track at the start
+        self.score(batch_processor, flight())
+        batch_processor.output.flush()
+        self.assertEqual(saves, [])
+        batch_processor.output.finish()
+        batch_processor.output.finish()
+        self.assertEqual(len(saves), 1)
+        saves.clear()
+        self.score(live_processor, flight())
+        self.assertEqual(len(saves), 4)  # every entry with points
+
+    def test_a_recalculation_flushes_before_each_full_state_send(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=False)
+        logged = []
+        self.facade.transmit_score_log_entry.side_effect = lambda *args, **kwargs: logged.append(
+            ScoreLogEntry.objects.filter(contestant=contestant).count()
+        )
+        self.score(processor, flight())
+        processor.full_state_sends.flush()
+        self.assertEqual(logged, [5])
+
+    def test_a_recalculation_flushes_before_reading_its_score_back(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=False)
+        self.score(processor, flight())
+        expected = processor.score
+        processor.refresh_scores()
+        self.assertEqual(processor.score, expected)
+        self.assertEqual(ScoreLogEntry.objects.filter(contestant=contestant).count(), 5)
+
+    def test_a_crashed_recalculation_still_writes_its_results(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=False)
+        initial = self.state(contestant)
+
+        def crash():
+            self.score(processor, flight())
+            raise RuntimeError("calculator crashed")
+
+        processor._run = crash
+        self.alive.reset_mock()
+        with self.assertRaises(RuntimeError):
+            processor.run()
+        # What a failed calculator still sends does not mark it running
+        self.alive.assert_not_called()
+        state = self.state(contestant)
+        self.assertEqual(len(state["score_log"]), 5)
+        self.assertEqual(state["team_test_score"], initial["score"] + 22.75)
+
+    def test_a_recalculation_terminates_when_the_contestant_was_deleted(self):
+        contestant = self.contestants[0]
+        processor = self.processor(contestant, live=False)
+        self.score(processor, flight())
+        Contestant.objects.filter(pk=contestant.pk).delete()
+        self.assertFalse(processor.track_terminated)
+        processor.output.flush()
+        self.assertTrue(processor.track_terminated)
+
+    def test_a_repeated_entry_updates_the_other_fields(self):
+        contestant = self.contestants[0]
+        output = self.processor(contestant, live=False).output
+        fields = dict(contestant=contestant, time=START, gate="SP", message="m", points=1.0, type="anomaly")
+        first, created = output.record_score_entry(**fields, string="first")
+        self.assertTrue(created)
+        output.flush()
+        again, created = output.record_score_entry(**fields, string="second")
+        self.assertFalse(created)
+        self.assertIs(again, first)
+        self.assertEqual(ScoreLogEntry.objects.get(pk=first.pk).string, "second")
+        # Compared as the database compares text
+        _, created = output.record_score_entry(**{**fields, "message": "M"}, string="third")
+        self.assertFalse(created)
+
+
+class RecalculationEndTest(ContestantFixture, TransactionTestCase):
+    """The whole run of a recalculation: everything is in the database before the final state goes out and before the
+    calculator counts as terminated."""
+
+    def test_everything_is_written_before_the_final_send_and_the_termination(self):
+        contestant = self.contestants[0]
+        initial = self.state(contestant)
+        seen = {}
+        facade = MagicMock()
+        facade.transmit_score_log_entry.side_effect = lambda *args, **kwargs: seen.setdefault("sends", []).append(
+            ScoreLogEntry.objects.filter(contestant=contestant).count()
+        )
+
+        def terminated(pk):
+            seen["terminated"] = self.state(contestant)
+
+        messages = iter(flight())
+        orchestrator = MagicMock()
+        replaced = ("Thread", "calculator_factory", "RedisQueue")
+        patches = [patcher for patcher in PROCESSOR_PATCHES if patcher.attribute not in replaced]
+        patches += [
+            patch("display.calculators.contestant_processor.calculator_factory", return_value=orchestrator),
+            patch("display.calculators.contestant_processor.WebsocketFacade", return_value=facade),
+            patch("display.calculators.contestant_processor.calculator_is_terminated", side_effect=terminated),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        queue = MagicMock()
+        positions = [
+            {
+                "device_time": START + datetime.timedelta(minutes=minute),
+                "latitude": 60.0 + minute / 100,
+                "longitude": 11.0,
+                "speed": 100,
+                "course": 0.0,
+                "altitude": 0.0,
+                "attributes": {"batteryLevel": 100, "course": 0.0},
+                "id": minute,
+                "deviceId": "output-device-1",
+            }
+            for minute in range(1, 7)
+        ]
+        pending = positions + [None]  # None: the end of the flight
+
+        def pop(*args, **kwargs):
+            if not pending:
+                raise RedisEmpty()
+            return pending.pop(0)
+
+        queue.pop.side_effect = pop
+        queue.size = 0
+        queue_patcher = patch("display.calculators.contestant_processor.RedisQueue", return_value=queue)
+        queue_patcher.start()
+        self.addCleanup(queue_patcher.stop)
+
+        processor = ContestantProcessor(contestant, live_processing=False, recalculate=True)
+
+        def calculate_score(position):
+            """One score message for each received (not interpolated) position."""
+            if not position.interpolated:
+                processor.score_processing_queue.put(next(messages))
+
+        orchestrator.calculate_score.side_effect = calculate_score
+        processor.run()
+
+        self.assertEqual(seen["sends"][-1], 5)  # the final send
+        self.assertEqual(len(seen["terminated"]["score_log"]), 5)
+        self.assertEqual(seen["terminated"]["score"], initial["score"] + 22.75)
+        self.assertEqual(seen["terminated"]["team_test_score"], initial["score"] + 22.75)

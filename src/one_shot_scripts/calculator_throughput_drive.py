@@ -3,7 +3,8 @@ Usage: python drive.py <contestant_pk> <track.json> [--profile out.prof] [--sile
        [--recalculate] [--dump-score-log out.json] [--coalesce-seconds S]
 --silent: pre-store the positions so the whole replay is the 'silent catch-up' path of an idempotent restart.
 --recalculate: the recalculation / GPX import path instead (live_processing=False, recalculate=True, as playback.py).
---dump-score-log: write the final score log (and annotations, score) to a file, to compare two runs.
+--dump-score-log: write the final score log, annotations (with their entries), gate scores, actual gate times,
+  score, results tables and last websocket message of each kind to a file, to compare two runs.
 --coalesce-seconds: override SCORE_SEND_COALESCE_SECONDS (0: every score log entry sends at once, as a live calculator
   in real time does when its entries are further apart than the interval).
 TIMERS=1 also times the per-score-entry path (score log / annotation writes and their full-state websocket sends)."""
@@ -147,6 +148,9 @@ connection.execute_wrappers.append(wrapper)
 from websocket_channels import WebsocketFacade
 
 ws = {"n": 0, "t": 0.0, "bytes": 0}
+# The last message of each type, and the number of positions sent, for --dump-score-log
+last_ws_messages = {}
+ws_positions = {"n": 0}
 orig_send = WebsocketFacade._safe_group_send
 
 
@@ -158,6 +162,11 @@ def counted_send(self, k, d):
         ws["n"] += 1
         ws["t"] += time.perf_counter() - t
         ws["bytes"] += len(str(d))
+        data = d.get("data") if isinstance(d, dict) else None
+        if isinstance(data, dict) and "type" in data:
+            last_ws_messages[data["type"]] = data.get("data")
+            if data["type"] == "position_data":
+                ws_positions["n"] += len(json.loads(data["data"]).get("positions", []))
 
 
 WebsocketFacade._safe_group_send = counted_send
@@ -282,20 +291,75 @@ print(
 for k, (n_, w_, c_) in sorted(timers.items(), key=lambda kv: -kv[1][1]):
     print(f"TIMER {k:70s} n={n_:6d} wall={w_:7.2f}s cpu={c_:7.2f}s per_call_ms={1000 * w_ / max(n_, 1):7.3f}")
 if a.dump_score_log:
-    from display.models import ScoreLogEntry, TrackAnnotation
+    from display.models import (
+        ActualGateTime,
+        ContestSummary,
+        GateCumulativeScore,
+        ScoreLogEntry,
+        TaskSummary,
+        TeamTestScore,
+        TrackAnnotation,
+    )
 
     fields = ("time", "gate", "type", "message", "string", "points", "planned", "actual")
-    fields += ("offset_string", "times_string")
+    fields += ("offset_string", "times_string", "score_type", "score_kind")
+    entries = list(ScoreLogEntry.objects.filter(contestant=c).order_by("time", "pk").values("pk", *fields))
+    entry_index = {entry.pop("pk"): index for index, entry in enumerate(entries)}
+
+    def without_volatile(message):
+        """A websocket message without what differs between two runs of the same flight (ids, send times)."""
+        if message is None:
+            return None
+        volatile = {"msg_id", "id", "pk", "score_log_entry", "score_log_entry_id", "contestant", "contestant_id", "score_version"}
+        volatile |= {"track_version", "calculator_received_time", "websocket_transmitted_time", "server_time"}
+
+        def strip(value):
+            if isinstance(value, dict):
+                return {k: strip(v) for k, v in value.items() if k not in volatile}
+            if isinstance(value, list):
+                return [strip(v) for v in value]
+            return value
+
+        return strip(json.loads(message))
+
     with open(a.dump_score_log, "w") as f:
         json.dump(
             {
                 "score": c.contestanttrack.score,
-                "score_log": list(ScoreLogEntry.objects.filter(contestant=c).order_by("time", "pk").values(*fields)),
-                "annotations": list(
-                    TrackAnnotation.objects.filter(contestant=c)
+                "score_log": entries,
+                "annotations": [
+                    {**annotation, "score_log_entry": entry_index.get(annotation.pop("score_log_entry_id"))}
+                    for annotation in TrackAnnotation.objects.filter(contestant=c)
                     .order_by("time", "pk")
-                    .values("time", "gate", "gate_type", "type", "message", "latitude", "longitude")
+                    .values(
+                        "time", "gate", "gate_type", "type", "message", "latitude", "longitude", "score_log_entry_id"
+                    )
+                ],
+                "gate_cumulative_scores": list(
+                    GateCumulativeScore.objects.filter(contestant=c).order_by("gate").values("gate", "points")
                 ),
+                "actual_gate_times": list(
+                    ActualGateTime.objects.filter(contestant=c).order_by("gate").values("gate", "time")
+                ),
+                "team_test_scores": list(
+                    TeamTestScore.objects.filter(team=c.team, task_test__task__contest=c.navigation_task.contest)
+                    .order_by("pk")
+                    .values("task_test__name", "points")
+                ),
+                "task_summaries": list(
+                    TaskSummary.objects.filter(team=c.team, task__contest=c.navigation_task.contest)
+                    .order_by("pk")
+                    .values("task__name", "points")
+                ),
+                "contest_summaries": list(
+                    ContestSummary.objects.filter(team=c.team, contest=c.navigation_task.contest).values("points")
+                ),
+                "websocket_positions_sent": ws_positions["n"],
+                "last_websocket_messages": {
+                    kind: without_volatile(message)
+                    for kind, message in sorted(last_ws_messages.items())
+                    if kind != "position_data"
+                },
             },
             f,
             default=str,

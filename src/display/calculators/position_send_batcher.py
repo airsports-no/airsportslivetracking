@@ -18,7 +18,7 @@ channel layer (Redis, no message size limit below 512 MB) accepts.
 import logging
 import threading
 import time
-from typing import Callable, List
+from typing import Callable, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,19 @@ MAX_POSITIONS_PER_MESSAGE = 500
 
 
 class PositionSendBatcher:
-    def __init__(self, contestant, websocket_facade, live: bool, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        contestant,
+        websocket_facade,
+        live: bool,
+        clock: Callable[[], float] = time.monotonic,
+        before_send: Optional[Callable[[], None]] = None,
+    ):
         self.contestant = contestant
+        # Called before every message of a flush (the calculator renews its heartbeat: a flush of several messages, each
+        # up to the channel layer's timeout, could otherwise outlast it and let a restart clear the track while this
+        # still sends). A live calculator's single message per input position does not need it.
+        self.before_send = before_send
         self.websocket_facade = websocket_facade
         self.live = live
         self._clock = clock
@@ -51,13 +62,25 @@ class PositionSendBatcher:
             if self._clock() - self._last_sent >= RECALCULATION_POSITION_BATCH_SECONDS:
                 self.flush()
 
-    def flush(self):
-        """Sends everything pending, in time order, in messages of at most MAX_POSITIONS_PER_MESSAGE."""
+    def flush(self, time_limit: Optional[float] = None):
+        """Sends everything pending, in time order, in messages of at most MAX_POSITIONS_PER_MESSAGE. No message is
+        started once `time_limit` seconds are over (the calculator ends; the positions are in the database, where a
+        viewer's track is filled in from)."""
         with self._lock:
             pending, self._pending = self._pending, []
-            self._last_sent = self._clock()
+            started = self._last_sent = self._clock()
             for index in range(0, len(pending), MAX_POSITIONS_PER_MESSAGE):
+                if time_limit is not None and self._clock() - started >= time_limit:
+                    logger.warning(
+                        "%s: position flush out of time, %d positions not sent", self.contestant, len(pending) - index
+                    )
+                    return
                 chunk = pending[index : index + MAX_POSITIONS_PER_MESSAGE]
+                if self.before_send is not None:
+                    try:
+                        self.before_send()
+                    except Exception:
+                        logger.exception("%s: before-send callback failed", self.contestant)
                 try:
                     self._send(chunk)
                 except Exception:

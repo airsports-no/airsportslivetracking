@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 from django.test import SimpleTestCase
 
+from display.calculators import position_send_batcher
 from display.calculators.full_state_send_coalescer import FullStateSendCoalescer
 from display.calculators.position_send_batcher import (
     MAX_POSITIONS_PER_MESSAGE,
@@ -83,6 +84,44 @@ class PositionSendBatcherTest(SimpleTestCase):
         batcher.flush()
         self.assertEqual(len(sent(facade)), 2)
 
+    def test_the_heartbeat_is_renewed_before_each_message_of_a_flush(self):
+        clock = FakeClock()
+        facade = MagicMock()
+        order = []
+        facade.transmit_navigation_task_position_data.side_effect = lambda contestant, chunk: order.append(len(chunk))
+        batcher = PositionSendBatcher(
+            SimpleNamespace(pk=1), facade, live=False, clock=clock, before_send=lambda: order.append("heartbeat")
+        )
+        batcher.add(positions(0, MAX_POSITIONS_PER_MESSAGE + 1))
+        batcher.flush()
+        self.assertEqual(order, ["heartbeat", MAX_POSITIONS_PER_MESSAGE, "heartbeat", 1])
+
+    def test_a_failing_heartbeat_does_not_stop_the_flush(self):
+        batcher, facade, _ = make(False)
+        batcher.before_send = MagicMock(side_effect=RuntimeError("redis down"))
+        batcher.add(positions(0, 3))
+        batcher.flush()
+        self.assertEqual(sent(facade), [[0, 1, 2]])
+
+    def test_a_live_calculator_sends_its_single_messages_without_renewing_the_heartbeat(self):
+        batcher, facade, _ = make(True)
+        batcher.before_send = MagicMock()
+        batcher.add(positions(0, 2))
+        self.assertEqual(sent(facade), [[0, 1]])
+        batcher.before_send.assert_not_called()
+
+    def test_the_final_flush_starts_no_message_after_its_time_limit(self):
+        batcher, facade, clock = make(False)
+
+        def slow_send(*args):
+            clock.now += 15
+
+        facade.transmit_navigation_task_position_data.side_effect = slow_send
+        batcher.add(positions(0, 3 * MAX_POSITIONS_PER_MESSAGE))
+        with self.assertLogs(position_send_batcher.logger, "WARNING"):
+            batcher.flush(time_limit=20)
+        self.assertEqual(facade.transmit_navigation_task_position_data.call_count, 2)
+
     def test_full_state_send_flushes_pending_positions_first(self):
         clock = FakeClock()
         facade = MagicMock()
@@ -110,6 +149,7 @@ class ProcessorTest(SimpleTestCase):
         processor.contestant = contestant
         processor.position_sends = PositionSendBatcher(contestant, facade, live=False, clock=clock)
         processor.full_state_sends = FullStateSendCoalescer(contestant, facade, live=False, clock=clock)
+        processor.output = MagicMock()  # its database writes are not part of this test
 
         def fake_run():
             processor.position_sends.add(positions(0, 4))

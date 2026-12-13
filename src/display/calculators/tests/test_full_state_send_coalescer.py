@@ -143,6 +143,28 @@ class LiveCoalescingTest(SimpleTestCase):
         coalescer.flush(before_send=lambda: order.append("heartbeat"))
         self.assertEqual(order, ["heartbeat", "score_log", "heartbeat", "annotations"])
 
+    def test_the_heartbeat_is_renewed_before_each_send(self):
+        clock = FakeClock()
+        facade = MagicMock()
+        order = []
+        facade.transmit_score_log_entry.side_effect = lambda *args, **kwargs: order.append("score_log")
+        facade.transmit_annotations.side_effect = lambda *args, **kwargs: order.append("annotations")
+        facade.transmit_basic_information.side_effect = lambda *args, **kwargs: order.append("basic_information")
+        coalescer = FullStateSendCoalescer(
+            SimpleNamespace(pk=1), facade, live=True, clock=clock, heartbeat=lambda: order.append("heartbeat")
+        )
+        coalescer.request(SCORE_LOG)
+        coalescer.send_all_now()
+        coalescer.request(ANNOTATIONS)
+        coalescer.request(BASIC_INFORMATION)
+        coalescer.flush()
+        self.assertEqual(
+            order,
+            ["heartbeat", "score_log"]
+            + ["heartbeat", "score_log", "heartbeat", "annotations", "heartbeat", "basic_information"]
+            + ["heartbeat", "annotations", "heartbeat", "basic_information"],
+        )
+
     def test_the_final_flush_starts_no_send_after_its_time_limit(self):
         coalescer, facade, clock, _ = make()
         for kind in (SCORE_LOG, ANNOTATIONS, BASIC_INFORMATION):
@@ -216,6 +238,7 @@ def bare_processor(coalescer):
     processor.full_state_sends = coalescer
     processor.position_sends = PositionSendBatcher(coalescer.contestant, coalescer.websocket_facade, live=coalescer.live)
     processor.score_processing_queue = Queue()
+    processor.output = MagicMock()  # its database writes are not part of these tests
     return processor
 
 
