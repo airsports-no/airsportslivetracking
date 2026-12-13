@@ -3587,9 +3587,10 @@ class ContestantTeamIdViewSet(ModelViewSet):
 
 
 # The shape of the score data the map is served: part of its cache keys (the versioned URL and the ETag), so that
-# adding to it (2: gate_results) is not hidden behind a finished flight's copy cached before, which the browser and the
-# CDN keep for a year. Raise it whenever the score data gains or changes fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 2
+# changing it (2: gate_results; 3: administrative penalties no longer say who applied them) is not hidden behind a
+# finished flight's copy cached before, which the browser and the CDN keep for a year. Raise it whenever the score
+# data gains or changes fields; the map's api.ts has the same number.
+SCORE_DATA_FORMAT = 3
 
 
 def score_data_version(contestant) -> str:
@@ -3653,15 +3654,14 @@ def generate_score_data(contestant_pk):
             }
         )
     administrative_penalties = []
-    for penalty in contestant.administrativepenalty_set.select_related("score_log_entry", "actor").all():
+    for penalty in contestant.administrativepenalty_set.select_related("score_log_entry").all():
         administrative_penalties.append(
             {
                 "id": penalty.id,
                 "score_log_entry": penalty.score_log_entry_id,
                 "category": penalty.category,
                 "reason": penalty.reason,
-                "actor_id": penalty.actor_id,
-                "actor_email": penalty.actor.email if penalty.actor else None,
+                # Who applied it is not included: this response is public and shared through the CDN
                 "created_at": penalty.created_at.isoformat()
                 if hasattr(penalty.created_at, "isoformat")
                 else penalty.created_at,

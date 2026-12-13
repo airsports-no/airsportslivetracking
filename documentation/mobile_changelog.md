@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-13
+#### Backend
+- **Administrative penalties no longer say who applied them in the score data (no app release needed unless the app reads them):** `administrative_penalties[]` in a contestant's `score_data` (public and cached by the CDN) no longer has `actor_id` and `actor_email`; `id`, `score_log_entry`, `category`, `reason` and `created_at` are unchanged.
+
 ### 2026-12-12
 #### Backend
 - **Crew e-mail and phone are only included for contest managers (no app release needed unless the app reads them from these payloads):** in the nested crew (`team.crew.member1`/`member2`) of the navigation task detail, contestants, teams and contest team lists, and in the websocket `contest.teams` message, `email`, `phone`, `validated`, `creation_time` and `app_aircraft_registration` are left out for everyone except users who may manage the contest and the person themselves; names, picture, country and id are unchanged. The `tracker` of a pilot or co-pilot entry in `tracker_id_display` (the person's e-mail) is an empty string for the same viewers. The app's own profile endpoint is unchanged.
