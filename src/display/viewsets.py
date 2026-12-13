@@ -3587,9 +3587,10 @@ class ContestantTeamIdViewSet(ModelViewSet):
 
 
 # The shape of the score data the map is served: part of its cache keys (the versioned URL and the ETag), so that
-# adding to it (2: gate_results) is not hidden behind a finished flight's copy cached before, which the browser and the
-# CDN keep for a year. Raise it whenever the score data gains or changes fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 2
+# changing it (2: gate_results; 3: administrative penalties no longer say who applied them) is not hidden behind a
+# finished flight's copy cached before, which the browser and the CDN keep for a year. Raise it whenever the score
+# data gains or changes fields; the map's api.ts has the same number.
+SCORE_DATA_FORMAT = 3
 
 
 def score_data_version(contestant) -> str:
