@@ -74,3 +74,18 @@ class GpxStrayPointsTest(SimpleTestCase):
         time, latitude, longitude, altitude = aircraft(10)
         points.append((time - datetime.timedelta(milliseconds=990), latitude, longitude + 0.002, altitude))
         self.assertEqual(11, len(imported(points)))
+
+
+class GpxNoiseBurstAndInvalidPointsTest(SimpleTestCase):
+    def test_a_burst_of_noise_does_not_split_the_aircraft_track(self):
+        noise = [(START + datetime.timedelta(seconds=100 + i), float(i % 2), float(i + 1), 0.0) for i in range(25)]
+        points = [aircraft(s) for s in range(100)] + noise + [aircraft(s) for s in range(125, 225)]
+        positions = imported(points)
+        self.assertEqual(200, len(positions))
+        self.assertTrue(all(p["altitude"] == 700.0 for p in positions))
+
+    def test_a_point_with_impossible_coordinates_is_skipped_not_fatal(self):
+        points = [aircraft(0), (START + datetime.timedelta(seconds=1), 91.0, 1.7, 700.0), aircraft(2)]
+        positions = imported(points)
+        self.assertEqual(2, len(positions))
+        self.assertTrue(all(p["latitude"] < 90 for p in positions))

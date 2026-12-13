@@ -5,6 +5,8 @@ from urllib.parse import urlencode
 import logging
 import requests
 import gpxpy
+import math
+from typing import Optional
 
 from display.calculators.contestant_processor import ContestantProcessor
 from display.utilities.calculator_termination_utilities import cancel_termination_request
@@ -231,8 +233,14 @@ def _is_reachable(previous: dict, point: dict) -> bool:
 
 def _main_stream(points: list[dict]) -> list[dict]:
     streams: list[list[dict]] = []  # the most recently extended last
+    longest: Optional[list[dict]] = None
     for point in points:
-        candidates = [stream for stream in streams[-GPX_MAXIMUM_STREAMS_COMPARED:] if _is_reachable(stream[-1], point)]
+        compared = streams[-GPX_MAXIMUM_STREAMS_COMPARED:]
+        # The longest stream is always compared too, so a burst of noise cannot push the aircraft's own stream out of the
+        # window and split its track in two
+        if longest is not None and not any(stream is longest for stream in compared):
+            compared = [longest] + compared
+        candidates = [stream for stream in compared if _is_reachable(stream[-1], point)]
         if candidates:
             stream = max(candidates, key=len)
             # By identity: list.remove() compares the streams' contents point by point
@@ -241,6 +249,8 @@ def _main_stream(points: list[dict]) -> list[dict]:
             stream = []
         stream.append(point)
         streams.append(stream)
+        if longest is None or len(stream) > len(longest):
+            longest = stream
     return max(streams, key=len) if streams else []
 
 
@@ -256,10 +266,15 @@ def gpx_points_to_positions(gpx, device_id: str) -> list[dict]:
                 if not point.time:
                     continue
                 try:
+                    latitude, longitude = float(point.latitude), float(point.longitude)
+                    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+                        raise ValueError(f"coordinates {latitude}, {longitude} are not numbers")
+                    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                        raise ValueError(f"coordinates {latitude}, {longitude} are out of range")
                     points.append(
                         {
-                            "latitude": float(point.latitude),
-                            "longitude": float(point.longitude),
+                            "latitude": latitude,
+                            "longitude": longitude,
                             "altitude": float(point.elevation) if point.elevation else 0,
                             "device_time": point.time,
                         }
