@@ -48,7 +48,7 @@ export const useContestResultsWebSocket = (contestId: number | null) => {
       if (data.type === 'pong') {
         return;
       }
-      applyRealtimeMessage(data);
+      applyRealtimeMessage(data, contestId);
     };
 
     socket.onerror = (error) => {

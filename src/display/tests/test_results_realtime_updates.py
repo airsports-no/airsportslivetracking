@@ -627,7 +627,7 @@ class ContestResultsEndpointBroadcastTests(APITransactionTestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT, response.content)
-        transmit_results.assert_called_once_with(self.auth_user, self.contest)
+        transmit_results.assert_called_once_with(self.contest)
         self.assertEqual(transmit_teams.call_count, 1)
         transmit_teams.assert_called_with(self.contest)
 

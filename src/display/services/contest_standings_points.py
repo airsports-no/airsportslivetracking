@@ -123,7 +123,7 @@ def announce_results(contest: Contest) -> None:
     def send_update():
         try:
             ws = WebsocketFacade()
-            ws.transmit_contest_results(None, contest)
+            ws.transmit_contest_results(contest)
         except Exception:
             logger.exception("Could not send the results of contest %s after recomputing standings points", contest.pk)
 

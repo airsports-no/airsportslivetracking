@@ -141,3 +141,4 @@ ASLT is optimized for Google Cloud CDN. The caching strategy relies on three lev
 **Cache Headers:**
 -   **Public Data:** Uses `stale-while-revalidate`, allowing the CDN to serve data instantly while fetching updates in the background.
 -   **Private Data:** Always marked `private, no-cache` to prevent sensitive data leakage to the CDN edge.
+-   **Per-viewer fields stay out of public responses:** the CDN does not key on the session, so a publicly cached response must be the same for every viewer. What the viewer may do comes from a separate uncached request, e.g. `/api/v1/contests/<id>/my_permissions/` (`private, no-store`) for the results page's edit controls.

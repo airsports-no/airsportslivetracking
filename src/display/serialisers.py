@@ -3380,7 +3380,6 @@ class ContestResultsDetailsSerialiser(CountryFieldMixin, serializers.ModelSerial
     contestsummary_set = ContestSummaryNestedSerialiser(many=True)
     task_set = TaskNestedSerialiser(many=True)
     time_zone = TimeZoneSerializerField(required=True)
-    permission_change_contest = serializers.BooleanField(read_only=True)
     country = CountryField(required=False)
     # The place and the points of each team in each task when the overall result is made from standings points; null
     # for a contest that sums its task scores
