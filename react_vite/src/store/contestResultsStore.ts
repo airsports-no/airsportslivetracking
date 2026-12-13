@@ -95,7 +95,6 @@ export interface ContestResults {
   contestsummary_set: ContestSummary[];
   task_set: Task[];
   contest_teams: ContestTeam[];
-  permission_change_contest: boolean;
   name: string;
   [key: string]: any;
 }
@@ -121,14 +120,24 @@ export interface ContestResultsState {
   // smaller concern than "the fetch that loaded this page failed" and must never hide the
   // table - useContestResultsWebSocket only ever touches this field, never `error`.
   wsConnected: boolean;
+  // Whether the viewer may change the contest (edit controls). Not part of `results`: those are cached by the CDN and
+  // the same for everyone, so this comes from the uncached contests/<id>/my_permissions/.
+  canChangeContest: boolean;
+  // The contest the loaded `results` and `canChangeContest` belong to: the page shows edit controls only when both
+  // belong to the contest it is showing (see canEditContest), so a late answer for the contest shown before can never
+  // put edit controls on the wrong results
+  resultsContestId: number | null;
+  permissionContestId: number | null;
 
   fetchResults: (id: number) => Promise<void>;
+  fetchPermissions: (id: number) => Promise<void>;
   setContestId: (id: number) => void;
   setResults: (results: ContestResultsState['results']) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   setWsConnected: (connected: boolean) => void;
-  applyRealtimeMessage: (message: any) => void;
+  /** `contestId`: the contest whose socket the message came from; a message for another contest is ignored */
+  applyRealtimeMessage: (message: any, contestId?: number | null) => void;
   scheduleScoringRefresh: () => void;
   createOrUpdateTask: (contestId: number, task: Task) => Promise<void>;
   createOrUpdateTest: (contestId: number, taskId: number, test: Test) => Promise<void>;
@@ -312,12 +321,30 @@ const cancelScoringRefresh = () => {
   scoringRefreshTimer = undefined;
 };
 
+let permissionsRequest = 0;
+
+/**
+ * Whether the page showing `contestId` may offer edit controls: the viewer may change the contest, and both the
+ * permission and the results shown belong to that contest.
+ */
+export const canEditContest = (
+  state: Pick<ContestResultsState, 'canChangeContest' | 'permissionContestId' | 'resultsContestId'>,
+  contestId: number | null | undefined,
+): boolean =>
+  contestId != null &&
+  state.canChangeContest &&
+  state.permissionContestId === contestId &&
+  state.resultsContestId === contestId;
+
 export const useContestResultsStore = create<ContestResultsState>((set, get) => ({
   contestId: null,
   results: null,
   loading: false,
   error: null,
   wsConnected: true,
+  canChangeContest: false,
+  resultsContestId: null,
+  permissionContestId: null,
 
   setContestId: (id) => set({ contestId: id }),
   setResults: (results) => set({ results }),
@@ -325,24 +352,31 @@ export const useContestResultsStore = create<ContestResultsState>((set, get) => 
   setError: (error) => set({ error }),
   setWsConnected: (wsConnected) => set({ wsConnected }),
 
-  applyRealtimeMessage: (message) => {
+  applyRealtimeMessage: (message, contestId) => {
     if (!message || typeof message !== 'object') {
+      return;
+    }
+    // A message from the socket of the contest shown before (it may still deliver one after the page moved on)
+    const shownContestId = get().contestId;
+    if (contestId != null && shownContestId !== null && contestId !== shownContestId) {
       return;
     }
 
     if (message.type === 'contest.results' && message.results) {
-      const currentResults = get().results;
-      set({
-        results: {
-          ...message.results,
-          permission_change_contest: currentResults?.permission_change_contest ?? message.results.permission_change_contest,
-        },
-      });
+      const resultsContestId = message.results.id ?? contestId ?? shownContestId;
+      if (shownContestId !== null && resultsContestId !== shownContestId) {
+        return;
+      }
+      set({ results: message.results, resultsContestId: resultsContestId ?? null });
       return;
     }
 
     const currentResults = get().results;
     if (!currentResults) {
+      return;
+    }
+    // The results still shown are those of the contest shown before, until this one's have loaded
+    if (shownContestId !== null && get().resultsContestId !== shownContestId) {
       return;
     }
 
@@ -399,17 +433,37 @@ export const useContestResultsStore = create<ContestResultsState>((set, get) => 
   fetchResults: async (id: number) => {
     // A refresh scheduled for the contest that was shown must not land on the one that is loading
     cancelScoringRefresh();
-    set({ loading: true, error: null });
+    set({ contestId: id, loading: true, error: null });
     try {
       const response = await fetch(reverse('contests-results-details', id));
       if (!response.ok) {
         throw new Error('Failed to fetch contest results');
       }
       const data = await response.json();
-      set({ results: data, loading: false });
+      // Another contest was opened while this one loaded: its answer is the one to show
+      if (get().contestId !== id) return;
+      set({ results: data, resultsContestId: id, loading: false });
     } catch (error: any) {
+      if (get().contestId !== id) return;
       console.error('Error fetching results:', error);
       set({ error: error.message, loading: false });
+    }
+  },
+
+  fetchPermissions: async (id: number) => {
+    // Until the answer comes, and if it fails, the page shows no edit controls; the server checks every change anyway
+    const request = ++permissionsRequest;
+    set({ contestId: id, canChangeContest: false, permissionContestId: null });
+    try {
+      const response = await fetch(reverse('contests-my-permissions', id), { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const data = await response.json();
+      // Another contest may have been opened while this one was asked about
+      if (request === permissionsRequest && get().contestId === id) {
+        set({ canChangeContest: data.change_contest === true, permissionContestId: id });
+      }
+    } catch {
+      // No edit controls
     }
   },
 
