@@ -25,7 +25,7 @@ const UploadGpxModal = forwardRef<HTMLDialogElement, UploadGpxModalProps>(
         const result = await uploadGpxTrack(contestId, navigationTaskId, contestantId, file);
         setFile(null);
         if (result.warning) {
-          // The track is imported: stay open so the organiser reads what was left out of the file
+          // The import is queued: stay open so the organiser reads which points of the file it will leave out
           setWarning(result.warning);
         } else {
           (ref as React.RefObject<HTMLDialogElement>).current?.close();

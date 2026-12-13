@@ -209,8 +209,8 @@ class TestGpxTrackRestActionValidatesBeforeDestroying(APITestCase):
         response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(
-            "1 of 4 points in the uploaded file was left out: 1 implied an impossible speed. The track was imported "
-            "without them; check the file if this is unexpected.",
+            "1 of 4 points in the uploaded file was left out: 1 implied an impossible speed. The import will leave "
+            "these points out; check the file if this is unexpected.",
             response.json()["warning"],
         )
         self.assertEqual(3, response.json()["left_out_points"]["kept"])

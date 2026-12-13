@@ -112,7 +112,7 @@ class GpxPointsSummaryTest(SimpleTestCase):
         self.assertEqual(GpxPointsSummary(total=80, kept=60, second_track=20), result)
         self.assertEqual(
             "20 of 80 points in the uploaded file were left out: 20 belonged to a second track interleaved with the "
-            "aircraft's. The track was imported without them; check the file if this is unexpected.",
+            "aircraft's. The import will leave these points out; check the file if this is unexpected.",
             result.message(),
         )
 
@@ -128,7 +128,7 @@ class GpxPointsSummaryTest(SimpleTestCase):
         self.assertEqual(GpxPointsSummary(total=226, kept=200, impossible_speed=25, invalid_coordinates=1), result)
         self.assertEqual(
             "26 of 226 points in the uploaded file were left out: 25 implied impossible speeds and 1 had invalid "
-            "coordinates. The track was imported without them; check the file if this is unexpected.",
+            "coordinates. The import will leave these points out; check the file if this is unexpected.",
             result.message(),
         )
 

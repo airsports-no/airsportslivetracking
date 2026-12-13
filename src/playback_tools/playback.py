@@ -309,7 +309,7 @@ class GpxPointsSummary:
         verb = "was" if self.left_out == 1 else "were"
         return (
             f"{self.left_out:,} of {_count(self.total, 'point', 'points')} in the uploaded file {verb} left out: {listed}. "
-            "The track was imported without them; check the file if this is unexpected."
+            "The import will leave these points out; check the file if this is unexpected."
         )
 
 
