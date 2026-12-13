@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.utils import IntegrityError
 
 from display.calculators.calculator_factory import calculator_factory
+from display.calculators.full_state_send_coalescer import FullStateSendCoalescer
 from display.calculators.update_score_message import PERCENTAGE_PENALTY, UpdateScoreMessage
 from display.models.contestant_track import ContestantTrack
 from display.services.task_scoring import (
@@ -28,7 +29,12 @@ from redis_queue import RedisQueue, RedisEmpty
 from slack_facade import post_slack_competition_message
 from traccar_facade import augment_positions_from_traccar
 from utilities.timed_queue import TimedQueue, TimedOut
-from websocket_channels import WebsocketFacade, use_persistent_event_loop
+from websocket_channels import (
+    WebsocketFacade,
+    coalesce_full_state_sends,
+    stop_coalescing_full_state_sends,
+    use_persistent_event_loop,
+)
 from django.db.models import F
 
 from display.utilities.traccar_factory import get_traccar_instance
@@ -79,6 +85,8 @@ class ScoreAccumulator:
 
 
 LOOP_TIME = 60
+# How long the score thread waits for a score message before it checks for coalesced full-state sends that are due.
+SCORE_THREAD_IDLE_WAIT_SECONDS = 0.25
 CONTESTANT_REFRESH_INTERVAL = datetime.timedelta(seconds=15)
 # Upper bound on how stale ContestantReceivedPosition can get relative to what has
 # already been broadcast over the websocket. Without this, positions only get
@@ -168,6 +176,11 @@ class ContestantProcessor:
         # A calculator sends several websocket messages per position: keep the channel layer's Redis connections.
         use_persistent_event_loop()
         self.websocket_facade = WebsocketFacade()
+        # The score log, annotations and basic information go out at most once per interval while run() runs (see
+        # full_state_send_coalescer.py), each send still the complete current state.
+        self.full_state_sends = FullStateSendCoalescer(
+            self.contestant, self.websocket_facade, live=self.live_processing
+        )
         self.timed_queue = TimedQueue()
         self.projector = self.contestant.navigation_task.get_projector()
         self.delay = datetime.timedelta(minutes=self.contestant.navigation_task.calculation_delay_minutes)
@@ -198,19 +211,25 @@ class ContestantProcessor:
         from queue import Empty
 
         while True:
+            # Also wakes up for the trailing send of a burst of score log entries when no further entry comes, and
+            # often enough to catch a change that run()'s calculators report meanwhile (a track update).
+            due = self.full_state_sends.seconds_until_due()
+            wait = SCORE_THREAD_IDLE_WAIT_SECONDS if due is None else min(SCORE_THREAD_IDLE_WAIT_SECONDS, due)
             try:
-                score = self.score_processing_queue.get(timeout=1)
-                if score is None:
-                    self.score_processing_queue.task_done()
-                    break
-                try:
-                    self.update_score_from_thread(score)
-                except Exception:
-                    logger.exception("Failed processing score message in thread")
-                finally:
-                    self.score_processing_queue.task_done()
+                score = self.score_processing_queue.get(timeout=max(0.02, wait))
             except Empty:
+                self.full_state_sends.poll()
                 continue
+            if score is None:
+                self.score_processing_queue.task_done()
+                break
+            try:
+                self.update_score_from_thread(score)
+            except Exception:
+                logger.exception("Failed processing score message in thread")
+            finally:
+                self.score_processing_queue.task_done()
+            self.full_state_sends.poll()
         logger.info(f"{self.contestant}: score_updater_thread exiting")
 
     def fill_in_missing_course(
@@ -340,9 +359,7 @@ class ContestantProcessor:
             self._finalize_track_termination()
             return
 
-        self.websocket_facade.transmit_score_log_entry(self.contestant)
-        self.websocket_facade.transmit_annotations(self.contestant)
-        self.websocket_facade.transmit_basic_information(self.contestant)
+        self.full_state_sends.send_all_now()
 
     def save_positions(self, positions: List[ContestantReceivedPosition]):
         """
@@ -358,6 +375,18 @@ class ContestantProcessor:
             self._finalize_track_termination()
 
     def run(self):
+        """
+        Runs the processor (see _run), with the contestant's full-state websocket messages coalesced meanwhile; whatever
+        changed since it was last sent goes out when it ends.
+        """
+        coalesce_full_state_sends(self.contestant.pk, self.full_state_sends)
+        try:
+            self._run()
+        finally:
+            stop_coalescing_full_state_sends(self.contestant.pk, self.full_state_sends)
+            self.full_state_sends.flush()
+
+    def _run(self):
         """
         The main run function of the orchestrator. This method reads incoming positions that have been optionally delayed
         by the timed queue, interpolates any missing positions, calculates the score given the new position data, and
@@ -557,6 +586,8 @@ class ContestantProcessor:
         self.score_processing_queue.join()
         self.score_thread.join()
         self.queuer_thread.join()
+        # The final state goes out before the calculator counts as terminated (and a new one may start).
+        self.full_state_sends.flush()
         logger.info("Terminating calculator for {}".format(self.contestant))
         calculator_is_terminated(self.contestant.pk)
 

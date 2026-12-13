@@ -380,6 +380,30 @@ def _group_send(channel_layer, group_key: str, data: dict):
     return async_to_sync(channel_layer.group_send)(group_key, data)
 
 
+# A calculator coalesces its contestant's full-state messages (display/calculators/full_state_send_coalescer.py). While
+# one is registered for a contestant in this process, a call that would send that contestant's score log, annotations
+# or basic information (after every score log entry, track update, ...) only tells it that the state changed; it sends
+# the complete current state at most once per interval and when the calculator ends.
+_full_state_coalescers: Dict[int, Any] = {}
+
+
+def coalesce_full_state_sends(contestant_pk: int, coalescer) -> None:
+    _full_state_coalescers[contestant_pk] = coalescer
+
+
+def stop_coalescing_full_state_sends(contestant_pk: int, coalescer) -> None:
+    if _full_state_coalescers.get(contestant_pk) is coalescer:
+        del _full_state_coalescers[contestant_pk]
+
+
+def _handed_to_coalescer(contestant: "Contestant", kind: str) -> bool:
+    coalescer = _full_state_coalescers.get(getattr(contestant, "pk", None))
+    if coalescer is None:
+        return False
+    coalescer.request(kind)
+    return True
+
+
 class WebsocketFacade:
     def __init__(self):
         self.channel_layer = get_channel_layer()
@@ -435,7 +459,9 @@ class WebsocketFacade:
         except Exception as e:
             logger.error(f"Unexpected error in _safe_group_send for {group_key}: {e}")
 
-    def transmit_annotations(self, contestant: "Contestant"):
+    def transmit_annotations(self, contestant: "Contestant", immediate: bool = False):
+        if not immediate and _handed_to_coalescer(contestant, "annotations"):
+            return
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         annotation_data = [serialize_track_annotation(a) for a in contestant.trackannotation_set.all()]
         channel_data = generate_contestant_data_block(contestant, annotations=annotation_data)
@@ -460,7 +486,9 @@ class WebsocketFacade:
             },
         )
 
-    def transmit_score_log_entry(self, contestant: "Contestant"):
+    def transmit_score_log_entry(self, contestant: "Contestant", immediate: bool = False):
+        if not immediate and _handed_to_coalescer(contestant, "score_log"):
+            return
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         from display.services.gate_results import gate_results_for
 
@@ -505,8 +533,11 @@ class WebsocketFacade:
             },
         )
 
-    def transmit_basic_information(self, contestant: "Contestant"):
+    def transmit_basic_information(self, contestant: "Contestant", immediate: bool = False):
         from display.models import ContestantTrack
+
+        if not immediate and _handed_to_coalescer(contestant, "basic_information"):
+            return
 
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         # The track as the database has it, not the instance this contestant happens to hold: the calculators keep
