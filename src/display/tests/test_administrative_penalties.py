@@ -167,7 +167,10 @@ class TestAdministrativePenalties(TestCase):
         self.assertEqual(len(penalties), 1)
         self.assertEqual(penalties[0]["category"], "observation")
         self.assertEqual(penalties[0]["reason"], "photo evidence mismatch")
-        self.assertEqual(penalties[0]["actor_email"], self.user.email)
+        # The score data is public (and CDN-cached): it must not say who applied the penalty
+        self.assertNotIn("actor_email", penalties[0])
+        self.assertNotIn("actor_id", penalties[0])
+        self.assertNotIn(self.user.email, score_response.content.decode())
         self.assertEqual(mock_score_push.call_count, 1)
         self.assertEqual(mock_annotation_push.call_count, 1)
 

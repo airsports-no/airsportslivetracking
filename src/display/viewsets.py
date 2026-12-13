@@ -3653,15 +3653,14 @@ def generate_score_data(contestant_pk):
             }
         )
     administrative_penalties = []
-    for penalty in contestant.administrativepenalty_set.select_related("score_log_entry", "actor").all():
+    for penalty in contestant.administrativepenalty_set.select_related("score_log_entry").all():
         administrative_penalties.append(
             {
                 "id": penalty.id,
                 "score_log_entry": penalty.score_log_entry_id,
                 "category": penalty.category,
                 "reason": penalty.reason,
-                "actor_id": penalty.actor_id,
-                "actor_email": penalty.actor.email if penalty.actor else None,
+                # Who applied it is not included: this response is public and shared through the CDN
                 "created_at": penalty.created_at.isoformat()
                 if hasattr(penalty.created_at, "isoformat")
                 else penalty.created_at,
