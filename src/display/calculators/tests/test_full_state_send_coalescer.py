@@ -105,12 +105,59 @@ class LiveCoalescingTest(SimpleTestCase):
         coalescer.flush()
         self.assertEqual(sends(facade, "transmit_score_log_entry"), 2)
 
-    def test_a_failing_send_does_not_stop_the_scoring(self):
+    def test_a_failing_send_stays_pending_and_is_sent_after_the_interval(self):
         coalescer, facade, clock, _ = make()
         facade.transmit_score_log_entry.side_effect = RuntimeError("database gone")
         with self.assertLogs(full_state_send_coalescer.logger, "ERROR"):
             coalescer.request(SCORE_LOG)
+        # Not retried in a tight loop: the attempt counts as the last send
+        self.assertEqual(coalescer.seconds_until_due(), SCORE_SEND_COALESCE_SECONDS)
+        coalescer.poll()
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 1)
+        facade.transmit_score_log_entry.side_effect = None
+        clock.now += SCORE_SEND_COALESCE_SECONDS
+        coalescer.poll()
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 2)
         self.assertIsNone(coalescer.seconds_until_due())
+
+    def test_a_failing_send_is_sent_by_the_final_flush(self):
+        coalescer, facade, clock, _ = make()
+        facade.transmit_annotations.side_effect = [RuntimeError("database gone"), None]
+        with self.assertLogs(full_state_send_coalescer.logger, "ERROR"):
+            coalescer.request(ANNOTATIONS)
+        coalescer.flush()
+        self.assertEqual(sends(facade, "transmit_annotations"), 2)
+        self.assertIsNone(coalescer.seconds_until_due())
+
+    def test_the_final_flush_calls_back_before_each_send(self):
+        coalescer, facade, clock, _ = make()
+        order = []
+        facade.transmit_score_log_entry.side_effect = lambda *args, **kwargs: order.append("score_log")
+        facade.transmit_annotations.side_effect = lambda *args, **kwargs: order.append("annotations")
+        coalescer.request(SCORE_LOG)
+        coalescer.request(ANNOTATIONS)
+        coalescer.request(SCORE_LOG)
+        coalescer.request(ANNOTATIONS)
+        order.clear()
+        coalescer.flush(before_send=lambda: order.append("heartbeat"))
+        self.assertEqual(order, ["heartbeat", "score_log", "heartbeat", "annotations"])
+
+    def test_the_final_flush_starts_no_send_after_its_time_limit(self):
+        coalescer, facade, clock, _ = make()
+        for kind in (SCORE_LOG, ANNOTATIONS, BASIC_INFORMATION):
+            coalescer.request(kind)
+            coalescer.request(kind)
+
+        def slow_send(*args, **kwargs):
+            clock.now += 15
+
+        facade.transmit_score_log_entry.side_effect = slow_send
+        facade.transmit_annotations.side_effect = slow_send
+        with self.assertLogs(full_state_send_coalescer.logger, "WARNING"):
+            coalescer.flush(time_limit=20)
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 2)
+        self.assertEqual(sends(facade, "transmit_annotations"), 2)
+        self.assertEqual(sends(facade, "transmit_basic_information"), 1)
 
 
 class RecalculationTest(SimpleTestCase):

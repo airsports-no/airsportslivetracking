@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.utils import IntegrityError
 
 from display.calculators.calculator_factory import calculator_factory
-from display.calculators.full_state_send_coalescer import FullStateSendCoalescer
+from display.calculators.full_state_send_coalescer import FINAL_FLUSH_TIME_LIMIT_SECONDS, FullStateSendCoalescer
 from display.calculators.update_score_message import PERCENTAGE_PENALTY, UpdateScoreMessage
 from display.models.contestant_track import ContestantTrack
 from display.services.task_scoring import (
@@ -384,7 +384,9 @@ class ContestantProcessor:
             self._run()
         finally:
             stop_coalescing_full_state_sends(self.contestant.pk, self.full_state_sends)
-            self.full_state_sends.flush()
+            # Normally a no-op (_run flushed before it ended); after a crash, what is left, without renewing the
+            # heartbeat of a calculator that failed.
+            self.full_state_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
 
     def _run(self):
         """
@@ -586,8 +588,12 @@ class ContestantProcessor:
         self.score_processing_queue.join()
         self.score_thread.join()
         self.queuer_thread.join()
-        # The final state goes out before the calculator counts as terminated (and a new one may start).
-        self.full_state_sends.flush()
+        # The final state goes out before the calculator counts as terminated (and a new one may start). The heartbeat
+        # is renewed before each send, so slow sends cannot let it expire and a second calculator start meanwhile.
+        self.full_state_sends.flush(
+            before_send=lambda: calculator_is_alive(self.contestant.pk, 60),
+            time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS,
+        )
         logger.info("Terminating calculator for {}".format(self.contestant))
         calculator_is_terminated(self.contestant.pk)
 
