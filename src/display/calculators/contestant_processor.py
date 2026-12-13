@@ -28,7 +28,7 @@ from redis_queue import RedisQueue, RedisEmpty
 from slack_facade import post_slack_competition_message
 from traccar_facade import augment_positions_from_traccar
 from utilities.timed_queue import TimedQueue, TimedOut
-from websocket_channels import WebsocketFacade
+from websocket_channels import WebsocketFacade, use_persistent_event_loop
 from django.db.models import F
 
 from display.utilities.traccar_factory import get_traccar_instance
@@ -165,6 +165,8 @@ class ContestantProcessor:
         self.gate_scores = {}  # Cache for GateCumulativeScore objects
         self.position_update_lock = threading.Lock()
         self.accumulated_scores = ScoreAccumulator()
+        # A calculator sends several websocket messages per position: keep the channel layer's Redis connections.
+        use_persistent_event_loop()
         self.websocket_facade = WebsocketFacade()
         self.timed_queue = TimedQueue()
         self.projector = self.contestant.navigation_task.get_projector()
