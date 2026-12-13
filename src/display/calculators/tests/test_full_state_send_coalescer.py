@@ -143,6 +143,19 @@ class LiveCoalescingTest(SimpleTestCase):
         coalescer.flush(before_send=lambda: order.append("heartbeat"))
         self.assertEqual(order, ["heartbeat", "score_log", "heartbeat", "annotations"])
 
+    def test_a_failing_write_before_the_send_leaves_the_kind_pending(self):
+        clock = FakeClock()
+        facade = MagicMock()
+        hook = MagicMock(side_effect=[RuntimeError("database down"), None])
+        coalescer = FullStateSendCoalescer(SimpleNamespace(pk=1), facade, live=False, clock=clock, before_each_send=hook)
+        coalescer.request(SCORE_LOG)
+        coalescer.flush()
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 0)
+        self.assertEqual(coalescer.seconds_until_due(), full_state_send_coalescer.RECALCULATION_PROGRESS_SEND_SECONDS)
+        coalescer.flush()
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 1)
+        self.assertIsNone(coalescer.seconds_until_due())
+
     def test_the_heartbeat_is_renewed_before_each_send(self):
         clock = FakeClock()
         facade = MagicMock()

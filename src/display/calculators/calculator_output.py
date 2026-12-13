@@ -16,8 +16,10 @@ ContestantProcessor is constructed, which alone decides how it is written and pu
   every change of the total recomputed the task's and the contest's results). It keeps them in memory and writes them
   in a few bulk statements at each flush: before every full-state websocket send (which is built from the database),
   before the processor reads its score back from the database, and when the calculator ends, also after a crash. The
-  results tables (the team's test score, and through its signals the task's and the contest's) are written once, when
-  the calculator ends.
+  results tables are written once, when the calculator ends: the team's test score is set from the track's committed
+  score (as every change of a live calculator keeps it), and through its signals the task's and the contest's results
+  follow. Setting it, rather than adding what was buffered, cannot count twice and takes in what an organiser
+  removed meanwhile.
 
 Positions are saved in bulk in both modes (ContestantProcessor decides when). Their websocket messages go out at once
 when live and in batches in a replay (PositionSendBatcher); the full-state score messages are coalesced over a short
@@ -29,6 +31,7 @@ both modes, so they are in the database whenever a score message is built from i
 
 import logging
 import threading
+import time
 import unicodedata
 from typing import Callable, List, Optional
 
@@ -62,12 +65,13 @@ def calculator_output(
     contestant_track=None,
     on_contestant_deleted: Optional[Callable[[], None]] = None,
     heartbeat: Optional[Callable[[], None]] = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> "CalculatorOutput":
     """The output for a live calculator, or for a replay (live=False): a recalculation or GPX import (recalculate),
     which starts from a clean track."""
     output_class = BatchCalculatorOutput if not live and recalculate else LiveCalculatorOutput
     return output_class(
-        contestant, websocket_facade, contestant_track, on_contestant_deleted, heartbeat, live_sends=live
+        contestant, websocket_facade, contestant_track, on_contestant_deleted, heartbeat, live_sends=live, clock=clock
     )
 
 
@@ -85,6 +89,7 @@ class CalculatorOutput:
         on_contestant_deleted: Optional[Callable[[], None]] = None,
         heartbeat: Optional[Callable[[], None]] = None,
         live_sends: bool = True,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.contestant = contestant
         # A live calculator sends its positions at once and its full-state messages after a short interval; a replay
@@ -93,15 +98,19 @@ class CalculatorOutput:
         self._contestant_track = contestant_track
         # Called (never with a lock of this output held) when a write finds the contestant deleted.
         self.on_contestant_deleted = on_contestant_deleted or (lambda: None)
-        # Renews the calculator's heartbeat before every websocket send, until stop_heartbeat().
+        # Renews the calculator's heartbeat before every websocket send of a flush, until stop_heartbeat(); also
+        # before each message the facade sends again from its retry buffer (one call can send many).
         self._heartbeat = heartbeat
+        if websocket_facade is not None:
+            websocket_facade.before_buffered_send = self._renew_heartbeat
         self.position_sends = PositionSendBatcher(
-            contestant, websocket_facade, live=self.live, before_send=self._renew_heartbeat
+            contestant, websocket_facade, live=self.live, clock=clock, before_send=self._renew_heartbeat
         )
         self.full_state_sends = FullStateSendCoalescer(
             contestant,
             websocket_facade,
             live=self.live,
+            clock=clock,
             before_each_send=self._before_full_state_send,
             heartbeat=self._renew_heartbeat,
         )
@@ -283,15 +292,21 @@ def _increment_track_score(track_pk: int, increments: List[float]) -> Optional[f
 
 
 @retry_on_lock_timeout()
-def _increment_team_test_score(team, task_test, increments: List[float]):
-    """Adds the increments to the team's test score, in order, in one save (its signals update the results once)."""
-    from display.models import TeamTestScore
+def _set_team_test_score_from_track(track_pk: int, team, task_test):
+    """The team's test score is the track's score, as every score change of a live calculator keeps it (its signals
+    update the task's and the contest's results). Saved only when it differs; running it again changes nothing."""
+    from display.models import ContestantTrack, TeamTestScore
 
     with transaction.atomic():
-        TeamTestScore.objects.get_or_create(team=team, task_test=task_test, defaults={"points": 0})
-        team_test_score = TeamTestScore.objects.select_for_update().get(team=team, task_test=task_test)
-        team_test_score.points = _add_in_order(team_test_score.points, increments)
-        team_test_score.save(update_fields=["points"])
+        score = ContestantTrack.objects.select_for_update().filter(pk=track_pk).values_list("score", flat=True).first()
+        if score is None:
+            return
+        team_test_score, created = TeamTestScore.objects.get_or_create(
+            team=team, task_test=task_test, defaults={"points": score}
+        )
+        if not created and team_test_score.points != score:
+            team_test_score.points = score
+            team_test_score.save(update_fields=["points"])
 
 
 class BatchCalculatorOutput(CalculatorOutput):
@@ -315,11 +330,16 @@ class BatchCalculatorOutput(CalculatorOutput):
         self._gate_scores = {}
         self._new_gate_scores: List[GateCumulativeScore] = []
         self._changed_gate_scores = {}
+        # What was added to each of those since it was last written: a gate score an organiser deleted meanwhile is
+        # recreated from these, as a live calculator does.
+        self._gate_increments = {}
         self._pending_total: List[float] = []
-        # Added to the track already, still to be added to the team's test score when the calculator ends.
-        self._pending_results: List[float] = []
+        # The track's score changed since the results tables were last written.
+        self._results_pending = False
         self._quality_refresh_pending = False
-        self._finished = False
+        # Set by the first finish(): what is recorded afterwards (the score thread of a crashed calculator still
+        # finishing its queue) is written at once.
+        self._finishing = False
         self.flushes = 0
 
     def _before_full_state_send(self):
@@ -354,6 +374,7 @@ class BatchCalculatorOutput(CalculatorOutput):
                 self.full_state_sends.request(SCORE_LOG)
             return existing, False
         self.full_state_sends.request(SCORE_LOG)
+        self._write_now_if_finishing()
         return entry, True
 
     def add_to_gate_score(self, gate_name: str, points: float):
@@ -362,12 +383,15 @@ class BatchCalculatorOutput(CalculatorOutput):
             gate_score.points += points
             if gate_score.pk is not None:
                 self._changed_gate_scores[gate_name] = gate_score
+                self._gate_increments.setdefault(gate_name, []).append(points)
+        self._write_now_if_finishing()
 
     def add_annotation(self, **fields):
         with self._lock:
             entry = fields.pop("score_log_entry")
             self._pending_annotations.append((TrackAnnotation(**fields), entry))
         self.full_state_sends.request(ANNOTATIONS)
+        self._write_now_if_finishing()
 
     def add_to_total(self, points: float):
         if points == 0:
@@ -375,11 +399,17 @@ class BatchCalculatorOutput(CalculatorOutput):
         with self._lock:
             self._pending_total.append(points)
         self.full_state_sends.request(BASIC_INFORMATION)
+        self._write_now_if_finishing()
 
     def refresh_quality(self):
         # Rebuilt from the score log, so once, when everything is written, gives what every entry's refresh gives.
         with self._lock:
             self._quality_refresh_pending = True
+        self._write_now_if_finishing()
+
+    def _write_now_if_finishing(self):
+        if self._finishing:
+            self.finish()
 
     def flush(self):
         deleted = False
@@ -388,13 +418,16 @@ class BatchCalculatorOutput(CalculatorOutput):
             annotations, self._pending_annotations = self._pending_annotations, []
             new_gate_scores, self._new_gate_scores = self._new_gate_scores, []
             changed_gate_scores, self._changed_gate_scores = self._changed_gate_scores, {}
+            gate_increments, self._gate_increments = self._gate_increments, {}
             total, self._pending_total = self._pending_total, []
             if not (entries or annotations or new_gate_scores or changed_gate_scores or total):
                 return
             self.flushes += 1
             try:
                 with transaction.atomic():
-                    score = self._write(entries, annotations, new_gate_scores, changed_gate_scores, total)
+                    score, recreated = self._write(
+                        entries, annotations, new_gate_scores, changed_gate_scores, gate_increments, total
+                    )
             except Exception as error:
                 # Nothing was written: it is all still pending, for the next flush.
                 for entry in entries:
@@ -406,6 +439,9 @@ class BatchCalculatorOutput(CalculatorOutput):
                 self._pending_annotations[:0] = annotations
                 self._new_gate_scores[:0] = new_gate_scores
                 self._changed_gate_scores = {**changed_gate_scores, **self._changed_gate_scores}
+                for gate_name, increments in self._gate_increments.items():
+                    gate_increments[gate_name] = gate_increments.get(gate_name, []) + increments
+                self._gate_increments = gate_increments
                 self._pending_total[:0] = total
                 if not isinstance(error, IntegrityError) or self._contestant_exists():
                     raise
@@ -413,9 +449,13 @@ class BatchCalculatorOutput(CalculatorOutput):
             else:
                 for gate_score in new_gate_scores:
                     gate_score._state.adding = False
+                for gate_name, (pk, points) in recreated.items():
+                    gate_score = self._gate_scores[gate_name]
+                    gate_score.pk = pk
+                    gate_score.points = points
                 if score is not None:
                     self.contestant_track.score = score
-                    self._pending_results.extend(total)
+                    self._results_pending = True
         if deleted:
             logger.info(f"{self.contestant}: Contestant deleted during score update, terminating")
             self.on_contestant_deleted()
@@ -423,8 +463,9 @@ class BatchCalculatorOutput(CalculatorOutput):
     def _contestant_exists(self) -> bool:
         return type(self.contestant).objects.filter(pk=self.contestant.pk).exists()
 
-    def _write(self, entries, annotations, new_gate_scores, changed_gate_scores: dict, total) -> Optional[float]:
-        """Writes the pending results (in a transaction); returns the track's new score if it changed."""
+    def _write(self, entries, annotations, new_gate_scores, changed_gate_scores: dict, gate_increments: dict, total):
+        """Writes the pending results (in a transaction). Returns the track's new score if it changed, and the gate
+        scores recreated because they had been deleted meanwhile, by gate: (primary key, points)."""
         self._insert_entries(entries)
         if annotations:
             for annotation, entry in annotations:
@@ -442,11 +483,35 @@ class BatchCalculatorOutput(CalculatorOutput):
             )
             for gate_score in new_gate_scores:
                 gate_score.pk = pks[gate_score.gate]
+        recreated = {}
         if changed_gate_scores:
-            GateCumulativeScore.objects.bulk_update(list(changed_gate_scores.values()), ["points"])
-        if total:
-            return _increment_track_score(self.contestant_track.pk, total)
-        return None
+            existing = set(
+                GateCumulativeScore.objects.filter(
+                    pk__in=[gate_score.pk for gate_score in changed_gate_scores.values()]
+                ).values_list("pk", flat=True)
+            )
+            still_there = [gate_score for gate_score in changed_gate_scores.values() if gate_score.pk in existing]
+            if still_there:
+                GateCumulativeScore.objects.bulk_update(still_there, ["points"])
+            for gate_name, gate_score in changed_gate_scores.items():
+                if gate_score.pk not in existing:
+                    recreated[gate_name] = self._recreate_gate_score(gate_name, gate_increments.get(gate_name, []))
+        score = _increment_track_score(self.contestant_track.pk, total) if total else None
+        return score, recreated
+
+    def _recreate_gate_score(self, gate_name: str, increments: List[float]) -> tuple:
+        """
+        The gate's score was deleted while this ran (an organiser removed the gate's only entry, see
+        administrative_penalties.py): recreated from what was added since, not from the stale total, as
+        LiveCalculatorOutput.add_to_gate_score does.
+        """
+        gate_score, created = GateCumulativeScore.objects.get_or_create(
+            gate=gate_name, contestant=self.contestant, defaults={"points": _add_in_order(0.0, increments)}
+        )
+        if not created:
+            gate_score.points = _add_in_order(gate_score.points, increments)
+            gate_score.save(update_fields=["points"])
+        return gate_score.pk, gate_score.points
 
     def _insert_entries(self, entries: List[ScoreLogEntry]):
         """Inserts the entries in one statement and gives them their primary keys (MySQL does not return them, so they
@@ -480,17 +545,31 @@ class BatchCalculatorOutput(CalculatorOutput):
             entry._state.adding = False
 
     def finish(self):
+        """
+        Writes everything, then the results tables: the team's test score is set from the track's score, and a quality
+        task's scores are recomputed from the score log. Each step counts as done only once it succeeded, and doing it
+        again changes nothing, so a failed finish can simply be called again.
+        """
+        self._finishing = True
         self.flush()
-        with self._lock:
-            if self._finished:
-                return
-            self._finished = True
-            results, self._pending_results = self._pending_results, []
-            refresh_quality = self._quality_refresh_pending
         navigation_task = self.contestant.navigation_task
-        if results and hasattr(navigation_task, "tasktest"):
-            _increment_team_test_score(self.contestant.team, navigation_task.tasktest, results)
-        if refresh_quality:
+        with self._lock:
+            results_pending, self._results_pending = self._results_pending, False
+        if results_pending and hasattr(navigation_task, "tasktest"):
+            try:
+                _set_team_test_score_from_track(
+                    self.contestant_track.pk, self.contestant.team, navigation_task.tasktest
+                )
+            except Exception:
+                self._results_pending = True
+                raise
+        with self._lock:
+            quality_pending, self._quality_refresh_pending = self._quality_refresh_pending, False
+        if quality_pending:
             from display.services.task_scoring import refresh_contestant_quality
 
-            refresh_contestant_quality(self.contestant)
+            try:
+                refresh_contestant_quality(self.contestant)
+            except Exception:
+                self._quality_refresh_pending = True
+                raise

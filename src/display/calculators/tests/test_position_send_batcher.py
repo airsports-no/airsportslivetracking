@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 
 from django.test import SimpleTestCase
 
-from display.calculators import position_send_batcher
 from display.calculators.full_state_send_coalescer import FullStateSendCoalescer
 from display.calculators.position_send_batcher import (
     MAX_POSITIONS_PER_MESSAGE,
@@ -110,17 +109,25 @@ class PositionSendBatcherTest(SimpleTestCase):
         self.assertEqual(sent(facade), [[0, 1]])
         batcher.before_send.assert_not_called()
 
-    def test_the_final_flush_starts_no_message_after_its_time_limit(self):
-        batcher, facade, clock = make(False)
+    def test_a_slow_flush_still_sends_every_position_renewing_the_heartbeat_before_each_message(self):
+        clock = FakeClock()
+        facade = MagicMock()
+        order = []
 
-        def slow_send(*args):
-            clock.now += 15
+        def slow_send(contestant, chunk):
+            clock.now += 25
+            order.append(len(chunk))
 
         facade.transmit_navigation_task_position_data.side_effect = slow_send
-        batcher.add(positions(0, 3 * MAX_POSITIONS_PER_MESSAGE))
-        with self.assertLogs(position_send_batcher.logger, "WARNING"):
-            batcher.flush(time_limit=20)
-        self.assertEqual(facade.transmit_navigation_task_position_data.call_count, 2)
+        batcher = PositionSendBatcher(
+            SimpleNamespace(pk=1), facade, live=False, clock=clock, before_send=lambda: order.append("heartbeat")
+        )
+        batcher.add(positions(0, 2 * MAX_POSITIONS_PER_MESSAGE + 1))
+        batcher.flush()
+        self.assertEqual(
+            order,
+            ["heartbeat", MAX_POSITIONS_PER_MESSAGE, "heartbeat", MAX_POSITIONS_PER_MESSAGE, "heartbeat", 1],
+        )
 
     def test_full_state_send_flushes_pending_positions_first(self):
         clock = FakeClock()

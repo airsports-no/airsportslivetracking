@@ -86,6 +86,8 @@ class ScoreAccumulator:
 LOOP_TIME = 60
 # How long the score thread waits for a score message before it checks for coalesced full-state sends that are due.
 SCORE_THREAD_IDLE_WAIT_SECONDS = 0.25
+# How long a crashed calculator waits for its score thread to apply the score messages still queued.
+SCORE_THREAD_STOP_SECONDS = 30
 CONTESTANT_REFRESH_INTERVAL = datetime.timedelta(seconds=15)
 # Upper bound on how stale ContestantReceivedPosition can get relative to what has
 # already been broadcast over the websocket. Without this, positions only get
@@ -174,6 +176,8 @@ class ContestantProcessor:
         # A calculator sends several websocket messages per position: keep the channel layer's Redis connections.
         use_persistent_event_loop()
         self.websocket_facade = WebsocketFacade()
+        # How long each renewal of the "running" heartbeat lasts: longer once shutdown begins (see _run).
+        self.heartbeat_seconds = 30
         # Where the results go, written and sent at once (live) or in batches (a recalculation or GPX import): the
         # only place that decides how, see calculator_output.py. Its full-state sends (the score log,
         # annotations and basic information) go out at most once per interval while run() runs, each send still the
@@ -185,7 +189,7 @@ class ContestantProcessor:
             websocket_facade=self.websocket_facade,
             contestant_track=self.contestant_track,
             on_contestant_deleted=self._finalize_track_termination,
-            heartbeat=lambda: calculator_is_alive(self.contestant.pk, 30),
+            heartbeat=lambda: calculator_is_alive(self.contestant.pk, self.heartbeat_seconds),
         )
         self.position_sends = self.output.position_sends
         self.full_state_sends = self.output.full_state_sends
@@ -388,11 +392,13 @@ class ContestantProcessor:
             # Normally a no-op (_run flushed before it ended); after a crash, what is left, without renewing the
             # heartbeat of a calculator that failed (or, normally, has already counted as terminated).
             self.output.stop_heartbeat()
+            # After a crash the score thread may still be applying queued score messages: they are written too.
+            self._stop_score_thread()
             try:
                 self.output.finish()
             except Exception:
                 logger.exception("%s: could not write the remaining results", self.contestant)
-            self.position_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
+            self.position_sends.flush()
             self.full_state_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
 
     def _run(self):
@@ -565,7 +571,7 @@ class ContestantProcessor:
             self.save_positions(positions_to_save)
 
         # The positions of a recalculation not yet sent go out before the final state (a no-op for a live calculator).
-        self.position_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
+        self.position_sends.flush()
 
         if number_of_positions > 0:
             self.orchestrator.finished_processing()
@@ -584,6 +590,7 @@ class ContestantProcessor:
         # click race a second ContestantProcessor against this one instead of waiting for it to
         # actually finish (see GH #29). calculator_is_terminated() below clears the key for real
         # as soon as shutdown completes, so this only matters for that stale-expiry window.
+        self.heartbeat_seconds = 60  # what is sent from now on renews the shutdown's heartbeat, not a shorter one
         calculator_is_alive(self.contestant.pk, 60)
         # Drain the position queue efficiently
         while True:
@@ -599,8 +606,17 @@ class ContestantProcessor:
         self.score_thread.join()
         self.queuer_thread.join()
         # Every result is in the database (a no-op for a live calculator, which wrote each at once) before the final
-        # state is sent and the calculator counts as terminated.
-        self.output.finish()
+        # state is sent and the calculator counts as terminated. Tried twice; if it still fails, the calculator still
+        # ends (sends what it has, stops counting as running) and the error is raised afterwards.
+        finish_error = None
+        try:
+            self.output.finish()
+        except Exception:
+            logger.exception("%s: writing the results failed, trying again", self.contestant)
+            try:
+                self.output.finish()
+            except Exception as error:
+                finish_error = error
         # The final state goes out before the calculator counts as terminated (and a new one may start). The heartbeat
         # is renewed before each send, so slow sends cannot let it expire and a second calculator start meanwhile.
         self.full_state_sends.flush(
@@ -609,6 +625,19 @@ class ContestantProcessor:
         )
         logger.info("Terminating calculator for {}".format(self.contestant))
         calculator_is_terminated(self.contestant.pk)
+        if finish_error is not None:
+            raise finish_error
+
+    def _stop_score_thread(self):
+        """Lets the score thread apply what is queued and end, waiting at most SCORE_THREAD_STOP_SECONDS (a no-op when
+        it has ended, as after a normal run)."""
+        score_thread = getattr(self, "score_thread", None)
+        if score_thread is None or not score_thread.is_alive():
+            return
+        self.score_processing_queue.put(None)
+        score_thread.join(timeout=SCORE_THREAD_STOP_SECONDS)
+        if score_thread.is_alive():
+            logger.warning("%s: the score thread did not end in %ss", self.contestant, SCORE_THREAD_STOP_SECONDS)
 
     def should_i_terminate(self):
         """

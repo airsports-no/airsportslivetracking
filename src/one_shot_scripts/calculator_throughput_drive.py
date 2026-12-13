@@ -162,11 +162,15 @@ def counted_send(self, k, d):
         ws["n"] += 1
         ws["t"] += time.perf_counter() - t
         ws["bytes"] += len(str(d))
-        data = d.get("data") if isinstance(d, dict) else None
-        if isinstance(data, dict) and "type" in data:
-            last_ws_messages[data["type"]] = data.get("data")
-            if data["type"] == "position_data":
-                ws_positions["n"] += len(json.loads(data["data"]).get("positions", []))
+        if isinstance(d, dict):
+            data = d.get("data")
+            if isinstance(data, dict) and "type" in data:  # tracking messages: {"data": {"type", "data": "<json>"}}
+                last_ws_messages[data["type"]] = data.get("data")
+                if data["type"] == "position_data":
+                    ws_positions["n"] += len(json.loads(data["data"]).get("positions", []))
+            content = d.get("content")
+            if isinstance(content, dict) and "type" in content:  # results messages: {"content": {"type": "score.update"}}
+                last_ws_messages[content["type"]] = content
 
 
 WebsocketFacade._safe_group_send = counted_send
@@ -310,6 +314,8 @@ if a.dump_score_log:
         """A websocket message without what differs between two runs of the same flight (ids, send times)."""
         if message is None:
             return None
+        if isinstance(message, str):
+            message = json.loads(message)
         volatile = {"msg_id", "id", "pk", "score_log_entry", "score_log_entry_id", "contestant", "contestant_id", "score_version"}
         volatile |= {"track_version", "calculator_received_time", "websocket_transmitted_time", "server_time"}
 
@@ -320,21 +326,23 @@ if a.dump_score_log:
                 return [strip(v) for v in value]
             return value
 
-        return strip(json.loads(message))
+        return strip(message)
+
+    annotations = []
+    for annotation in (
+        TrackAnnotation.objects.filter(contestant=c)
+        .order_by("time", "pk")
+        .values("time", "gate", "gate_type", "type", "message", "latitude", "longitude", "score_log_entry_id")
+    ):
+        entry_id = annotation.pop("score_log_entry_id")  # differs between runs: the entry's index instead
+        annotations.append({**annotation, "score_log_entry": entry_index.get(entry_id)})
 
     with open(a.dump_score_log, "w") as f:
         json.dump(
             {
                 "score": c.contestanttrack.score,
                 "score_log": entries,
-                "annotations": [
-                    {**annotation, "score_log_entry": entry_index.get(annotation.pop("score_log_entry_id"))}
-                    for annotation in TrackAnnotation.objects.filter(contestant=c)
-                    .order_by("time", "pk")
-                    .values(
-                        "time", "gate", "gate_type", "type", "message", "latitude", "longitude", "score_log_entry_id"
-                    )
-                ],
+                "annotations": annotations,
                 "gate_cumulative_scores": list(
                     GateCumulativeScore.objects.filter(contestant=c).order_by("gate").values("gate", "points")
                 ),

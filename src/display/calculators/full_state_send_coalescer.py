@@ -81,7 +81,11 @@ class FullStateSendCoalescer:
             try:
                 self.before_each_send()
             except Exception:
-                logger.exception("%s: flushing before the send failed", self.contestant)
+                # What the send would be built from is not all written: not sent, the kind stays pending, and the
+                # attempt counts as the last send (tried again after the interval, or at the flush).
+                logger.exception("%s: flushing before the send failed, %s not sent", self.contestant, kind)
+                self._last_sent[kind] = self._clock()
+                return
         if before_send is not None:
             try:
                 before_send()
