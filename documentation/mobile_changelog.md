@@ -16,6 +16,7 @@ that says what a pilot, an organiser or an admin gets.
 ### 2026-12-13
 #### Backend
 - **Live map score messages are coalesced (no app release needed):** a calculator sends a contestant's `score_log`, `annotations` and `basic_information` websocket messages at most once every 2 seconds each (an isolated score entry still goes out at once, the last of a burst within 2 seconds, the final state when the flight ends); a recalculation or GPX import sends them every 5 seconds and at the end instead of after every entry. Every message is still the complete current state, with the same keys and entries as before.
+- **Recalculation and GPX import send their positions in batches (no app release needed):** the `position_data` websocket messages of a recalculation or GPX import carry all positions of the last 2 seconds (at most 500 per message, in time order, interpolated positions included) instead of one message per position; the keys are unchanged, `positions` simply holds many entries and `progress` and `gate_times` are the newest. A live calculator still sends one message per position.
 - **Administrative penalties no longer say who applied them in the score data (no app release needed unless the app reads them):** `administrative_penalties[]` in a contestant's `score_data` (public and cached by the CDN) no longer has `actor_id` and `actor_email`; `id`, `score_log_entry`, `category`, `reason` and `created_at` are unchanged.
 
 ### 2026-12-12

@@ -21,6 +21,7 @@ from display.calculators.full_state_send_coalescer import (
     SCORE_SEND_COALESCE_SECONDS,
     FullStateSendCoalescer,
 )
+from display.calculators.position_send_batcher import PositionSendBatcher
 
 
 class FakeClock:
@@ -213,6 +214,7 @@ def bare_processor(coalescer):
     processor = object.__new__(ContestantProcessor)
     processor.contestant = coalescer.contestant
     processor.full_state_sends = coalescer
+    processor.position_sends = PositionSendBatcher(coalescer.contestant, coalescer.websocket_facade, live=coalescer.live)
     processor.score_processing_queue = Queue()
     return processor
 

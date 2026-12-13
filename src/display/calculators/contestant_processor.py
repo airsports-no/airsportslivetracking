@@ -12,6 +12,7 @@ from django.db.utils import IntegrityError
 
 from display.calculators.calculator_factory import calculator_factory
 from display.calculators.full_state_send_coalescer import FINAL_FLUSH_TIME_LIMIT_SECONDS, FullStateSendCoalescer
+from display.calculators.position_send_batcher import PositionSendBatcher
 from display.calculators.update_score_message import PERCENTAGE_PENALTY, UpdateScoreMessage
 from display.models.contestant_track import ContestantTrack
 from display.services.task_scoring import (
@@ -178,8 +179,14 @@ class ContestantProcessor:
         self.websocket_facade = WebsocketFacade()
         # The score log, annotations and basic information go out at most once per interval while run() runs (see
         # full_state_send_coalescer.py), each send still the complete current state.
+        # A recalculation batches its position messages too (see position_send_batcher.py), and flushes the pending
+        # positions before each of those sends.
+        self.position_sends = PositionSendBatcher(self.contestant, self.websocket_facade, live=self.live_processing)
         self.full_state_sends = FullStateSendCoalescer(
-            self.contestant, self.websocket_facade, live=self.live_processing
+            self.contestant,
+            self.websocket_facade,
+            live=self.live_processing,
+            before_each_send=None if self.live_processing else self.position_sends.flush,
         )
         self.timed_queue = TimedQueue()
         self.projector = self.contestant.navigation_task.get_projector()
@@ -386,6 +393,7 @@ class ContestantProcessor:
             stop_coalescing_full_state_sends(self.contestant.pk, self.full_state_sends)
             # Normally a no-op (_run flushed before it ended); after a crash, what is left, without renewing the
             # heartbeat of a calculator that failed.
+            self.position_sends.flush()
             self.full_state_sends.flush(time_limit=FINAL_FLUSH_TIME_LIMIT_SECONDS)
 
     def _run(self):
@@ -552,10 +560,13 @@ class ContestantProcessor:
                 break
 
             if not self.suppress_side_effects:
-                self.websocket_facade.transmit_navigation_task_position_data(self.contestant, all_positions)
+                self.position_sends.add(all_positions)
 
         if positions_to_save:
             self.save_positions(positions_to_save)
+
+        # The positions of a recalculation not yet sent go out before the final state (a no-op for a live calculator).
+        self.position_sends.flush()
 
         if number_of_positions > 0:
             self.orchestrator.finished_processing()

@@ -38,8 +38,18 @@ FULL_STATE_KINDS = (SCORE_LOG, ANNOTATIONS, BASIC_INFORMATION)
 
 
 class FullStateSendCoalescer:
-    def __init__(self, contestant, websocket_facade, live: bool, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        contestant,
+        websocket_facade,
+        live: bool,
+        clock: Callable[[], float] = time.monotonic,
+        before_each_send: Optional[Callable[[], None]] = None,
+    ):
         self.contestant = contestant
+        # Called before every send (a recalculation flushes its pending positions, so they do not arrive long after
+        # the score entries of their time span).
+        self.before_each_send = before_each_send
         self.websocket_facade = websocket_facade
         self.live = live
         self.interval = SCORE_SEND_COALESCE_SECONDS if live else RECALCULATION_PROGRESS_SEND_SECONDS
@@ -58,6 +68,11 @@ class FullStateSendCoalescer:
         Sends the complete current state of one kind. Called with the lock held. The kind stays pending until a send
         succeeds; a failed one is tried again after the interval (the attempt counts as the last send) or at the flush.
         """
+        if self.before_each_send is not None:
+            try:
+                self.before_each_send()
+            except Exception:
+                logger.exception("%s: flushing before the send failed", self.contestant)
         if before_send is not None:
             try:
                 before_send()
