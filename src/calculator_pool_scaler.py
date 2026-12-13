@@ -186,6 +186,17 @@ def _reconcile_once(apps_api, redis_connection: redis.Redis, cache_redis_connect
         maximum=config["max_replicas"],
     )
     current = _current_replicas(apps_api, config["deployment"], config["namespace"])
+    if target < current and running + queued > 0:
+        # Never shrink the pool under running calculators. Kubernetes picks the pod to remove without knowing which
+        # pods hold calculators, and a calculator cannot move: the removed pod's calculators are killed, requeued and
+        # restarted (replaying their flight) on the pods that remain. On 2026-12-12 (contest 1025) the schedule count
+        # crossing 12 -> 13 -> 12 flapped the pool 2 -> 1 -> 2 -> 1 in 15 minutes; the first shrink removed a pod with
+        # four calculators and put all ten on the other pod, while the pod added five minutes later stayed idle.
+        logger.debug(
+            f"calculator_pool_scaler: keeping {config['deployment']} at {current} (target {target}) while "
+            f"{running} calculators run and {queued} are queued"
+        )
+        return
     if target != current:
         logger.info(
             f"calculator_pool_scaler: scaling {config['deployment']} {current} -> {target} "
