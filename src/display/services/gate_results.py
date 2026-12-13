@@ -13,20 +13,23 @@ HIDDEN_GATES = {SECRETPOINT, UNKNOWN_LEG}
 
 # The rehydrated waypoints of a contestant's compiled route, which the live scoring sends gate results for after every
 # score log entry. They only change with the contestant's task configuration, so they are kept per configuration
-# version (its id and updated_at), most recently used last. Read only: callers must not change the waypoints.
+# version (its id and updated_at), most recently used last. Read only: callers must not change the waypoints. A route
+# in the legacy names-only format is rebuilt every time, but without the legs' distances and bearings, which no caller
+# here reads (they ask which gates there are, of what type and with what checks).
 _WAYPOINT_CACHE_SIZE = 256
 _waypoint_cache: "OrderedDict[tuple, list]" = OrderedDict()
 
 
 def effective_waypoints_for(contestant) -> list:
-    """The contestant's effective route waypoints for reading, from the cache while their configuration is unchanged."""
+    """The contestant's effective route gates for reading (name, type, checks), from the cache while their configuration
+    is unchanged. The legs' distances and bearings of a legacy names-only route are not recomputed: do not read them."""
     config = getattr(contestant, "contestanttaskconfiguration", None)
     payload = getattr(config, "compiled_effective_route_payload", None) if config is not None else None
     compiled = payload.get("effective_waypoints") if isinstance(payload, dict) and config.is_valid is True else None
     if not isinstance(compiled, list) or not compiled:
-        # No compiled route to key on (the route itself, or the legacy names-only format): as it always was.
+        # No compiled route to key on (the route itself, or the legacy names-only format).
         return get_effective_route_waypoints(
-            contestant.navigation_task, contestant=contestant, include_contestant_declarations=True
+            contestant.navigation_task, contestant=contestant, include_contestant_declarations=True, leg_geometry=False
         )
     key = (config.pk, config.updated_at)
     waypoints = _waypoint_cache.get(key)

@@ -28,7 +28,7 @@ if sys.argv[1] == "--delete":
         sc = t.scorecard
         t.delete()
         Route.objects.filter(pk=rid).delete()
-        if sc and sc.name.startswith(PREFIX):
+        if sc and sc.pk and sc.name.startswith(PREFIX):  # already gone with the task (navigation_task_override)
             sc.delete()
     c.delete()
     print("deleted")

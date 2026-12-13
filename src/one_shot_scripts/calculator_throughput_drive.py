@@ -1,6 +1,12 @@
 """Replay a recorded track through the real ContestantProcessor (live_processing=True) as fast as it will go.
 Usage: python drive.py <contestant_pk> <track.json> [--profile out.prof] [--silent] [--minutes N] [--traccar-latency S]
---silent: pre-store the positions so the whole replay is the 'silent catch-up' path of an idempotent restart."""
+       [--recalculate] [--dump-score-log out.json] [--coalesce-seconds S]
+--silent: pre-store the positions so the whole replay is the 'silent catch-up' path of an idempotent restart.
+--recalculate: the recalculation / GPX import path instead (live_processing=False, recalculate=True, as playback.py).
+--dump-score-log: write the final score log (and annotations, score) to a file, to compare two runs.
+--coalesce-seconds: override SCORE_SEND_COALESCE_SECONDS (0: every score log entry sends at once, as a live calculator
+  in real time does when its entries are further apart than the interval).
+TIMERS=1 also times the per-score-entry path (score log / annotation writes and their full-state websocket sends)."""
 
 import argparse
 import cProfile
@@ -31,6 +37,9 @@ ap.add_argument("--silent", action="store_true")
 ap.add_argument("--minutes", type=float, default=0)
 ap.add_argument("--traccar-latency", type=float, default=0.0)
 ap.add_argument("--start", default="")
+ap.add_argument("--recalculate", action="store_true")
+ap.add_argument("--dump-score-log")
+ap.add_argument("--coalesce-seconds", type=float)
 a = ap.parse_args()
 
 stats = {"traccar_calls": 0}
@@ -193,6 +202,29 @@ if os.environ.get("TIMERS"):
     timed(ContestantProcessor, "save_positions")
     timed(ContestantProcessor, "refresh_scores")
     timed(ContestantProcessor, "update_score_from_thread")
+    # The per-score-entry path: database writes, the full-state websocket sends and what they are built from
+    from display.models import ContestantTrack, ScoreLogEntry, TrackAnnotation
+    from display.services import gate_results
+
+    timed(ScoreLogEntry, "get_or_create_and_push")
+    timed(ScoreLogEntry, "push")
+    timed(TrackAnnotation, "create_and_push")
+    timed(TrackAnnotation, "push")
+    timed(ContestantTrack, "increment_score")
+    timed(WebsocketFacade, "transmit_score_log_entry")
+    timed(WebsocketFacade, "transmit_annotations")
+    timed(WebsocketFacade, "transmit_basic_information")
+    timed(WebsocketFacade, "transmit_gate_score_entry")
+    timed(gate_results, "gate_results_for")
+    import websocket_channels
+
+    timed(websocket_channels, "generate_contestant_data_block")
+    try:  # the coalesced full-state sends (absent before they were coalesced)
+        from display.calculators.full_state_send_coalescer import FullStateSendCoalescer
+
+        timed(FullStateSendCoalescer, "_send")
+    except ImportError:
+        pass
     original_find_closest_leg = bt.find_closest_leg_to_point
 
     def timed_find_closest_leg(*args, **kwargs):
@@ -208,7 +240,14 @@ if os.environ.get("TIMERS"):
     bt.find_closest_leg_to_point = timed_find_closest_leg
 cpu0 = time.process_time()
 w0 = time.perf_counter()
-proc = ContestantProcessor(c, live_processing=True)
+if a.coalesce_seconds is not None:
+    from display.calculators import full_state_send_coalescer
+
+    full_state_send_coalescer.SCORE_SEND_COALESCE_SECONDS = a.coalesce_seconds
+if a.recalculate:
+    proc = ContestantProcessor(c, live_processing=False, recalculate=True)
+else:
+    proc = ContestantProcessor(c, live_processing=True)
 main_prof = cProfile.Profile() if a.profile else None
 if main_prof:
     main_prof.enable()
@@ -242,6 +281,26 @@ print(
 )
 for k, (n_, w_, c_) in sorted(timers.items(), key=lambda kv: -kv[1][1]):
     print(f"TIMER {k:70s} n={n_:6d} wall={w_:7.2f}s cpu={c_:7.2f}s per_call_ms={1000 * w_ / max(n_, 1):7.3f}")
+if a.dump_score_log:
+    from display.models import ScoreLogEntry, TrackAnnotation
+
+    fields = ("time", "gate", "type", "message", "string", "points", "planned", "actual")
+    fields += ("offset_string", "times_string")
+    with open(a.dump_score_log, "w") as f:
+        json.dump(
+            {
+                "score": c.contestanttrack.score,
+                "score_log": list(ScoreLogEntry.objects.filter(contestant=c).order_by("time", "pk").values(*fields)),
+                "annotations": list(
+                    TrackAnnotation.objects.filter(contestant=c)
+                    .order_by("time", "pk")
+                    .values("time", "gate", "gate_type", "type", "message", "latitude", "longitude")
+                ),
+            },
+            f,
+            default=str,
+            indent=1,
+        )
 if a.profile:
     main_prof.dump_stats(a.profile)
     for i, pr in enumerate(profs):
