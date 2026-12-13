@@ -8,6 +8,7 @@ import {
   applyScoreUpdate,
   mergeTestScoring,
   isQualityTest,
+  canEditContest,
   useContestResultsStore,
   type ContestResults,
   type ContestSummary,
@@ -389,7 +390,7 @@ describe('a score update of a quality task', () => {
 describe('fetchPermissions', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    useContestResultsStore.setState({ canChangeContest: false });
+    useContestResultsStore.setState({ contestId: null, canChangeContest: false, permissionContestId: null });
   });
 
   it('takes change_contest from the uncached my_permissions answer', async () => {
@@ -420,5 +421,103 @@ describe('fetchPermissions', () => {
     answerFirst({ ok: true, json: async () => ({ change_contest: true }) });
     await first;
     expect(useContestResultsStore.getState().canChangeContest).toBe(false);
+  });
+});
+
+describe('results and permission belong to the contest shown', () => {
+  const resultsOf = (id: number, name: string) => ({
+    id,
+    name,
+    task_set: [],
+    contestsummary_set: [],
+    contest_teams: [],
+    summary_score_sorting_direction: 'ascending',
+  });
+  const answer = (body: unknown) => ({ ok: true, json: async () => body });
+
+  beforeEach(() => {
+    useContestResultsStore.setState({
+      contestId: null,
+      results: null,
+      resultsContestId: null,
+      canChangeContest: false,
+      permissionContestId: null,
+      loading: false,
+      error: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('discards a results answer for a contest that is no longer shown', async () => {
+    let answerA: (value: unknown) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answerA = resolve)))
+      .mockResolvedValueOnce(answer(resultsOf(2, 'B')));
+    vi.stubGlobal('fetch', fetchMock);
+    const loadA = useContestResultsStore.getState().fetchResults(1);
+    await useContestResultsStore.getState().fetchResults(2);
+    answerA(answer(resultsOf(1, 'A')));
+    await loadA;
+    const state = useContestResultsStore.getState();
+    expect(state.results?.name).toBe('B');
+    expect(state.resultsContestId).toBe(2);
+  });
+
+  it('offers no edit controls while the results shown are those of the contest shown before', async () => {
+    let answerB: (value: unknown) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer(resultsOf(1, 'A'))) // results of A
+      .mockReturnValueOnce(new Promise((resolve) => (answerB = resolve))) // results of B, slow
+      .mockResolvedValueOnce(answer({ change_contest: true })); // permission for B
+    vi.stubGlobal('fetch', fetchMock);
+    await useContestResultsStore.getState().fetchResults(1);
+    const loadB = useContestResultsStore.getState().fetchResults(2);
+    await useContestResultsStore.getState().fetchPermissions(2);
+    // The table still holds A's results, and B's permission is in
+    expect(useContestResultsStore.getState().results?.name).toBe('A');
+    expect(canEditContest(useContestResultsStore.getState(), 2)).toBe(false);
+    expect(canEditContest(useContestResultsStore.getState(), 1)).toBe(false);
+    answerB(answer(resultsOf(2, 'B')));
+    await loadB;
+    expect(canEditContest(useContestResultsStore.getState(), 2)).toBe(true);
+  });
+
+  it('offers no edit controls when the permission is for another contest', () => {
+    const state = { canChangeContest: true, permissionContestId: 1, resultsContestId: 2 };
+    expect(canEditContest(state, 2)).toBe(false);
+    expect(canEditContest({ ...state, permissionContestId: 2 }, 2)).toBe(true);
+    expect(canEditContest({ ...state, permissionContestId: 2 }, undefined)).toBe(false);
+  });
+
+  it("ignores messages from the socket of the contest shown before", () => {
+    useContestResultsStore.setState({ contestId: 2, results: resultsOf(2, 'B') as ContestResults, resultsContestId: 2 });
+    useContestResultsStore.getState().applyRealtimeMessage({ type: 'contest.results', results: resultsOf(1, 'A') }, 1);
+    useContestResultsStore.getState().applyRealtimeMessage({ type: 'contest.results', results: resultsOf(1, 'A') });
+    useContestResultsStore
+      .getState()
+      .applyRealtimeMessage({ type: 'contest.tasks', tasks: [{ id: 9, index: 0 }] }, 1);
+    const state = useContestResultsStore.getState();
+    expect(state.results?.name).toBe('B');
+    expect(state.results?.task_set).toEqual([]);
+    expect(state.resultsContestId).toBe(2);
+  });
+
+  it('does not apply partial updates to the results of the contest shown before', () => {
+    useContestResultsStore.setState({ contestId: 2, results: resultsOf(1, 'A') as ContestResults, resultsContestId: 1 });
+    useContestResultsStore.getState().applyRealtimeMessage({ type: 'contest.tasks', tasks: [{ id: 9, index: 0 }] }, 2);
+    expect(useContestResultsStore.getState().results?.task_set).toEqual([]);
+  });
+
+  it("takes the shown contest's full results from its socket", () => {
+    useContestResultsStore.setState({ contestId: 2, results: resultsOf(1, 'A') as ContestResults, resultsContestId: 1 });
+    useContestResultsStore.getState().applyRealtimeMessage({ type: 'contest.results', results: resultsOf(2, 'B') }, 2);
+    const state = useContestResultsStore.getState();
+    expect(state.results?.name).toBe('B');
+    expect(state.resultsContestId).toBe(2);
   });
 });

@@ -10,7 +10,7 @@ import { ColumnDef, createColumnHelper } from '@tanstack/react-table';
 import { DataTable } from '../../components/common/DataTable/DataTable';
 import { useContestResultsWebSocket } from '../../hooks/useContestResultsWebSocket';
 import { ContestSummary, Task } from '../../store/contestResultsStore';
-import { useContestResultsStore } from '../../store/contestResultsStore';
+import { canEditContest, useContestResultsStore } from '../../store/contestResultsStore';
 import { EditableCell } from '../../components/common/DataTable/EditableCell';
 import { useScoreUpdates } from '../../hooks/useScoreUpdates';
 import { TaskModal } from './TaskModal';
@@ -93,7 +93,8 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
   const error = useContestResultsStore((state) => state.error);
   const wsConnected = useContestResultsStore((state) => state.wsConnected);
   const fetchResults = useContestResultsStore((state) => state.fetchResults);
-  const canChangeContest = useContestResultsStore((state) => state.canChangeContest);
+  // Only when the results shown and the permission both belong to this contest (mutations below target contestId)
+  const canChangeContest = useContestResultsStore((state) => canEditContest(state, contestId));
   const fetchPermissions = useContestResultsStore((state) => state.fetchPermissions);
   const createOrUpdateTask = useContestResultsStore((state) => state.createOrUpdateTask);
   const createOrUpdateTest = useContestResultsStore((state) => state.createOrUpdateTest);
