@@ -120,7 +120,7 @@ class TestContestantProcessorGateCumulativeScoreRace(TestCase):
             self.assertEqual(
                 GateCumulativeScore.objects.get(contestant=self.contestant, gate="TP1").points, 10.0
             )
-            cached = processor.gate_scores["TP1"]
+            cached = processor.output.gate_scores["TP1"]
 
             # Simulate delete_score_item deleting the only ScoreLogEntry for this gate, which
             # deletes the GateCumulativeScore row too - out from under the processor's cache.
@@ -136,4 +136,4 @@ class TestContestantProcessorGateCumulativeScoreRace(TestCase):
             self.assertEqual(recreated.points, 5.0)
             self.assertNotEqual(recreated.pk, cached.pk)
             # The cache now points at the recreated row, not the stale deleted one.
-            self.assertEqual(processor.gate_scores["TP1"].pk, recreated.pk)
+            self.assertEqual(processor.output.gate_scores["TP1"].pk, recreated.pk)

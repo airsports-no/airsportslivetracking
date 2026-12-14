@@ -6,6 +6,7 @@ from unittest.mock import patch, Mock
 
 from django.test import TransactionTestCase
 
+from display.calculators.calculator_output import LiveCalculatorOutput
 from display.calculators.contestant_processor import ContestantProcessor
 from display.calculators.tests.test_precision_calculator import load_track_points, TEST_DATA_DIR
 from display.calculators.update_score_message import UpdateScoreMessage
@@ -244,7 +245,7 @@ class TestIdempotentRestart(TransactionTestCase):
         processor.accumulated_scores = ScoreAccumulator()
         processor.contestant = self.contestant
         processor.contestant_track = ContestantTrack.objects.get(contestant=self.contestant)
-        processor.gate_scores = {}
+        processor.output = LiveCalculatorOutput(self.contestant, contestant_track=processor.contestant_track)
         processor.suppress_side_effects = False
         processor.score = initial_score
 
@@ -515,7 +516,7 @@ class TestIdempotentRestartOfAQualityTask(TestIdempotentRestart):
         processor.accumulated_scores = ScoreAccumulator()
         processor.contestant = self.contestant
         processor.contestant_track = ContestantTrack.objects.get(contestant=self.contestant)
-        processor.gate_scores = {}
+        processor.output = LiveCalculatorOutput(self.contestant, contestant_track=processor.contestant_track)
         processor.suppress_side_effects = False
         processor.score = 0
         processor.update_score_from_thread(update)

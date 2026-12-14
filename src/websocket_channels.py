@@ -408,6 +408,16 @@ class WebsocketFacade:
         self.channel_layer = get_channel_layer()
         self._buffer = []
         self._max_buffer_size = 1000
+        # Called before each message sent again from the buffer (a calculator renews its heartbeat: one call can send
+        # many buffered messages, each up to the channel layer's timeout).
+        self.before_buffered_send = None
+
+    def _before_buffered_send(self):
+        if self.before_buffered_send is not None:
+            try:
+                self.before_buffered_send()
+            except Exception:
+                logger.exception("before_buffered_send failed")
 
     def _flush_buffer(self):
         """
@@ -425,6 +435,7 @@ class WebsocketFacade:
         
         for group_key, data in self._buffer:
             if redis_available:
+                self._before_buffered_send()
                 try:
                     _group_send(self.channel_layer, group_key, data)
                 except (RedisError, ReadOnlyError):
@@ -445,7 +456,10 @@ class WebsocketFacade:
         If sending fails, the message is buffered for later retry.
         """
         # Always try to flush existing buffer before sending new data
+        buffered = bool(self._buffer)
         self._flush_buffer()
+        if buffered:
+            self._before_buffered_send()
 
         try:
             _group_send(self.channel_layer, group_key, data)

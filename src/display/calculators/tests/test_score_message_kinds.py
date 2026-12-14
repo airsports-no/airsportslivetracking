@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
+from display.calculators.calculator_output import LiveCalculatorOutput
 from display.calculators.contestant_processor import ContestantProcessor, ScoreAccumulator
 from display.calculators.update_score_message import ACHIEVEMENT, PENALTY, PERCENTAGE_PENALTY, UpdateScoreMessage
 from display.default_scorecards.create_scorecards import create_scorecards
@@ -122,7 +123,7 @@ class MessageTestCase(TestCase):
         processor.contestant = contestant
         processor.scorecard = contestant.navigation_task.scorecard
         processor.accumulated_scores = ScoreAccumulator()
-        processor.gate_scores = {}
+        processor.output = LiveCalculatorOutput(contestant)
         processor.suppress_side_effects = suppress_side_effects
         processor.score = initial_track_score(contestant.navigation_task)
         return processor

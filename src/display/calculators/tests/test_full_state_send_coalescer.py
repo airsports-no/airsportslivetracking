@@ -21,6 +21,7 @@ from display.calculators.full_state_send_coalescer import (
     SCORE_SEND_COALESCE_SECONDS,
     FullStateSendCoalescer,
 )
+from display.calculators.position_send_batcher import PositionSendBatcher
 
 
 class FakeClock:
@@ -142,6 +143,41 @@ class LiveCoalescingTest(SimpleTestCase):
         coalescer.flush(before_send=lambda: order.append("heartbeat"))
         self.assertEqual(order, ["heartbeat", "score_log", "heartbeat", "annotations"])
 
+    def test_a_failing_write_before_the_send_leaves_the_kind_pending(self):
+        clock = FakeClock()
+        facade = MagicMock()
+        hook = MagicMock(side_effect=[RuntimeError("database down"), None])
+        coalescer = FullStateSendCoalescer(SimpleNamespace(pk=1), facade, live=False, clock=clock, before_each_send=hook)
+        coalescer.request(SCORE_LOG)
+        coalescer.flush()
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 0)
+        self.assertEqual(coalescer.seconds_until_due(), full_state_send_coalescer.RECALCULATION_PROGRESS_SEND_SECONDS)
+        coalescer.flush()
+        self.assertEqual(sends(facade, "transmit_score_log_entry"), 1)
+        self.assertIsNone(coalescer.seconds_until_due())
+
+    def test_the_heartbeat_is_renewed_before_each_send(self):
+        clock = FakeClock()
+        facade = MagicMock()
+        order = []
+        facade.transmit_score_log_entry.side_effect = lambda *args, **kwargs: order.append("score_log")
+        facade.transmit_annotations.side_effect = lambda *args, **kwargs: order.append("annotations")
+        facade.transmit_basic_information.side_effect = lambda *args, **kwargs: order.append("basic_information")
+        coalescer = FullStateSendCoalescer(
+            SimpleNamespace(pk=1), facade, live=True, clock=clock, heartbeat=lambda: order.append("heartbeat")
+        )
+        coalescer.request(SCORE_LOG)
+        coalescer.send_all_now()
+        coalescer.request(ANNOTATIONS)
+        coalescer.request(BASIC_INFORMATION)
+        coalescer.flush()
+        self.assertEqual(
+            order,
+            ["heartbeat", "score_log"]
+            + ["heartbeat", "score_log", "heartbeat", "annotations", "heartbeat", "basic_information"]
+            + ["heartbeat", "annotations", "heartbeat", "basic_information"],
+        )
+
     def test_the_final_flush_starts_no_send_after_its_time_limit(self):
         coalescer, facade, clock, _ = make()
         for kind in (SCORE_LOG, ANNOTATIONS, BASIC_INFORMATION):
@@ -213,7 +249,9 @@ def bare_processor(coalescer):
     processor = object.__new__(ContestantProcessor)
     processor.contestant = coalescer.contestant
     processor.full_state_sends = coalescer
+    processor.position_sends = PositionSendBatcher(coalescer.contestant, coalescer.websocket_facade, live=coalescer.live)
     processor.score_processing_queue = Queue()
+    processor.output = MagicMock()  # its database writes are not part of these tests
     return processor
 
 
@@ -253,7 +291,12 @@ class ProcessorTest(SimpleTestCase):
             raise RuntimeError("calculator crashed")
 
         processor._run = fake_run
-        with self.assertRaises(RuntimeError):
+        # The calculator's "running" marker (renewed, then released at the end) is not part of this test
+        with (
+            patch("display.calculators.contestant_processor.calculator_is_alive"),
+            patch("display.calculators.contestant_processor.calculator_is_terminated"),
+            self.assertRaises(RuntimeError),
+        ):
             processor.run()
         self.assertTrue(seen["registered"])
         self.assertNotIn(4244, websocket_channels._full_state_coalescers)

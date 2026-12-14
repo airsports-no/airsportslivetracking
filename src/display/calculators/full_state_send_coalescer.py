@@ -38,8 +38,22 @@ FULL_STATE_KINDS = (SCORE_LOG, ANNOTATIONS, BASIC_INFORMATION)
 
 
 class FullStateSendCoalescer:
-    def __init__(self, contestant, websocket_facade, live: bool, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        contestant,
+        websocket_facade,
+        live: bool,
+        clock: Callable[[], float] = time.monotonic,
+        before_each_send: Optional[Callable[[], None]] = None,
+        heartbeat: Optional[Callable[[], None]] = None,
+    ):
         self.contestant = contestant
+        # Called before every send (the calculator renews its heartbeat, so a flush of several kinds, each send up to
+        # the channel layer's timeout, cannot outlast it and let a restart clear the track while this still sends).
+        self.heartbeat = heartbeat
+        # Called before every send (a recalculation flushes its pending positions, so they do not arrive long after
+        # the score entries of their time span).
+        self.before_each_send = before_each_send
         self.websocket_facade = websocket_facade
         self.live = live
         self.interval = SCORE_SEND_COALESCE_SECONDS if live else RECALCULATION_PROGRESS_SEND_SECONDS
@@ -58,6 +72,20 @@ class FullStateSendCoalescer:
         Sends the complete current state of one kind. Called with the lock held. The kind stays pending until a send
         succeeds; a failed one is tried again after the interval (the attempt counts as the last send) or at the flush.
         """
+        if self.heartbeat is not None:
+            try:
+                self.heartbeat()
+            except Exception:
+                logger.exception("%s: renewing the heartbeat failed", self.contestant)
+        if self.before_each_send is not None:
+            try:
+                self.before_each_send()
+            except Exception:
+                # What the send would be built from is not all written: not sent, the kind stays pending, and the
+                # attempt counts as the last send (tried again after the interval, or at the flush).
+                logger.exception("%s: flushing before the send failed, %s not sent", self.contestant, kind)
+                self._last_sent[kind] = self._clock()
+                return
         if before_send is not None:
             try:
                 before_send()
