@@ -144,6 +144,7 @@ PROCESSOR_PATCHES = (
     patch("display.signals.get_traccar_instance", return_value=TraccarMock),
     patch("websocket_channels.WebsocketFacade"),
     patch("display.calculators.contestant_processor.calculator_is_alive"),
+    patch("display.calculators.contestant_processor.calculator_is_terminated"),
     patch("display.calculators.contestant_processor.get_traccar_instance"),
     patch("display.calculators.contestant_processor.RedisQueue"),
     patch("display.calculators.contestant_processor.calculator_factory", return_value=MagicMock()),
@@ -160,6 +161,8 @@ class CalculatorOutputTest(ContestantFixture, TestCase):
             self.addCleanup(patcher.stop)
             if patcher.attribute == "calculator_is_alive":
                 self.alive = mock
+            if patcher.attribute == "calculator_is_terminated":
+                self.terminated = mock
         facade_patcher = patch("display.calculators.contestant_processor.WebsocketFacade")
         self.facade = facade_patcher.start().return_value
         self.addCleanup(facade_patcher.stop)
@@ -393,13 +396,67 @@ class CalculatorOutputTest(ContestantFixture, TestCase):
         processor._run = crash
         processor.score_thread = MagicMock(is_alive=MagicMock(return_value=False))
         self.alive.reset_mock()
+        manager = MagicMock()
+        manager.attach_mock(self.alive, "alive")
+        manager.attach_mock(self.terminated, "terminated")
+        self.terminated.side_effect = lambda pk: manager.state(len(self.state(contestant)["score_log"]))
         with self.assertRaises(RuntimeError):
             processor.run()
-        # What a failed calculator still sends does not mark it running
-        self.alive.assert_not_called()
+        # Held through the final writes (renewed for the shutdown), then released once, last
+        names = [call[0] for call in manager.mock_calls]
+        self.assertEqual(names[0], "alive")
+        self.assertEqual(manager.mock_calls[0].args, (contestant.pk, 60))
+        self.assertEqual(names[-2:], ["terminated", "state"])
+        self.assertEqual(manager.mock_calls[-1].args, (5,))  # everything written before the release
+        self.assertEqual(names.count("terminated"), 1)
+        self.assertTrue(all(call.args[1] == 60 for call in self.alive.call_args_list))
         state = self.state(contestant)
         self.assertEqual(len(state["score_log"]), 5)
         self.assertEqual(state["team_test_score"], initial["score"] + 22.75)
+
+    def test_a_calculator_whose_score_thread_does_not_stop_is_not_released(self):
+        processor = self.processor(self.contestants[0], live=False)
+        processor._run = MagicMock(side_effect=RuntimeError("calculator crashed"))
+        processor.score_thread = MagicMock(is_alive=MagicMock(return_value=True))
+        with self.assertRaises(RuntimeError):
+            processor.run()
+        self.terminated.assert_not_called()
+
+    def test_a_failed_write_after_the_end_leaves_the_rest_of_the_message_recorded(self):
+        live, batch = self.contestants
+        live_processor = self.processor(live, live=True)
+        batch_processor = self.processor(batch, live=False)
+        batch_processor.output.finish()
+        write = batch_processor.output._write
+        failures = [OperationalError("lost connection")]
+
+        def write_failing_once(*args):
+            if failures:
+                raise failures.pop()
+            return write(*args)
+
+        with patch.object(batch_processor.output, "_write", side_effect=write_failing_once):
+            batch_processor.update_score_from_thread(message("SP", 3, 1))
+        batch_processor.output.finish()
+        live_processor.update_score_from_thread(message("SP", 3, 1))
+        self.assertEqual(len(self.state(batch)["annotations"]), 1)
+        self.assertEqual(self.state(batch), self.state(live))
+
+    def test_an_organisers_change_to_a_gate_score_between_flushes_is_kept(self):
+        from display.services.administrative_penalties import AdministrativePenaltyService
+
+        live, batch = self.contestants
+        live_processor = self.processor(live, live=True)
+        batch_processor = self.processor(batch, live=False)
+        for contestant, processor in ((live, live_processor), (batch, batch_processor)):
+            self.score(processor, [message("TP1", 10, 1), message("TP1", 3, 2)])
+            processor.output.flush()
+            self.score(processor, [message("TP1", 5, 3)])
+            entry = ScoreLogEntry.objects.get(contestant=contestant, points=3)
+            AdministrativePenaltyService.remove_score_log_entry(entry)
+        batch_processor.output.finish()
+        self.assertEqual(self.state(batch)["gate_scores"], {"TP1": 15})
+        self.assertEqual(self.state(batch), self.state(live))
 
     def test_a_recalculation_terminates_when_the_contestant_was_deleted(self):
         contestant = self.contestants[0]
@@ -445,7 +502,7 @@ class RecalculationEndTest(ContestantFixture, TransactionTestCase):
 
         messages = iter(flight())
         orchestrator = MagicMock()
-        replaced = ("Thread", "calculator_factory", "RedisQueue", "calculator_is_alive")
+        replaced = ("Thread", "calculator_factory", "RedisQueue", "calculator_is_alive", "calculator_is_terminated")
         patches = [patcher for patcher in PROCESSOR_PATCHES if patcher.attribute not in replaced]
         queue = MagicMock()
         pending = [
@@ -531,17 +588,28 @@ class RecalculationEndTest(ContestantFixture, TransactionTestCase):
 
         processor.output.finish = finish_failing_once
         processor.run()
-        self.assertIn(("terminated",), events)
+        self.assertEqual(events.count(("terminated",)), 1)
+        self.assertEqual(events[-1], ("terminated",))
         self.assertEqual(self.termination_state["team_test_score"], initial["score"] + 22.75)
 
     def test_a_results_write_that_keeps_failing_still_ends_the_calculator_and_raises(self):
         contestant = self.contestants[0]
         events = []
         processor = self.start(contestant, events)
-        processor.output.finish = MagicMock(side_effect=OperationalError("lost connection"))
+
+        def finish_failing():
+            events.append(("finish",))
+            raise OperationalError("lost connection")
+
+        processor.output.finish = finish_failing
         with self.assertRaises(OperationalError):
             processor.run()
-        self.assertIn(("terminated",), events)
+        # Released once, after the last try (in run()'s cleanup), not before it: a reset waiting for the calculator
+        # cannot start while a late write could still undo it.
+        self.assertEqual(events.count(("terminated",)), 1)
+        self.assertEqual(events[-1], ("terminated",))
+        self.assertEqual(events.count(("finish",)), 3)
+        self.assertLess(max(i for i, event in enumerate(events) if event == ("finish",)), events.index(("terminated",)))
 
     def test_a_crash_writes_the_score_messages_still_queued(self):
         contestant = self.contestants[0]
@@ -560,6 +628,7 @@ class RecalculationEndTest(ContestantFixture, TransactionTestCase):
         self.assertEqual(len(state["score_log"]), 5)
         self.assertEqual(state["team_test_score"], initial["score"] + 22.75)
         self.assertFalse(processor.score_thread.is_alive())
+        self.assertEqual(self.termination_state, state)  # released after everything was written
 
 
 class FacadeRetryBufferTest(SimpleTestCase):

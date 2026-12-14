@@ -2,7 +2,7 @@
 time order, all flushed at the end and before each full-state send); a live calculator sends at once, as before."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
@@ -163,6 +163,11 @@ class ProcessorTest(SimpleTestCase):
             raise RuntimeError("calculator crashed")
 
         processor._run = fake_run
-        with self.assertRaises(RuntimeError):
+        # The calculator's "running" marker (renewed, then released at the end) is not part of this test
+        with (
+            patch("display.calculators.contestant_processor.calculator_is_alive"),
+            patch("display.calculators.contestant_processor.calculator_is_terminated"),
+            self.assertRaises(RuntimeError),
+        ):
             processor.run()
         self.assertEqual(sent(facade), [[0, 1, 2, 3]])

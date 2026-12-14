@@ -408,8 +408,14 @@ class BatchCalculatorOutput(CalculatorOutput):
         self._write_now_if_finishing()
 
     def _write_now_if_finishing(self):
-        if self._finishing:
+        if not self._finishing:
+            return
+        try:
             self.finish()
+        except Exception:
+            # The caller goes on recording the rest of its score message; what failed stays pending, for the next
+            # finish().
+            logger.exception("%s: writing a result recorded after the end failed", self.contestant)
 
     def flush(self):
         deleted = False
@@ -425,7 +431,7 @@ class BatchCalculatorOutput(CalculatorOutput):
             self.flushes += 1
             try:
                 with transaction.atomic():
-                    score, recreated = self._write(
+                    score, gate_scores_written = self._write(
                         entries, annotations, new_gate_scores, changed_gate_scores, gate_increments, total
                     )
             except Exception as error:
@@ -449,7 +455,7 @@ class BatchCalculatorOutput(CalculatorOutput):
             else:
                 for gate_score in new_gate_scores:
                     gate_score._state.adding = False
-                for gate_name, (pk, points) in recreated.items():
+                for gate_name, (pk, points) in gate_scores_written.items():
                     gate_score = self._gate_scores[gate_name]
                     gate_score.pk = pk
                     gate_score.points = points
@@ -465,7 +471,7 @@ class BatchCalculatorOutput(CalculatorOutput):
 
     def _write(self, entries, annotations, new_gate_scores, changed_gate_scores: dict, gate_increments: dict, total):
         """Writes the pending results (in a transaction). Returns the track's new score if it changed, and the gate
-        scores recreated because they had been deleted meanwhile, by gate: (primary key, points)."""
+        scores written to (updated, or recreated if they had been deleted meanwhile), by gate: (primary key, points)."""
         self._insert_entries(entries)
         if annotations:
             for annotation, entry in annotations:
@@ -483,21 +489,29 @@ class BatchCalculatorOutput(CalculatorOutput):
             )
             for gate_score in new_gate_scores:
                 gate_score.pk = pks[gate_score.gate]
-        recreated = {}
+        written = {}
         if changed_gate_scores:
-            existing = set(
-                GateCumulativeScore.objects.filter(
-                    pk__in=[gate_score.pk for gate_score in changed_gate_scores.values()]
-                ).values_list("pk", flat=True)
+            # What is stored, locked: the increments are added to it, not to the total cached here, which does not
+            # know of an organiser's removal since the last flush (as a live calculator's increments, written at once,
+            # never miss one).
+            stored = dict(
+                GateCumulativeScore.objects.select_for_update()
+                .filter(pk__in=[gate_score.pk for gate_score in changed_gate_scores.values()])
+                .values_list("pk", "points")
             )
-            still_there = [gate_score for gate_score in changed_gate_scores.values() if gate_score.pk in existing]
-            if still_there:
-                GateCumulativeScore.objects.bulk_update(still_there, ["points"])
+            updated = []
             for gate_name, gate_score in changed_gate_scores.items():
-                if gate_score.pk not in existing:
-                    recreated[gate_name] = self._recreate_gate_score(gate_name, gate_increments.get(gate_name, []))
+                increments = gate_increments.get(gate_name, [])
+                if gate_score.pk in stored:
+                    points = _add_in_order(stored[gate_score.pk], increments)
+                    updated.append(GateCumulativeScore(pk=gate_score.pk, points=points))
+                    written[gate_name] = (gate_score.pk, points)
+                else:
+                    written[gate_name] = self._recreate_gate_score(gate_name, increments)
+            if updated:
+                GateCumulativeScore.objects.bulk_update(updated, ["points"])
         score = _increment_track_score(self.contestant_track.pk, total) if total else None
-        return score, recreated
+        return score, written
 
     def _recreate_gate_score(self, gate_name: str, increments: List[float]) -> tuple:
         """

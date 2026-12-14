@@ -291,7 +291,12 @@ class ProcessorTest(SimpleTestCase):
             raise RuntimeError("calculator crashed")
 
         processor._run = fake_run
-        with self.assertRaises(RuntimeError):
+        # The calculator's "running" marker (renewed, then released at the end) is not part of this test
+        with (
+            patch("display.calculators.contestant_processor.calculator_is_alive"),
+            patch("display.calculators.contestant_processor.calculator_is_terminated"),
+            self.assertRaises(RuntimeError),
+        ):
             processor.run()
         self.assertTrue(seen["registered"])
         self.assertNotIn(4244, websocket_channels._full_state_coalescers)
