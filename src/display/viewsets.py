@@ -295,7 +295,7 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import validate_gpx_file
+from playback_tools.playback import summarise_gpx_points, validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
 
@@ -1658,13 +1658,25 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         )
 
     @action(detail=True, methods=["get"])
+    def my_permissions(self, request, *args, **kwargs):
+        """
+        What the requesting user may do with the contest. Kept out of the shared (CDN-cached) responses such as
+        results_details, which are the same for everyone.
+        """
+        contest = self.get_object()
+        response = Response({"change_contest": request.user.has_perm("display.change_contest", contest)})
+        # Depends on who asks, and the CDN does not key on the session
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=True, methods=["get"])
     def results_details(self, request, *args, **kwargs):
         """
         Retrieve the full list of contest summaries, tasks summaries, and individual test results for the contest
         """
         contest = self.get_object()
 
-        contest.permission_change_contest = request.user.has_perm("display.change_contest", contest)
+        # The same for every viewer, so the CDN can share it: what the viewer may do is in my_permissions
         serialiser = ContestResultsDetailsSerialiser(contest)
         response = Response(serialiser.data)
 
@@ -1906,7 +1918,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         TaskSummary.objects.filter(task__contest=contest, team__pk=team_id).delete()
         TeamTestScore.objects.filter(task_test__task__contest=contest, team__pk=team_id).delete()
         ws = WebsocketFacade()
-        ws.transmit_contest_results(request.user, contest)
+        ws.transmit_contest_results(contest)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(
@@ -4371,7 +4383,9 @@ class ContestantViewSet(ModelViewSet):
         file field ``track_file`` or (legacy) a JSON body with base64 ``track_file``. Mirrors the classic
         upload_gpx_track_for_contesant view's guards: refuses while the calculator is running,
         and validates the GPX content itself (not just its base64 encoding) before wiping the
-        existing track.
+        existing track. Answers 201 with ``{}``, or, when the import will leave points of the file out
+        (see playback_tools.playback.GpxPointsSummary), with ``warning`` (plain words for the organiser)
+        and the counts in ``left_out_points``.
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         if is_calculator_running(contestant.pk):
@@ -4414,12 +4428,19 @@ class ContestantViewSet(ModelViewSet):
             track_file = serialiser.validated_data["track_file"]
             decoded_track_file = base64.decodebytes(bytes(track_file, "utf-8")).decode("utf-8")
         try:
-            validate_gpx_file(decoded_track_file)
+            gpx = validate_gpx_file(decoded_track_file)
         except Exception as e:
             raise drf_exceptions.ValidationError(str(e))
+        # The import runs in the background, but which points it leaves out (a second interleaved track, impossible
+        # speeds, invalid coordinates) depends on the file alone, so the organiser is told here, with the upload's answer.
+        summary = summarise_gpx_points(gpx)
         contestant.reset_track_and_score()
         import_gpx_track.apply_async((contestant.pk, decoded_track_file))
-        return Response({}, status=status.HTTP_201_CREATED)
+        if not summary.left_out:
+            return Response({}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"warning": summary.message(), "left_out_points": summary.as_dict()}, status=status.HTTP_201_CREATED
+        )
 
     @action(detail=True, methods=["post"])
     def terminate(self, request, pk=None, **kwargs):

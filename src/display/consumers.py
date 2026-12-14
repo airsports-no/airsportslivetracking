@@ -225,7 +225,7 @@ class ContestResultsConsumer(ParallelDispatchMixin, WebsocketConsumer):
         ws.transmit_tasks(contest, channel_name=self.channel_name)
         ws.transmit_tests(contest, channel_name=self.channel_name)
         # Initial contest results must be retrieved through rest to get the correct user credentials
-        # ws.transmit_contest_results(self.user, contest)
+        # ws.transmit_contest_results(contest)
 
     def receive(self, text_data, **kwargs):
         try:

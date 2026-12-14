@@ -1333,7 +1333,9 @@ def _effective_tracker_ids(flight: "_Flight") -> List[str]:
     crew = flight.contest_team.team.crew
     if source.tracking_device == TRACKING_DEVICE:
         ids = [source.tracker_device_id]
-    elif source.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT):
+    elif source.tracking_device == TRACKING_PILOT:
+        ids = [crew.member1.app_tracking_id if crew.member1 else None]
+    elif source.tracking_device == TRACKING_PILOT_AND_COPILOT:
         ids = [crew.member1.app_tracking_id if crew.member1 else None]
         if crew.member2 is not None:
             ids.append(crew.member2.app_tracking_id)
