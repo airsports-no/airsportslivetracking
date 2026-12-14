@@ -92,13 +92,15 @@ class ContestTeam(models.Model):
     def get_tracker_ids(self) -> list[str]:
         """
         Every tracker a flight of this team will use: the same set as Contestant.get_tracker_ids gives the flight made from
-        it (a team tracked on the pilot's phone also has the co-pilot's phone's id there), where get_tracker_id has only the
-        first. What the scheduler keeps apart.
+        it (a team tracked on either phone has both phones' ids there), where get_tracker_id has only the first. What the
+        scheduler keeps apart.
         """
         crew = self.team.crew
         if self.tracking_device == TRACKING_DEVICE:
             return [self.tracker_device_id or ""]
-        if self.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT):
+        if self.tracking_device == TRACKING_PILOT:
+            return [crew.member1.app_tracking_id if crew.member1 else ""]
+        if self.tracking_device == TRACKING_PILOT_AND_COPILOT:
             ids = [crew.member1.app_tracking_id if crew.member1 else ""]
             if crew.member2 is not None:
                 ids.append(crew.member2.app_tracking_id)

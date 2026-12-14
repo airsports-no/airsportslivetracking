@@ -111,8 +111,8 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
     app of the pilot or the copilot with it as their tracking id. One definition for the termination of concurrent flights,
     the overlap check of saved flights and the overlap check of the scheduling preview.
     """
-    # Mirrors Contestant.get_tracker_ids(): the physical tracker; the pilot's app and the copilot's, if there is one (also
-    # when only the pilot is tracked); the copilot's app alone
+    # Mirrors Contestant.get_tracker_ids(): the physical tracker; the pilot's app (pilot's app only, or either app); the
+    # copilot's app (copilot's app only, or either app)
     return Q(
         Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
         | Q(
@@ -120,10 +120,9 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
             team__crew__member1__app_tracking_id__in=tracker_ids,
         )
         | Q(
-            tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
+            tracking_device__in=(TRACKING_COPILOT, TRACKING_PILOT_AND_COPILOT),
             team__crew__member2__app_tracking_id__in=tracker_ids,
-        )
-        | Q(tracking_device=TRACKING_COPILOT, team__crew__member2__app_tracking_id__in=tracker_ids),
+        ),
         tracking_service=tracking_service,
     )
 
@@ -1194,7 +1193,10 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         if self.tracking_device == TRACKING_DEVICE:
             return [self.tracker_device_id]
-        if self.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT):
+        if self.tracking_device == TRACKING_PILOT:
+            # Only the pilot's phone: accepting either phone is what TRACKING_PILOT_AND_COPILOT is for
+            return [self.team.crew.member1.app_tracking_id]
+        if self.tracking_device == TRACKING_PILOT_AND_COPILOT:
             trackers = [self.team.crew.member1.app_tracking_id]
             if self.team.crew.member2 is not None:
                 trackers.append(self.team.crew.member2.app_tracking_id)
@@ -1213,7 +1215,10 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         if self.tracking_device == TRACKING_DEVICE:
             # A raw physical tracker has no associated Person, so there is no simulator ID to report.
             return []
-        if self.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT):
+        if self.tracking_device == TRACKING_PILOT:
+            # Only the pilot's phone: accepting either phone is what TRACKING_PILOT_AND_COPILOT is for
+            return [self.team.crew.member1.simulator_tracking_id]
+        if self.tracking_device == TRACKING_PILOT_AND_COPILOT:
             trackers = [self.team.crew.member1.simulator_tracking_id]
             if self.team.crew.member2 is not None:
                 trackers.append(self.team.crew.member2.simulator_tracking_id)
