@@ -22,7 +22,6 @@ if TYPE_CHECKING:
         GateCumulativeScore,
         ContestantTrack,
         Contest,
-        MyUser,
     )
 
 ANOMALY = "anomaly"
@@ -774,15 +773,11 @@ class WebsocketFacade:
         }
         self._safe_group_send(self.contest_results_channel_name(contest), data)
 
-    def transmit_contest_results(self, user: Optional["MyUser"], contest: "Contest"):
+    def transmit_contest_results(self, contest: "Contest"):
         from display.serialisers import ContestResultsDetailsSerialiser
 
-        # Check permissions safely
-        if user is not None:
-            contest.permission_change_contest = user.has_perm("display.change_contest", contest)
-        else:
-            contest.permission_change_contest = False
-
+        # Everyone watching the contest gets the same message: whether a viewer may change the contest comes from
+        # contests/<id>/my_permissions/, not from the results
         serialiser = ContestResultsDetailsSerialiser(contest)
 
         data = {
