@@ -50,11 +50,13 @@ disconnected_time = None
 
 def print_messages_debug():
     global received_messages
-    logger.debug(
-        f"Received {received_messages} messages last {DEBUG_INTERVAL:1f} seconds ({(received_messages / DEBUG_INTERVAL):.2f} m/s)"
-    )
-    received_messages = 0
-    threading.Timer(DEBUG_INTERVAL, print_messages_debug).start()
+    try:
+        logger.debug(
+            f"Received {received_messages} messages last {DEBUG_INTERVAL:1f} seconds ({(received_messages / DEBUG_INTERVAL):.2f} m/s)"
+        )
+        received_messages = 0
+    finally:
+        threading.Timer(DEBUG_INTERVAL, print_messages_debug).start()
 
 
 def on_message(ws, message):
@@ -91,8 +93,22 @@ CONNECTION_CHECK_INTERVAL = 30
 
 def check_connection():
     """
-    Used in the main process
+    Used in the main process. Always schedules its next run, even when the check itself raises: a single
+    Redis timeout in cache.get() used to end this timer chain for good, so the liveness file went stale
+    and Kubernetes restarted the processor although Redis had recovered within seconds.
     """
+    try:
+        _check_connection()
+    except Exception:
+        # One unhealthy tick: the liveness file is not refreshed. A single blip is harmless because the next
+        # tick, 30 s later, refreshes it well within is_alive's 90 s; a sustained failure lets it go stale and
+        # Kubernetes restarts the pod.
+        logger.exception("Connection check failed, not refreshing the liveness file this tick")
+    finally:
+        threading.Timer(CONNECTION_CHECK_INTERVAL, check_connection).start()
+
+
+def _check_connection():
     last_debug = cache.get(LAST_DEBUG_KEY)
     # Checked first on every tick so a dead child is logged (once) whatever else is wrong; a dead
     # initial_processor is exactly what makes the heartbeat below go stale.
@@ -117,7 +133,6 @@ def check_connection():
         probes.liveness(False)
     else:
         probes.liveness(True)
-    threading.Timer(CONNECTION_CHECK_INTERVAL, check_connection).start()
 
 
 headers = {
