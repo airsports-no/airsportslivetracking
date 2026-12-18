@@ -117,7 +117,12 @@ from display.utilities.task_types import (
     stored_task_type,
 )
 from display.utilities.coordinate_utilities import calculate_distance_lat_lon
-from display.utilities.country_code_utilities import CountryNotFoundException, get_country_code_from_location
+from display.utilities.country_code_utilities import (
+    COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE,
+    CountryLookupUnavailable,
+    CountryNotFoundException,
+    get_country_code_from_location,
+)
 from display.utilities.route_building_utilities import create_precision_route_from_gpx
 from display.utilities.simulator_policy import FLIGHT_MODE_CHOICES, FLIGHT_MODE_SIMULATOR, policy_allows
 from display.utilities.tracking_definitions import (
@@ -1194,7 +1199,10 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
                 f"The contest location {validated_data['location']} is not in a valid country",
                 code="invalid",
             )
-        except:
+        except CountryLookupUnavailable:
+            raise serializers.ValidationError(COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, code="country_lookup_unavailable")
+        except Exception:
+            # No location in the data (a partial update), or not "latitude,longitude": the country is left as is
             pass
         method = validated_data.get("overall_result_method", getattr(self.instance, "overall_result_method", None))
         table = validated_data.get("standings_points_table", getattr(self.instance, "standings_points_table", None))

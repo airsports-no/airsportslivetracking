@@ -3,8 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     STALE_RELOAD_GUARD_KEY,
     STALE_RELOAD_GUARD_MS,
+    STALE_RELOAD_PENDING_MS,
+    dropEventDuringStaleBuildReload,
     installStaleBuildReload,
+    isStaleBuildReloadInProgress,
     reloadOnceForStaleBuild,
+    resetStaleBuildReloadInProgress,
 } from './staleBuildReload';
 
 const reload = vi.fn();
@@ -21,6 +25,7 @@ describe('staleBuildReload', () => {
         vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
         reload.mockClear();
         sessionStorage.clear();
+        resetStaleBuildReloadInProgress();
         Object.defineProperty(window, 'location', { configurable: true, value: { reload } });
     });
     afterEach(() => {
@@ -85,5 +90,46 @@ describe('staleBuildReload', () => {
         fire();
         expect(set).toHaveBeenCalledTimes(1);
         expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    describe('reload in progress', () => {
+        const event = { message: "Cannot read properties of undefined (reading 'default')" };
+
+        it('is not in progress, and lets Sentry events through, before any reload', () => {
+            expect(isStaleBuildReloadInProgress()).toBe(false);
+            expect(dropEventDuringStaleBuildReload(event)).toBe(event);
+        });
+
+        it('is in progress once a reload has started, and drops Sentry events then', () => {
+            installStaleBuildReload();
+            fire();
+            expect(isStaleBuildReloadInProgress()).toBe(true);
+            expect(dropEventDuringStaleBuildReload(event)).toBeNull();
+        });
+
+        it('ends after STALE_RELOAD_PENDING_MS, as a page still running then did not reload (prompt cancelled)', () => {
+            reloadOnceForStaleBuild();
+            vi.advanceTimersByTime(STALE_RELOAD_PENDING_MS - 1);
+            expect(isStaleBuildReloadInProgress()).toBe(true);
+            vi.advanceTimersByTime(1);
+            expect(isStaleBuildReloadInProgress()).toBe(false);
+            expect(dropEventDuringStaleBuildReload(event)).toBe(event);
+        });
+
+        it('is not in progress when the guard declined the reload', () => {
+            sessionStorage.setItem(STALE_RELOAD_GUARD_KEY, String(Date.now()));
+            expect(reloadOnceForStaleBuild()).toBe(false);
+            expect(isStaleBuildReloadInProgress()).toBe(false);
+            expect(dropEventDuringStaleBuildReload(event)).toBe(event);
+        });
+
+        it('is not in progress without sessionStorage', () => {
+            vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+                throw new Error('denied');
+            });
+            installStaleBuildReload();
+            fire();
+            expect(isStaleBuildReloadInProgress()).toBe(false);
+        });
     });
 });

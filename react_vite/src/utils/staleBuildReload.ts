@@ -10,6 +10,33 @@ export const STALE_RELOAD_GUARD_KEY = 'aslt-chunk-reload-attempted';
 // A reload is not repeated within this long: a reload that did not help (asset really gone, offline, server failing)
 // would otherwise loop. Later it is allowed again, as a later deploy makes the tab's chunks stale in the same way.
 export const STALE_RELOAD_GUARD_MS = 60_000;
+// How long after a reload was started the page counts as "about to be replaced". With preventDefault() on
+// `vite:preloadError`, Vite resolves the failed import as undefined instead of rejecting, so React.lazy and the
+// `.then(module => ...)` wrappers then throw "Cannot read properties of undefined (reading 'default')" in the moment
+// before the reload takes effect (JAVASCRIPT-REACT-1T). Those errors are collateral of the reload, not bugs. The
+// window is short because a reload the user cancelled (the beforeunload prompt of an editor with unsaved work)
+// leaves the page running: errors after that are real again.
+export const STALE_RELOAD_PENDING_MS = 10_000;
+
+let reloadStartedAt: number | null = null;
+
+/** True in the moment between starting a stale-build reload and the page being replaced. */
+export function isStaleBuildReloadInProgress(): boolean {
+    return reloadStartedAt !== null && Date.now() - reloadStartedAt < STALE_RELOAD_PENDING_MS;
+}
+
+/** For tests: forget that a reload was started. */
+export function resetStaleBuildReloadInProgress(): void {
+    reloadStartedAt = null;
+}
+
+/**
+ * Sentry `beforeSend`: drops every event while a stale-build reload is in progress. They are caused by the reload
+ * (see STALE_RELOAD_PENDING_MS) and the page is about to be replaced; a breadcrumb already records the reload.
+ */
+export function dropEventDuringStaleBuildReload<T>(event: T): T | null {
+    return isStaleBuildReloadInProgress() ? null : event;
+}
 
 /**
  * Reloads the page unless it already did so within STALE_RELOAD_GUARD_MS. Returns true when a reload was started.
@@ -31,7 +58,10 @@ export function reloadOnceForStaleBuild(): boolean {
     } catch {
         return false;
     }
+    reloadStartedAt = Date.now();
     window.location.reload();
+    // A beforeunload prompt (unsaved work) can hold reload() until it is answered; count the window from then on.
+    reloadStartedAt = Date.now();
     return true;
 }
 

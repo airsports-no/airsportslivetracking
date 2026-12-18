@@ -2,7 +2,7 @@ import React from 'react';
 import * as Sentry from '@sentry/react';
 import { Link } from 'react-router-dom';
 import routes from '../../routes.json';
-import { reloadOnceForStaleBuild } from '../../utils/staleBuildReload';
+import { isStaleBuildReloadInProgress, reloadOnceForStaleBuild } from '../../utils/staleBuildReload';
 
 interface RouteErrorBoundaryProps {
     children: React.ReactNode;
@@ -47,11 +47,25 @@ export default function RouteErrorBoundary({ children }: RouteErrorBoundaryProps
     return (
         <Sentry.ErrorBoundary
             onError={(error) => {
-                if (isChunkLoadError(error)) {
+                // While a reload is already under way (started by the `vite:preloadError` listener), whatever broke
+                // is collateral of it: do not ask for another reload, which the guard would decline.
+                if (isChunkLoadError(error) && !isStaleBuildReloadInProgress()) {
                     reloadOnceForStaleChunk();
                 }
             }}
             fallback={({ error }) => {
+                // A stale-build reload has started: the failed lazy import surfaces as "Cannot read properties of
+                // undefined (reading 'default')" (see STALE_RELOAD_PENDING_MS). Show the neutral state, not the error;
+                // Sentry's beforeSend (FrontendApp.tsx) drops the report.
+                if (isStaleBuildReloadInProgress()) {
+                    return (
+                        <div className="hero min-h-screen bg-base-200">
+                            <div className="hero-content text-center">
+                                <p className="py-6">Updating to the latest version...</p>
+                            </div>
+                        </div>
+                    );
+                }
                 if (isChunkLoadError(error)) {
                     return (
                         <div className="hero min-h-screen bg-base-200">
