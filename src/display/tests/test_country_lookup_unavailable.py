@@ -156,6 +156,8 @@ class TestContestApiWhenLookupIsUnavailable(LiveLookupMixin, TestCase):
         contest_creator, _ = Group.objects.get_or_create(name="ContestCreator")
         self.user.groups.add(contest_creator)
         self.user.user_permissions.add(Permission.objects.get(codename="add_contest"))
+        # Updates also need the global change_contest permission (the creator gets the per-contest one)
+        self.user.user_permissions.add(Permission.objects.get(codename="change_contest"))
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
@@ -177,6 +179,75 @@ class TestContestApiWhenLookupIsUnavailable(LiveLookupMixin, TestCase):
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code, response.content)
         self.assertIn(COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, response.json()["non_field_errors"])
         self.assertFalse(Contest.objects.filter(name="API contest without country").exists())
+
+    def create_contest(self, location="60.0,11.0"):
+        # Created before the lookup is patched: the unit-testing short cut gives it country "no"
+        response = self.client.post(
+            "/api/v1/contests/",
+            {
+                "name": "Existing contest",
+                "time_zone": "Europe/Oslo",
+                "location": location,
+                "start_time": "2026-10-01T09:00:00Z",
+                "finish_time": "2026-10-01T17:00:00Z",
+            },
+            format="json",
+        )
+        self.assertEqual(status.HTTP_201_CREATED, response.status_code, response.content)
+        contest = Contest.objects.get(pk=response.json()["id"])
+        self.assertEqual("NO", contest.country)
+        return contest
+
+    def test_update_with_unchanged_location_keeps_the_country_without_a_lookup(self):
+        contest = self.create_contest("60.0,11.0")
+        geolocator = self.live_lookup(GeocoderUnavailable("read timed out"), GeocoderTimedOut("timed out"))
+
+        # The SPA's contest settings form sends the location on every save, in whatever format it holds
+        response = self.client.patch(
+            f"/api/v1/contests/{contest.pk}/",
+            {"name": "Renamed contest", "location": "60.00,11.0"},
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        contest.refresh_from_db()
+        self.assertEqual("Renamed contest", contest.name)
+        self.assertEqual("NO", contest.country)
+        geolocator.reverse.assert_not_called()
+
+    def test_update_without_location_does_not_look_up(self):
+        contest = self.create_contest()
+        geolocator = self.live_lookup(GeocoderUnavailable("read timed out"))
+
+        response = self.client.patch(f"/api/v1/contests/{contest.pk}/", {"name": "Renamed"}, format="json")
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        geolocator.reverse.assert_not_called()
+
+    def test_update_with_changed_location_is_a_validation_error_when_the_lookup_is_unavailable(self):
+        contest = self.create_contest("60.0,11.0")
+        self.live_lookup(GeocoderUnavailable("read timed out"), GeocoderTimedOut("timed out"))
+
+        response = self.client.patch(
+            f"/api/v1/contests/{contest.pk}/", {"name": "Moved contest", "location": "55.7,12.6"}, format="json"
+        )
+
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code, response.content)
+        self.assertIn(COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, response.json()["non_field_errors"])
+        contest.refresh_from_db()
+        self.assertEqual("Existing contest", contest.name)
+        self.assertEqual("60.0,11.0", contest.location)
+
+    def test_update_with_changed_location_looks_up_the_new_country(self):
+        contest = self.create_contest("60.0,11.0")
+        geolocator = self.live_lookup(found("dk"))
+
+        response = self.client.patch(f"/api/v1/contests/{contest.pk}/", {"location": "55.7,12.6"}, format="json")
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        contest.refresh_from_db()
+        self.assertEqual("DK", contest.country)
+        geolocator.reverse.assert_called_once_with("55.7, 12.6")
 
     def test_country_code_endpoint_answers_503(self):
         self.live_lookup(GeocoderTimedOut("timed out"), GeocoderTimedOut("timed out"))

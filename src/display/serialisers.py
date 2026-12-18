@@ -2,6 +2,7 @@ import base64
 import copy
 import datetime
 import logging
+import math
 from typing import Optional
 
 import dateutil
@@ -1189,21 +1190,42 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
         )
         return AvailableTokenGrantSerializer(grants, many=True).data
 
-    def validate(self, validated_data):
+    @staticmethod
+    def _parse_location(location) -> tuple[float, float] | None:
         try:
-            validated_data["country"] = get_country_code_from_location(
-                *[float(x) for x in validated_data["location"].split(",")]
-            )
-        except CountryNotFoundException:
-            raise serializers.ValidationError(
-                f"The contest location {validated_data['location']} is not in a valid country",
-                code="invalid",
-            )
-        except CountryLookupUnavailable:
-            raise serializers.ValidationError(COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, code="country_lookup_unavailable")
-        except Exception:
-            # No location in the data (a partial update), or not "latitude,longitude": the country is left as is
-            pass
+            latitude, longitude = [float(x) for x in location.split(",")]
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return latitude, longitude
+
+    def _location_unchanged(self, coordinates: tuple[float, float]) -> bool:
+        stored = self._parse_location(self.instance.location) if self.instance else None
+        return stored is not None and all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(stored, coordinates))
+
+    def validate(self, validated_data):
+        # The country is looked up only on create or when the location changes. An update that resends the
+        # unchanged location (the SPA's contest edit form sends it on every save) keeps the stored country, so that
+        # an outage of the address lookup service does not block edits that have nothing to do with the location.
+        coordinates = self._parse_location(validated_data.get("location"))
+        if coordinates is not None:
+            unchanged = self._location_unchanged(coordinates)
+            if not (unchanged and self.instance.country):
+                try:
+                    validated_data["country"] = get_country_code_from_location(*coordinates)
+                except CountryNotFoundException:
+                    raise serializers.ValidationError(
+                        f"The contest location {validated_data['location']} is not in a valid country",
+                        code="invalid",
+                    )
+                except CountryLookupUnavailable:
+                    if not unchanged:
+                        raise serializers.ValidationError(
+                            COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, code="country_lookup_unavailable"
+                        )
+                    # Filling in a country that was missing for an unchanged location can wait for a later save
+                except Exception:
+                    # As before: an unexpected lookup failure leaves the country as it is rather than failing the save
+                    logger.exception("Unexpected error looking up the country of a contest location")
         method = validated_data.get("overall_result_method", getattr(self.instance, "overall_result_method", None))
         table = validated_data.get("standings_points_table", getattr(self.instance, "standings_points_table", None))
         if method == Contest.STANDINGS_POINTS and not table:
