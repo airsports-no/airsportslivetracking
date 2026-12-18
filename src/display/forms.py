@@ -47,7 +47,12 @@ from display.models.contest import default_standings_points_table
 from display.models.scorecard_and_gate_score import DURATION_NORMALIZATION_POLICIES, SCORECARD_CONFIG_FIELDS
 from display.models.user_uploaded_map import validate_file_size
 from display.models.my_user import MyUser
-from display.utilities.country_code_utilities import get_country_code_from_location, CountryNotFoundException
+from display.utilities.country_code_utilities import (
+    COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE,
+    CountryLookupUnavailable,
+    CountryNotFoundException,
+    get_country_code_from_location,
+)
 from display.services.task_type_visibility import can_user_see_task_subtype
 from display.services.task_scoring import validate_task_value
 from display.utilities.task_types import (
@@ -524,6 +529,8 @@ class ContestForm(forms.ModelForm):
                 f"The contest location {location} is not in a valid country",
                 code="invalid",
             )
+        except CountryLookupUnavailable:
+            raise ValidationError(COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, code="country_lookup_unavailable")
         return cleaned_data
 
 

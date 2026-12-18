@@ -5,7 +5,7 @@ from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiParameter, OpenApiTypes
-from rest_framework import serializers
+from rest_framework import serializers, status
 
 from guardian.decorators import permission_required as guardian_permission_required
 from display.tasks import (
@@ -17,7 +17,11 @@ from display.models import Contest, NavigationTask
 from display.services.people_search import search_persons, search_users
 from display.throttles import PeopleSearchThrottle
 from display.utilities.calculator_running_utilities import is_calculator_running, is_dispatch_pending
-from display.utilities.country_code_utilities import get_country_code_from_location
+from display.utilities.country_code_utilities import (
+    COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE,
+    CountryLookupUnavailable,
+    get_country_code_from_location,
+)
 from display.views import get_navigation_task_orders_status_object
 
 
@@ -34,7 +38,10 @@ _LocationRequestSerialiser = inline_serializer(
 def get_country_from_location(request):
     latitude = float(request.data.get("latitude"))
     longitude = float(request.data.get("longitude"))
-    return Response(get_country_code_from_location(latitude, longitude))
+    try:
+        return Response(get_country_code_from_location(latitude, longitude))
+    except CountryLookupUnavailable:
+        return Response({"detail": COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 @extend_schema(
