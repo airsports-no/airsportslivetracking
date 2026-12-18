@@ -11,7 +11,16 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
-from geopy.exc import GeocoderRateLimited, GeocoderTimedOut, GeocoderUnavailable
+from geopy.adapters import RequestsAdapter
+from geopy.exc import (
+    GeocoderAuthenticationFailure,
+    GeocoderInsufficientPrivileges,
+    GeocoderQueryError,
+    GeocoderRateLimited,
+    GeocoderServiceError,
+    GeocoderTimedOut,
+    GeocoderUnavailable,
+)
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -19,6 +28,7 @@ from display.models import Contest
 from display.utilities import country_code_utilities
 from display.utilities.country_code_utilities import (
     COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE,
+    NOMINATIM_ADAPTER_FACTORY,
     NOMINATIM_TIMEOUT_SECONDS,
     CountryLookupUnavailable,
     CountryNotFoundException,
@@ -56,7 +66,9 @@ class TestGetCountryCodeFromLocation(LiveLookupMixin, SimpleTestCase):
         geolocator = self.live_lookup(found("se"))
 
         self.assertEqual("se", get_country_code_from_location(59.3, 18.0))
-        self.nominatim.assert_called_once_with(user_agent="airsports.no", timeout=NOMINATIM_TIMEOUT_SECONDS)
+        self.nominatim.assert_called_once_with(
+            user_agent="airsports.no", timeout=NOMINATIM_TIMEOUT_SECONDS, adapter_factory=NOMINATIM_ADAPTER_FACTORY
+        )
         geolocator.reverse.assert_called_once_with("59.3, 18.0")
 
     def test_unavailable_twice_raises_country_lookup_unavailable(self):
@@ -77,6 +89,28 @@ class TestGetCountryCodeFromLocation(LiveLookupMixin, SimpleTestCase):
 
         with self.assertRaises(CountryLookupUnavailable):
             get_country_code_from_location(60.0, 11.0)
+
+    def test_an_unmapped_server_error_raises_country_lookup_unavailable(self):
+        geolocator = self.live_lookup(GeocoderServiceError("502"), GeocoderServiceError("502"))
+
+        with self.assertRaises(CountryLookupUnavailable):
+            get_country_code_from_location(60.0, 11.0)
+        self.assertEqual(2, geolocator.reverse.call_count)
+
+    def test_permanent_errors_are_neither_retried_nor_unavailable(self):
+        for error in (
+            GeocoderQueryError("400"),
+            GeocoderAuthenticationFailure("401"),
+            GeocoderInsufficientPrivileges("403"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                geolocator = self.live_lookup(error)
+
+                with self.assertRaises(type(error)) as raised:
+                    get_country_code_from_location(60.0, 11.0)
+                self.assertIs(error, raised.exception)
+                self.assertNotIsInstance(raised.exception, CountryLookupUnavailable)
+                self.assertEqual(1, geolocator.reverse.call_count)
 
     def test_one_timeout_is_retried(self):
         geolocator = self.live_lookup(GeocoderTimedOut("timed out"), found("dk"))
@@ -102,6 +136,21 @@ class TestGetCountryCodeFromLocation(LiveLookupMixin, SimpleTestCase):
 
         with self.assertRaisesMessage(RuntimeError, "bug"):
             get_country_code_from_location(60.0, 11.0)
+
+
+class TestGeolocatorConfiguration(SimpleTestCase):
+    def test_the_adapter_does_not_retry_by_itself(self):
+        # geopy's RequestsAdapter retries a failed connection twice by default, on top of our own retry
+        geolocator = country_code_utilities._make_geolocator()
+
+        self.assertIsInstance(geolocator.adapter, RequestsAdapter)
+        for scheme in ("http://", "https://"):
+            self.assertEqual(0, geolocator.adapter.session.get_adapter(scheme).max_retries.total, scheme)
+        self.assertEqual(NOMINATIM_TIMEOUT_SECONDS, geolocator.timeout)
+
+    def test_the_worst_case_wait_is_bounded(self):
+        # Two attempts (ours), each up to the timeout to connect plus the timeout to answer
+        self.assertLessEqual(2 * 2 * NOMINATIM_TIMEOUT_SECONDS, 15)
 
 
 def contest_post(name):
@@ -140,6 +189,14 @@ class TestContestCreateFormWhenLookupIsUnavailable(LiveLookupMixin, TestCase):
 
     def test_geocoder_timed_out_shows_a_form_error(self):
         self.assert_form_error_keeps_input(GeocoderTimedOut("timed out"), GeocoderTimedOut("again"))
+
+    def test_a_permanent_error_is_not_turned_into_a_form_error(self):
+        # Like any other unexpected error in the form, a misconfigured lookup is a server error that Sentry reports
+        self.live_lookup(GeocoderAuthenticationFailure("401"))
+
+        with self.assertRaises(GeocoderAuthenticationFailure):
+            self.client.post(reverse("contest_create"), data=contest_post("Misconfigured contest"))
+        self.assertFalse(Contest.objects.filter(name="Misconfigured contest").exists())
 
     def test_creates_the_contest_when_the_retry_answers(self):
         self.live_lookup(GeocoderTimedOut("timed out"), found("no"))
@@ -248,6 +305,26 @@ class TestContestApiWhenLookupIsUnavailable(LiveLookupMixin, TestCase):
         contest.refresh_from_db()
         self.assertEqual("DK", contest.country)
         geolocator.reverse.assert_called_once_with("55.7, 12.6")
+
+    def test_a_permanent_error_on_create_leaves_the_country_empty_and_saves(self):
+        # As any unexpected lookup error in the serialiser: logged, the country left as it is
+        geolocator = self.live_lookup(GeocoderInsufficientPrivileges("403"))
+
+        response = self.client.post(
+            "/api/v1/contests/",
+            {
+                "name": "API contest refused lookup",
+                "time_zone": "Europe/Oslo",
+                "location": "60.0,11.0",
+                "start_time": "2026-10-01T09:00:00Z",
+                "finish_time": "2026-10-01T17:00:00Z",
+            },
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_201_CREATED, response.status_code, response.content)
+        self.assertFalse(Contest.objects.get(name="API contest refused lookup").country)
+        self.assertEqual(1, geolocator.reverse.call_count)
 
     def test_country_code_endpoint_answers_503(self):
         self.live_lookup(GeocoderTimedOut("timed out"), GeocoderTimedOut("timed out"))

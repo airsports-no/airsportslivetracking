@@ -20,9 +20,15 @@ export const STALE_RELOAD_PENDING_MS = 10_000;
 
 let reloadStartedAt: number | null = null;
 
+/** Milliseconds left of the STALE_RELOAD_PENDING_MS window of the last reload started; 0 when none is pending. */
+export function staleBuildReloadPendingMsLeft(): number {
+    if (reloadStartedAt === null) return 0;
+    return Math.max(0, reloadStartedAt + STALE_RELOAD_PENDING_MS - Date.now());
+}
+
 /** True in the moment between starting a stale-build reload and the page being replaced. */
 export function isStaleBuildReloadInProgress(): boolean {
-    return reloadStartedAt !== null && Date.now() - reloadStartedAt < STALE_RELOAD_PENDING_MS;
+    return staleBuildReloadPendingMsLeft() > 0;
 }
 
 /** For tests: forget that a reload was started. */

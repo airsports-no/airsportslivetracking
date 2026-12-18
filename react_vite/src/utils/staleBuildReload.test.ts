@@ -9,6 +9,7 @@ import {
     isStaleBuildReloadInProgress,
     reloadOnceForStaleBuild,
     resetStaleBuildReloadInProgress,
+    staleBuildReloadPendingMsLeft,
 } from './staleBuildReload';
 
 const reload = vi.fn();
@@ -114,6 +115,16 @@ describe('staleBuildReload', () => {
             vi.advanceTimersByTime(1);
             expect(isStaleBuildReloadInProgress()).toBe(false);
             expect(dropEventDuringStaleBuildReload(event)).toBe(event);
+        });
+
+        it('tells how long the window has left', () => {
+            expect(staleBuildReloadPendingMsLeft()).toBe(0);
+            reloadOnceForStaleBuild();
+            expect(staleBuildReloadPendingMsLeft()).toBe(STALE_RELOAD_PENDING_MS);
+            vi.advanceTimersByTime(4_000);
+            expect(staleBuildReloadPendingMsLeft()).toBe(STALE_RELOAD_PENDING_MS - 4_000);
+            vi.advanceTimersByTime(STALE_RELOAD_PENDING_MS);
+            expect(staleBuildReloadPendingMsLeft()).toBe(0);
         });
 
         it('is not in progress when the guard declined the reload', () => {

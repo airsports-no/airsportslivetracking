@@ -9,6 +9,7 @@ import RouteErrorBoundary from './RouteErrorBoundary';
 import {
     STALE_RELOAD_GUARD_KEY,
     STALE_RELOAD_GUARD_MS,
+    STALE_RELOAD_PENDING_MS,
     dropEventDuringStaleBuildReload,
     installStaleBuildReload,
     resetStaleBuildReloadInProgress,
@@ -28,6 +29,10 @@ function lazyFromStaleChunk() {
 
 function Broken(): React.ReactElement {
     throw new Error('A real bug');
+}
+
+function ChunkMissing(): React.ReactElement {
+    throw new Error('Failed to fetch dynamically imported module: https://example.invalid/assets/Page-abc123.js');
 }
 
 describe('RouteErrorBoundary', () => {
@@ -70,7 +75,7 @@ describe('RouteErrorBoundary', () => {
         vi.restoreAllMocks();
     });
 
-    async function render(element: React.ReactElement) {
+    async function render(element: React.ReactElement, { flush = true } = {}) {
         await act(async () => {
             root.render(
                 <MemoryRouter>
@@ -80,7 +85,7 @@ describe('RouteErrorBoundary', () => {
                 </MemoryRouter>,
             );
         });
-        await Sentry.flush(1000);
+        if (flush) await Sentry.flush(1000);
     }
 
     function preloadError(): Event {
@@ -120,5 +125,78 @@ describe('RouteErrorBoundary', () => {
         expect(container.textContent).toContain('Something went wrong');
         expect(reported).toHaveLength(1);
         expect(reported[0].exception?.values?.[0]?.value).toBe('A real bug');
+    });
+
+    describe('when the page outlives the reload window (reload cancelled at a beforeunload prompt)', () => {
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+            vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+        });
+        afterEach(() => {
+            // Before the real timers come back, so that no spy restores a fake one
+            vi.restoreAllMocks();
+            vi.useRealTimers();
+        });
+
+        const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+        const hasControls = () =>
+            container.textContent!.includes('Something went wrong') &&
+            [...container.querySelectorAll('button, a')].map((e) => e.textContent).join('|') === 'Reload|Go home';
+
+        it('shows the neutral state during the window, then the error with its controls', async () => {
+            preloadError();
+            await render(lazyFromStaleChunk(), { flush: false });
+            expect(container.textContent).toContain('Updating to the latest version...');
+
+            advance(STALE_RELOAD_PENDING_MS - 1);
+            expect(container.textContent).toContain('Updating to the latest version...');
+
+            advance(1);
+            expect(container.textContent).not.toContain('Updating');
+            expect(hasControls()).toBe(true);
+        });
+
+        it('shows the controls directly for an error after the window', async () => {
+            preloadError();
+            vi.advanceTimersByTime(STALE_RELOAD_PENDING_MS);
+
+            await render(lazyFromStaleChunk(), { flush: false });
+
+            expect(container.textContent).not.toContain('Updating');
+            expect(hasControls()).toBe(true);
+        });
+
+        it('shows the Reload button directly for a chunk error after the window, as the guard declines', async () => {
+            preloadError();
+            vi.advanceTimersByTime(STALE_RELOAD_PENDING_MS);
+
+            await render(<ChunkMissing />, { flush: false });
+
+            expect(reload).toHaveBeenCalledTimes(1);
+            expect(container.textContent).toContain('A new version is available. Reload the page to update.');
+        });
+
+        it('for a chunk error it reloads itself, shows the neutral state, then the Reload button', async () => {
+            await render(<ChunkMissing />, { flush: false });
+            expect(reload).toHaveBeenCalledTimes(1);
+            expect(container.textContent).toContain('Updating to the latest version...');
+
+            advance(STALE_RELOAD_PENDING_MS);
+            expect(container.textContent).toContain('A new version is available. Reload the page to update.');
+        });
+
+        it('clears its timer on unmount', async () => {
+            const clear = vi.spyOn(window, 'clearTimeout');
+            const set = vi.spyOn(window, 'setTimeout');
+            preloadError();
+            await render(lazyFromStaleChunk(), { flush: false });
+            const windowTimer = set.mock.calls.findIndex(([, ms]) => ms === STALE_RELOAD_PENDING_MS);
+            expect(windowTimer).toBeGreaterThanOrEqual(0);
+            const id = set.mock.results[windowTimer].value;
+
+            act(() => root.render(<p>elsewhere</p>));
+
+            expect(clear).toHaveBeenCalledWith(id);
+        });
     });
 });
