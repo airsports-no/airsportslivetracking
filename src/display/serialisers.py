@@ -768,7 +768,7 @@ class RouteSerialiser(serializers.ModelSerializer):
         public_names = get_public_photo_names(navigation_task)
         data["photo_set"] = [item for item in data["photo_set"] if item["name"] in public_names]
         data["number_of_photos"] = len(data["photo_set"])
-        return public_route_data(data, instance, task_hidden_names(navigation_task))
+        return public_route_data(data, instance, task_hidden_names(navigation_task), navigation_task.scorecard)
 
     @staticmethod
     def _create_waypoint(waypoint_data) -> Waypoint:

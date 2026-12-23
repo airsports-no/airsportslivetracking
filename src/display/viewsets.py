@@ -1,5 +1,4 @@
 import base64
-import copy
 import csv
 import copy
 import datetime
@@ -3703,8 +3702,15 @@ def _compile_keeping_declaration(contestant: Contestant):
     return ContestantTaskCompiler(contestant).compile_keeping_declaration()
 
 
-def generate_score_data(contestant_pk):
+def generate_score_data(contestant_pk, display_secrets: Optional[bool] = None):
+    """
+    display_secrets: the task's setting the caller made the response's cache version and ETag with
+    (score_data_version). The body is filtered by that same decision, so that a change of the setting during the request
+    cannot put the other view's body under this version's cache key.
+    """
     contestant = get_object_or_404(Contestant, pk=contestant_pk)  # type: Contestant
+    if display_secrets is not None:
+        contestant.navigation_task.display_secrets = display_secrets
 
     # Manually serialize related sets to avoid DRF overhead
     annotations = []
@@ -4166,7 +4172,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         if is_finished and request.META.get("HTTP_IF_NONE_MATCH") == etag:
             return Response(status=status.HTTP_304_NOT_MODIFIED)
 
-        response = Response(generate_score_data(contestant.pk))
+        # One visibility decision for the cache version, the ETag and the body (see generate_score_data)
+        response = Response(generate_score_data(contestant.pk, display_secrets=contestant.navigation_task.display_secrets))
 
         is_public = contestant.navigation_task.is_public and contestant.navigation_task.contest.is_public
 

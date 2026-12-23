@@ -35,7 +35,10 @@ from display.services.hidden_route_data import (
     public_compiled_payload,
     public_track_fields,
     public_waypoints,
+    visible_route_waypoints,
 )
+from display.utilities.coordinate_utilities import calculate_bearing
+from display.utilities.route_building_utilities import build_waypoint, calculate_and_update_legs
 from utilities.mock_utilities import TraccarMock
 from websocket_channels import serialize_contestant
 
@@ -151,6 +154,72 @@ class PublicProjectionTest(SimpleTestCase):
         self.assertFalse(organiser_view_requested(request(method="PUT", parameter=False, may_change=False), contest))
         anonymous = SimpleNamespace(method="GET", user=SimpleNamespace(is_authenticated=False), query_params={})
         self.assertFalse(organiser_view_requested(anonymous, contest))
+
+
+def route(*points):
+    """Waypoints with legs and gate lines as a precision route has them (square to the incoming leg)."""
+    from display.services.hidden_route_data import _precision_gate_line
+
+    waypoints = [build_waypoint(name, lat, lon, kind, 1, True, True) for name, lat, lon, kind in points]
+    calculate_and_update_legs(waypoints, True)
+    gates = [w for w in waypoints if w.type != "dummy"]
+    for index, gate in enumerate(gates):
+        gate.gate_line = _precision_gate_line(gates, index)
+    for waypoint in waypoints:
+        if waypoint.type == "dummy":
+            waypoint.gate_line = [
+                [waypoint.latitude, waypoint.longitude],
+                [waypoint.latitude, waypoint.longitude + 0.01],
+            ]
+    return waypoints
+
+
+class VisibleRouteWaypointsTest(SimpleTestCase):
+    # The secret gate is off the straight line from SP to TP1, so every leg and gate line next to it would place it
+    POINTS = (
+        ("SP", 60.0, 11.0, "sp"),
+        ("D1", 60.005, 11.02, "dummy"),
+        ("SC1", 60.01, 11.03, "secret"),
+        ("TP1", 60.02, 11.0, "tp"),
+        ("FP", 60.03, 11.0, "fp"),
+    )
+
+    def test_the_legs_are_rebuilt_between_the_visible_gates_and_dummy_points_kept(self):
+        original = route(*self.POINTS)
+        visible, affected = visible_route_waypoints(original, {"SC1"}, use_procedure_turns=True)
+        by_name = {w.name: w for w in visible}
+        self.assertEqual([w.name for w in visible], ["SP", "D1", "TP1", "FP"])
+        self.assertEqual(affected, {"SP", "TP1"})
+        sp, tp1 = by_name["SP"], by_name["TP1"]
+        expected = calculate_bearing((60.0, 11.0), (60.02, 11.0))
+        self.assertAlmostEqual(sp.bearing_next, expected, places=6)
+        self.assertAlmostEqual(tp1.bearing_from_previous, expected, places=6)
+        self.assertAlmostEqual(sp.distance_next, tp1.distance_previous, places=3)
+        self.assertGreater(sp.distance_next, 2000)
+        # Untouched: the dummy point and the gates not next to the hidden one
+        for name in ("D1", "FP"):
+            original_waypoint = next(w for w in original if w.name == name)
+            self.assertEqual(by_name[name].gate_line, original_waypoint.gate_line)
+            self.assertEqual(by_name[name].distance_previous, original_waypoint.distance_previous)
+
+    def test_gate_lines_and_procedure_turns_are_square_to_the_visible_legs(self):
+        original = route(*self.POINTS)
+        visible, _ = visible_route_waypoints(original, {"SC1"}, use_procedure_turns=True)
+        tp1 = next(w for w in visible if w.name == "TP1")
+        original_tp1 = next(w for w in original if w.name == "TP1")
+        self.assertNotEqual(tp1.gate_line, original_tp1.gate_line)
+        line_bearing = calculate_bearing(tuple(tp1.gate_line[0]), tuple(tp1.gate_line[1]))
+        # Square to SP -> TP1, which runs due north
+        self.assertAlmostEqual(abs(((line_bearing - tp1.bearing_from_previous) % 180) - 90), 0, delta=0.5)
+        if tp1.is_procedure_turn:
+            self.assertEqual(tp1.procedure_turn_points[0], [tp1.latitude, tp1.longitude])
+        self.assertEqual(original_tp1.bearing_from_previous, calculate_bearing((60.01, 11.03), (60.02, 11.0)))
+
+    def test_nothing_changes_without_hidden_gates(self):
+        original = route(*self.POINTS)
+        visible, affected = visible_route_waypoints(original, set())
+        self.assertEqual(affected, set())
+        self.assertEqual([w.gate_line for w in visible], [w.gate_line for w in original])
 
 
 class HiddenRouteDataEndpointsTest(TestCase):
@@ -298,6 +367,36 @@ class HiddenRouteDataEndpointsTest(TestCase):
         self.assertIsNone(response.json()["contestant_track"]["last_gate"])
         self.show_secrets()
         self.assertIn(SECRETS[0], self.get(f"{self.contestant_url}score_data/").content.decode())
+
+    def test_the_score_data_body_follows_the_visibility_its_cache_version_was_made_with(self):
+        from display.viewsets import generate_score_data
+
+        self.show_secrets()
+        body = json.dumps(generate_score_data(self.contestant.pk, display_secrets=False), default=str)
+        for name in SECRETS:
+            self.assertNotIn(name, body)
+
+    def test_the_public_route_is_measured_along_the_visible_points(self):
+        payload = self.get(self.task_url).json()["route"]
+        visible = [w for w in self.task.route.waypoints if w.name not in SECRETS]
+        from display.utilities.coordinate_utilities import calculate_distance_lat_lon
+
+        expected = sum(
+            calculate_distance_lat_lon((a.latitude, a.longitude), (b.latitude, b.longitude))
+            for a, b in zip(visible, visible[1:])
+        )
+        self.assertAlmostEqual(payload["route_length_nm"], expected / 1852, places=6)
+        by_name = {w["name"]: w for w in payload["waypoints"]}
+        # The gate after a removed secret gate: its incoming leg is from the visible gate before it
+        tp1 = by_name["TP1"]
+        sp = by_name["SP"]
+        self.assertAlmostEqual(sp["distance_next"], tp1["distance_previous"], places=3)
+
+    def test_the_organiser_view_works_on_the_top_level_contestant_route(self):
+        url = f"/api/v1/contestant/{self.contestant.pk}/"
+        self.assertEqual(DEVICE_ID, self.get(url, self.manager, organiser_view="true").json()["tracker_device_id"])
+        self.assertNoSecrets(self.get(url, self.manager).content.decode())
+        self.assertNoSecrets(self.get(url, self.stranger, organiser_view="true").content.decode())
 
     def test_the_score_data_url_carries_format_4(self):
         from display.viewsets import score_data_version

@@ -21,7 +21,8 @@ import copy
 from typing import Any, Iterable, Optional
 
 from display.services.gate_results import HIDDEN_GATES
-from display.utilities.coordinate_utilities import calculate_bearing, calculate_distance_lat_lon
+from display.utilities.coordinate_utilities import calculate_distance_lat_lon, extend_line
+from display.utilities.gate_definitions import DUMMY
 
 # The serialiser context key and the query parameter that ask for the organiser's full view.
 ORGANISER_VIEW = "organiser_view"
@@ -140,58 +141,206 @@ def _is_hidden_item(item: Any, hidden: set[str]) -> bool:
     return False
 
 
+# What of a waypoint next to a removed hidden gate is rebuilt from its visible neighbours: the leg to the hidden gate,
+# and the gate line (and so the procedure turn, worked out from the bearings) that is square to that leg, would place it.
+_LEG_FIELDS = ("distance_next", "distance_previous", "bearing_next", "bearing_from_previous")
+_TURN_FIELDS = ("is_procedure_turn", "is_steep_turn")
+
+
+def _is_hidden_waypoint(waypoint, hidden: set[str]) -> bool:
+    return waypoint.name in hidden or waypoint.type in HIDDEN_GATES
+
+
+def _next_to_removed(waypoints: list, hidden: set[str]) -> set[str]:
+    """The visible gates whose previous or next gate (dummy points are not gates) is a hidden one."""
+    gates = [waypoint for waypoint in waypoints if waypoint.type != DUMMY]
+    names = set()
+    for index, gate in enumerate(gates):
+        if _is_hidden_waypoint(gate, hidden):
+            continue
+        neighbours = gates[max(index - 1, 0) : index] + gates[index + 1 : index + 2]
+        if any(_is_hidden_waypoint(neighbour, hidden) for neighbour in neighbours):
+            names.add(gate.name)
+    return names
+
+
+def _precision_gate_line(gates: list, index: int) -> list:
+    """The gate line create_precision_route_from_waypoint_list gives the gate at index of the (non-dummy) gates."""
+    from display.utilities.coordinate_utilities import create_perpendicular_line_at_end_lonlat
+
+    gate = gates[index]
+    if index == 0 or (gate.type == "isp" and index < len(gates) - 1):
+        following = gates[index + 1]
+        line = create_perpendicular_line_at_end_lonlat(
+            following.longitude, following.latitude, gate.longitude, gate.latitude, gate.width * 1852
+        )
+        line.reverse()
+    else:
+        previous = gates[index - 1]
+        line = create_perpendicular_line_at_end_lonlat(
+            previous.longitude, previous.latitude, gate.longitude, gate.latitude, gate.width * 1852
+        )
+    return [list(reversed(line[0])), list(reversed(line[1]))]
+
+
+def _corridor_gate_lines(waypoints: list, rounded_corners: bool) -> dict:
+    """The gate lines create_anr_corridor_route_from_waypoint_list gives the waypoints: the corridor's miters."""
+    from display.utilities.corridor_renderer import generate_corridor_polygon
+
+    _, path_points = generate_corridor_polygon(waypoints, rounded_corners)
+    points = [point for point in path_points if point.get("left_miter")]
+    if len(points) != len(waypoints):
+        return {}
+    return {
+        waypoint.name: [
+            [point["left_miter"]["lat"], point["left_miter"]["lng"]],
+            [point["right_miter"]["lat"], point["right_miter"]["lng"]],
+        ]
+        for waypoint, point in zip(waypoints, points)
+    }
+
+
+def _line_length_nm(line) -> float:
+    return calculate_distance_lat_lon(tuple(line[0]), tuple(line[1])) / 1852
+
+
+def visible_route_waypoints(
+    waypoints: list,
+    hidden: set[str],
+    use_procedure_turns: bool = False,
+    corridor: bool = False,
+    rounded_corners: bool = False,
+    scorecard=None,
+) -> tuple[list, set[str]]:
+    """
+    The route's waypoints (Waypoint objects) without the hidden gates, as copies, and the names of the visible gates
+    whose neighbour was removed. Those get their legs (calculate_and_update_legs, between the visible gates, dummy points
+    left out), their gate line (as the route builders draw it: square to the incoming leg, or the corridor's miter) and
+    their extended gate line rebuilt from their visible neighbours; every other waypoint is left as it is.
+    """
+    from display.utilities.route_building_utilities import (
+        calculate_and_update_legs,
+        calculate_extended_gate,
+        correct_gate_directions_to_the_right,
+    )
+
+    if not hidden:
+        return [copy.deepcopy(waypoint) for waypoint in waypoints], set()
+    visible = [copy.deepcopy(waypoint) for waypoint in waypoints if not _is_hidden_waypoint(waypoint, hidden)]
+    if len(visible) == len(waypoints):
+        return visible, set()
+    affected = _next_to_removed(waypoints, hidden)
+    if not all(
+        isinstance(waypoint.latitude, (int, float)) and isinstance(waypoint.longitude, (int, float))
+        for waypoint in visible
+    ):
+        # Nothing to measure from (names only): the hidden gates are left out, the rest kept as it is
+        return visible, set()
+    rebuilt = [copy.deepcopy(waypoint) for waypoint in visible]
+    calculate_and_update_legs(rebuilt, use_procedure_turns)
+    gates = [waypoint for waypoint in rebuilt if waypoint.type != DUMMY]
+    corridor_lines = _corridor_gate_lines(rebuilt, rounded_corners) if corridor else {}
+    for index, gate in enumerate(gates):
+        if gate.name not in affected or len(gates) < 2:
+            continue
+        if corridor:
+            line = corridor_lines.get(gate.name)
+            if line is None:
+                continue
+            original_length = _line_length_nm(gate.gate_line) if len(gate.gate_line or []) == 2 else None
+            if original_length and abs(original_length - _line_length_nm(line)) > 1e-6:
+                # SP and FP of a corridor task have a fixed length of their own: keep it
+                extended = extend_line(line[0], line[1], original_length - _line_length_nm(line))
+                if extended:
+                    line = [list(extended[0]), list(extended[1])]
+            gate.gate_line = line
+        else:
+            gate.gate_line = _precision_gate_line(gates, index)
+        correct_gate_directions_to_the_right([gate])
+        if getattr(gate, "gate_line_extended", None) is not None:
+            # Without the scorecard (a compiled route has no extended lines) it is left out rather than kept wrong
+            gate.gate_line_extended = calculate_extended_gate(gate, scorecard) if scorecard is not None else None
+    rebuilt_by_name = {waypoint.name: waypoint for waypoint in rebuilt}
+    for waypoint in visible:
+        if waypoint.name not in affected:
+            continue
+        source = rebuilt_by_name[waypoint.name]
+        for field in _LEG_FIELDS + _TURN_FIELDS + ("gate_line", "gate_line_extended"):
+            setattr(waypoint, field, getattr(source, field, None))
+    return visible, affected
+
+
 def public_waypoints(waypoints: Iterable[Any], hidden: set[str]) -> list:
     """
-    The waypoints (serialised dicts) without the hidden ones. A visible waypoint next to a hidden one gets the distance
-    and bearing of the leg to its visible neighbour instead: the leg to the hidden gate would place it.
+    Serialised waypoints (dicts, as in a compiled route) without the hidden ones; a visible gate next to a hidden one
+    gets its legs, gate line and procedure turn rebuilt from its visible neighbours (see visible_route_waypoints).
     """
     waypoints = list(waypoints or [])
     if not hidden:
         return waypoints
-    visible = [(index, dict(item)) for index, item in enumerate(waypoints) if not _is_hidden_item(item, hidden)]
-    if len(visible) == len(waypoints):
-        return [item for _, item in visible]
-    for (current_index, current), (following_index, following) in zip(visible, visible[1:]):
-        if following_index - current_index == 1:
+    items = [item for item in waypoints if isinstance(item, dict)]
+    if not any(_is_hidden_item(item, hidden) for item in items):
+        return waypoints
+    from display.flight_order_and_maps.effective_route_rendering import _serialised_waypoint_to_runtime_waypoint
+
+    runtime = [_serialised_waypoint_to_runtime_waypoint(item) for item in items]
+    visible, affected = visible_route_waypoints(runtime, hidden)
+    by_name = {waypoint.name: waypoint for waypoint in visible}
+    result = []
+    for item in items:
+        if _is_hidden_item(item, hidden):
             continue
-        if not all(
-            isinstance(point.get(key), (int, float))
-            for point in (current, following)
-            for key in ("latitude", "longitude")
-        ):
-            continue
-        start = (current["latitude"], current["longitude"])
-        end = (following["latitude"], following["longitude"])
-        distance = calculate_distance_lat_lon(start, end)
-        bearing = calculate_bearing(start, end)
-        if "distance_next" in current:
-            current["distance_next"] = distance
-        if "bearing_next" in current:
-            current["bearing_next"] = bearing
-        if "distance_previous" in following:
-            following["distance_previous"] = distance
-        if "bearing_from_previous" in following:
-            following["bearing_from_previous"] = bearing
-    return [item for _, item in visible]
+        item = dict(item)
+        if item.get("name") in affected:
+            waypoint = by_name[item["name"]]
+            for field in _LEG_FIELDS + _TURN_FIELDS + ("gate_line", "procedure_turn_points"):
+                if field in item:
+                    item[field] = getattr(waypoint, field)
+        result.append(item)
+    return result
 
 
-def public_route_data(data: dict, route, hidden: set[str]) -> dict:
-    """A serialised route (RouteSerialiser) without the hidden gates, and with a corridor drawn along the visible ones."""
+def public_route_data(data: dict, route, hidden: set[str], scorecard=None) -> dict:
+    """
+    A serialised route (RouteSerialiser) without the hidden gates: the gates next to them rebuilt from their visible
+    neighbours, the corridor drawn along the visible points and the length measured along them.
+    """
     if not hidden:
         return data
-    waypoints = data.get("waypoints") or []
-    visible = public_waypoints(waypoints, hidden)
+    waypoints = list(route.waypoints)
+    corridor = bool(data.get("corridor_polygon"))
+    visible, affected = visible_route_waypoints(
+        waypoints,
+        hidden,
+        use_procedure_turns=route.use_procedure_turns,
+        corridor=corridor,
+        rounded_corners=route.rounded_corners,
+        scorecard=scorecard,
+    )
     if len(visible) == len(waypoints):
         return data
-    data["waypoints"] = visible
+    from display.serialisers import WaypointSerialiser
+
+    serialised = {item.get("name"): item for item in data.get("waypoints") or []}
+    data["waypoints"] = [
+        WaypointSerialiser(waypoint).data if waypoint.name in affected else serialised.get(waypoint.name)
+        for waypoint in visible
+    ]
+    data["waypoints"] = [item for item in data["waypoints"] if item is not None]
     data["number_of_wayoints"] = len(visible)
-    if data.get("corridor_polygon"):
+    # As Route.route_length_nm, over the visible points
+    data["route_length_nm"] = (
+        sum(
+            calculate_distance_lat_lon((first.latitude, first.longitude), (second.latitude, second.longitude))
+            for first, second in zip(visible, visible[1:])
+        )
+        / 1852
+    )
+    if corridor:
         # The corridor has a corner at every route point, the hidden ones too: the corridor of the visible route instead
         from display.utilities.corridor_renderer import generate_corridor_polygon
 
-        visible_names = {item.get("name") for item in visible}
-        route_points = [waypoint for waypoint in route.waypoints if waypoint.name in visible_names]
-        data["corridor_polygon"] = generate_corridor_polygon(route_points, route.rounded_corners)[0]
+        data["corridor_polygon"] = generate_corridor_polygon(visible, route.rounded_corners)[0]
     return data
 
 
