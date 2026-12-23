@@ -117,6 +117,12 @@ class Command(BaseCommand):
                 f" WARNING: Traccar refused ({type(error).__name__}: {reason}): the profile has NO tracking devices in "
                 "Traccar, so the account cannot be tracked with the app until Traccar works and this command is run again"
             )
+        if created and not warning and not person.traccar_devices_registered:
+            # Creating a Person no longer fails when Traccar refuses: the devices are marked as pending instead
+            warning = (
+                " WARNING: Traccar refused: the profile has NO tracking devices in Traccar yet, so the account cannot be "
+                "tracked with the app until Traccar works and this command is run again"
+            )
         # Repair a changed profile with a queryset update: no signals, so no Traccar and no welcome e-mail
         Person.objects.filter(pk=person.pk).update(**defaults)
         if not created and not warning:
