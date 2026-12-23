@@ -1,4 +1,4 @@
-import React, { forwardRef, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { batchUpdateContestants } from '../api';
 import { ContestantRow } from '../types';
 
@@ -9,19 +9,48 @@ interface BatchUpdateContestantsModalProps {
   onUpdated: () => void;
 }
 
-const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateContestantsModalProps>(
+export interface BatchUpdateContestantsModalHandle {
+  /** Opens the window as new: no flight ticked, the default values, and no result of an earlier batch. */
+  open: () => void;
+}
+
+const DEFAULT_WIND_SPEED = '8';
+const DEFAULT_WIND_DIRECTION = '0';
+const DEFAULT_TIME_SHIFT = '0';
+
+const BatchUpdateContestantsModal = forwardRef<BatchUpdateContestantsModalHandle, BatchUpdateContestantsModalProps>(
   ({ contestId, navigationTaskId, contestants, onUpdated }, ref) => {
+    const dialogRef = useRef<HTMLDialogElement>(null);
     const [selected, setSelected] = useState<Set<number>>(new Set());
     const [updateWind, setUpdateWind] = useState(false);
-    const [windSpeed, setWindSpeed] = useState('8');
-    const [windDirection, setWindDirection] = useState('0');
+    const [windSpeed, setWindSpeed] = useState(DEFAULT_WIND_SPEED);
+    const [windDirection, setWindDirection] = useState(DEFAULT_WIND_DIRECTION);
     const [shiftTimes, setShiftTimes] = useState(false);
-    const [timeShiftMinutes, setTimeShiftMinutes] = useState('0');
+    const [timeShiftMinutes, setTimeShiftMinutes] = useState(DEFAULT_TIME_SHIFT);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [resultMessage, setResultMessage] = useState<string | null>(null);
     const [skipped, setSkipped] = useState<{ id: number; label: string; reason: string }[]>([]);
     const [notes, setNotes] = useState<string[]>([]);
+
+    // Every opening is a new batch. The ticks of the last one may name flights that have since been deleted or re-timed,
+    // and its result describes a change already made, so nothing of it is kept (a batch still running keeps its busy flag
+    // and reports into the fresh window).
+    useImperativeHandle(ref, () => ({
+      open: () => {
+        setSelected(new Set());
+        setUpdateWind(false);
+        setWindSpeed(DEFAULT_WIND_SPEED);
+        setWindDirection(DEFAULT_WIND_DIRECTION);
+        setShiftTimes(false);
+        setTimeShiftMinutes(DEFAULT_TIME_SHIFT);
+        setError(null);
+        setResultMessage(null);
+        setSkipped([]);
+        setNotes([]);
+        dialogRef.current?.showModal();
+      },
+    }));
 
     const toggle = (pk: number) => {
       setSelected((prev) => {
@@ -65,13 +94,13 @@ const BatchUpdateContestantsModal = forwardRef<HTMLDialogElement, BatchUpdateCon
     };
 
     return (
-      <dialog ref={ref} className="modal">
+      <dialog ref={dialogRef} className="modal">
         <div className="modal-box max-w-lg">
           <form method="dialog">
             <button
               type="button"
               className="btn btn-sm btn-circle btn-ghost absolute right-2 top-2"
-              onClick={() => (ref as React.RefObject<HTMLDialogElement>).current?.close()}
+              onClick={() => dialogRef.current?.close()}
             >
               ✕
             </button>

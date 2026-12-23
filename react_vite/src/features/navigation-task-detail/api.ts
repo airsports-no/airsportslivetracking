@@ -280,8 +280,31 @@ async function postNavigationTaskAction(
   return response;
 }
 
-export const removeAllContestants = (contestId: number, navigationTaskId: number) =>
-  postNavigationTaskAction('navigationtasks-remove-contestants', contestId, navigationTaskId, 'remove all contestants');
+/** What Clear contestants did: how many flights it deleted, and the flown ones it kept, named with the reason. */
+export interface ClearContestantsResult {
+  deleted: number;
+  kept: { id: number; label: string; reason: string }[];
+}
+
+/** Deletes the task's flights that have not flown; with includeFlown every flight, flown ones with their tracks and scores. */
+export async function clearContestants(
+  contestId: number,
+  navigationTaskId: number,
+  includeFlown = false
+): Promise<ClearContestantsResult> {
+  const url = reverse('navigationtasks-remove-contestants', contestId, navigationTaskId);
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ include_flown: includeFlown }),
+  });
+  if (!response.ok) {
+    const errorMessages = await getErrorMessages(response);
+    throw new Error(`Failed to clear the contestants: ${errorMessages}`);
+  }
+  const body = await response.json();
+  return { deleted: body.deleted ?? 0, kept: body.kept ?? [] };
+}
 
 /** What a reload of the route did: reloaded is false when the editable route gave no route and the old one was kept. */
 export interface RouteReloadResult {

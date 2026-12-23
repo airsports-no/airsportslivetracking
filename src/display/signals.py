@@ -580,6 +580,19 @@ def clear_team_test_score_on_contestant_delete(sender, instance: Contestant, **k
     """
     if not hasattr(instance.navigation_task, "tasktest"):
         return
+    from display.contestant_scheduling.schedule_contestants import has_flown
+
+    # A team can fly a task more than once. A flight that never flew gave the team no score: when another flight of the
+    # team in this task has flown and stays (Clear contestants keeps flown flights), the team's score is that flight's and
+    # must stay too. stop_any_calculators has already removed this flight's score log; has_flown still sees a started
+    # calculator, a track or a gate passing.
+    if not has_flown(instance) and any(
+        has_flown(other)
+        for other in Contestant.objects.filter(navigation_task=instance.navigation_task, team=instance.team)
+        .exclude(pk=instance.pk)
+        .select_related("contestanttrack")
+    ):
+        return
     for team_test_score in TeamTestScore.objects.filter(
         task_test=instance.navigation_task.tasktest, team=instance.team
     ):

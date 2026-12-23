@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-23
+#### Backend
+- **Clear contestants keeps flown flights; a saved flight gets a new finish (no app release needed):** `navigationtasks/<id>/remove_contestants/` (website only) deletes only flights that have not flown and answers `{"deleted": n, "kept": [{"id", "label", "reason"}]}`; `{"include_flown": true}` deletes every flight as before. Saving a flight with `PUT`/`PATCH` `contestants/<id>/` works out `finished_by_time` again when `air_speed`, `wind_speed`, `wind_direction` or `minutes_to_starting_point` change and the finish was not changed in the same request (not for a flight that has started or has a track or a score), answers 400 on `wind_speed` when the wind leaves no ground speed, and keeps the seconds of a time sent back without them.
+
 ### 2026-12-13
 #### Backend
 - **Contest results no longer say whether the viewer may change the contest (no app release needed unless the app reads it):** `results_details` (public and cached by the CDN) and the websocket `contest.results` message no longer have `permission_change_contest`, which could reach other viewers from the cache; the new uncached `contests/<id>/my_permissions/` answers `{"change_contest": true|false}` for the requesting user.
