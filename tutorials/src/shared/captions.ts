@@ -129,7 +129,12 @@ export function captionCues(
 // at least MIN_PAUSE_MS clearly quieter than the speech, not counting the silence before and after it
 const WINDOW_MS = 10;
 const MIN_PAUSE_MS = 120;
-export function findPauses(wav: Uint8Array): Pause[] {
+export type SpeechShape = { pauses: Pause[]; startMs: number; endMs: number; durationMs: number };
+export const findPauses = (wav: Uint8Array): Pause[] => analyseSpeech(wav).pauses;
+
+// The pauses inside a line, and where the speech starts and ends in the file (the silence at both ends excluded)
+export function analyseSpeech(wav: Uint8Array): SpeechShape {
+  const none: SpeechShape = { pauses: [], startMs: 0, endMs: 0, durationMs: 0 };
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
   const tag = (offset: number) => String.fromCharCode(...wav.subarray(offset, offset + 4));
   let offset = 12;
@@ -155,7 +160,7 @@ export function findPauses(wav: Uint8Array): Pause[] {
           : bits === 16
             ? (i: number) => view.getInt16(offset + 8 + i * bytes * channels, true) / 32768
             : null;
-      if (!sample || !sampleRate) return [];
+      if (!sample || !sampleRate) return none;
       const count = Math.floor(dataSize / (bytes * channels));
       const perWindow = Math.max(1, Math.round((sampleRate * WINDOW_MS) / 1000));
       const levels: number[] = [];
@@ -165,7 +170,7 @@ export function findPauses(wav: Uint8Array): Pause[] {
         levels.push(Math.sqrt(sum / perWindow));
       }
       const peak = Math.max(0, ...levels);
-      if (peak === 0) return [];
+      if (peak === 0) return none;
       const quiet = levels.map((level) => level < peak * 0.04);
       const firstSound = quiet.indexOf(false);
       const lastSound = quiet.lastIndexOf(false);
@@ -178,9 +183,9 @@ export function findPauses(wav: Uint8Array): Pause[] {
           runStart = null;
         }
       }
-      return pauses;
+      return { pauses, startMs: firstSound * WINDOW_MS, endMs: (lastSound + 1) * WINDOW_MS, durationMs: levels.length * WINDOW_MS };
     }
     offset += 8 + size + (size % 2);
   }
-  return [];
+  return none;
 }

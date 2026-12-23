@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "make": "tsx src/runner/make.ts",
+    "check": "tsx src/runner/check.ts",
     "login": "tsx src/runner/login.ts",
     "codegen": "tsx src/runner/codegen.ts",
     "live": "tsx src/runner/codegen.ts --live",
@@ -13,12 +15,17 @@
     "studio": "remotion studio src/remotion/index.ts",
     "timing": "tsx src/editor/server.ts",
     "render": "tsx src/runner/render.ts",
+    "review": "tsx src/runner/review.ts",
+    "ad": "tsx src/runner/ad.ts",
     "music": "tsx src/runner/music.ts",
     "fetch-assets": "tsx src/runner/fetch-assets.ts",
     "cleanup": "tsx src/runner/cleanup.ts",
     "pdf-grid": "tsx src/runner/pdf-grid.ts",
+    "pdf-pages": "tsx src/runner/pdf-pages.ts",
     "replace-chapter": "tsx src/runner/replace-chapter.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "youtube": "tsx src/runner/youtube.ts"
   },
   "dependencies": {
     "@remotion/cli": "4.0.537",

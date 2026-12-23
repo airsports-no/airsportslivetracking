@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { captionCues } from "../shared/captions";
 import { computeEdit } from "../shared/edit";
+import { formatLint, lintEdit } from "../shared/lint";
 import { compositionId, INTRO_MS, OUTRO_MS, TRANSITION_MS } from "../shared/layout";
 import { brand } from "../remotion/brand";
+import { writeUploadFiles } from "./youtube-files";
+import { renderPublicDir } from "./public-dir";
 import { OUT_DIR, ROOT, tutorialName } from "./config";
 import { loadTiming, loadTimeline, narrate } from "./narrate";
 import { buildVoiceStemWav, writeResolveFcpxml } from "./resolve";
@@ -20,7 +23,9 @@ import { buildVoiceStemWav, writeResolveFcpxml } from "./resolve";
 // out/<tutorial>-music.wav        the music alone, already ducked under the voice
 // out/<tutorial>.srt              the narration as subtitles
 // out/<tutorial>-resolve.fcpxml   ready-to-import DaVinci Resolve timeline (picture + individual voice clips + music + markers)
-// out/<tutorial>-chapters.txt     the chapters, for a YouTube description
+// out/<tutorial>-title.txt        the video's title for the upload
+// out/<tutorial>-description.txt  the description to paste: text, chapters, the pages it is about, where to go next
+// out/<tutorial>-chapters.txt     the chapters alone, in the form YouTube reads from a description
 
 const args = process.argv.slice(2);
 const draft = args.includes("--draft");
@@ -42,6 +47,31 @@ const timeline = loadTimeline(name);
 const voice = await narrate(name);
 const edit = computeEdit(timeline, voice, await loadTiming(name));
 for (const warning of edit.warnings) console.warn(`  ${warning}`);
+// Where the narration and the picture are not in step, worked out from the edit (npm run steps -- <name> --lint prints it alone)
+const lint = lintEdit(timeline, edit);
+if (lint.length === 0) console.log(`Lint: no line out of step with its picture (${edit.narration.length} lines)`);
+else {
+  console.warn(`Lint: ${lint.length} warning${lint.length === 1 ? "" : "s"} about narration and picture:`);
+  for (const line of formatLint(name, lint)) console.warn(line);
+}
+
+// Remotion lists at most 10000 files of its public folder (getStaticFiles), and every frame of every recording is a file: with all
+// recordings in public/ a render stops finding its own timeline.json after a handful of tutorials. So the render gets a public folder of
+// its own that holds only what this video uses, as links: the brand files, the media and this tutorial's recording.
+const publicDir = renderPublicDir(name);
+const countFiles = (directory: string): number =>
+  readdirSync(directory, { withFileTypes: true }).reduce(
+    (sum, entry) => sum + (entry.isDirectory() || entry.isSymbolicLink() ? countFiles(path.join(directory, entry.name)) : 1),
+    0,
+  );
+const publicFiles = countFiles(publicDir);
+if (publicFiles >= 9900) {
+  console.error(
+    `The recording of ${name} with the brand and media files is ${publicFiles} files and Remotion lists at most 10000 (every recorded ` +
+      "frame is one). Record the tutorial again when the machine is idle (a loaded machine records more frames), or split it in two.",
+  );
+  process.exit(1);
+}
 
 // The music is not in git: without it Remotion fails with a bare "404"
 if (timeline.music !== false) {
@@ -60,6 +90,7 @@ const run = (command: string, commandArgs: string[]) => {
 const renderArgs = [
   "remotion",
   "render",
+  `--public-dir=${publicDir}`,
   compositionId(name),
   video,
   "--image-format=jpeg",
@@ -79,6 +110,7 @@ if (!draft) {
     run("npx", [
       "remotion",
       "render",
+      `--public-dir=${publicDir}`,
       compositionId(name),
       picture,
       "--image-format=jpeg",
@@ -105,6 +137,7 @@ if (!draft) {
     run("npx", [
       "remotion",
       "render",
+      `--public-dir=${publicDir}`,
       compositionId(name),
       musicStem,
       "--codec=wav",
@@ -156,15 +189,8 @@ const srt = edit.narration
   .join("\n");
 writeFileSync(path.join(OUT_DIR, `${name}.srt`), srt);
 
-// Chapters in the form YouTube reads from a video's description: the first must start at 0:00
-const minutesSeconds = (ms: number) => {
-  const seconds = Math.floor(ms / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-};
-const chapters = edit.chapters.map((chapter) => `${minutesSeconds(offset + chapter.t)} ${chapter.title}`);
-if (chapters.length > 0) {
-  writeFileSync(path.join(OUT_DIR, `${name}-chapters.txt`), ["0:00 Introduction", ...chapters].join("\n") + "\n");
-}
+// For the upload: the title, the description to paste and the chapter list (youtube-files.ts)
+await writeUploadFiles(name, timeline, edit);
 if (draft) {
   console.log(`Rendered draft preview ${video} and ${name}.srt`);
 } else {

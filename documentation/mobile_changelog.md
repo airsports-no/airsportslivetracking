@@ -44,10 +44,20 @@ that says what a pilot, an organiser or an admin gets.
 - **A failed flight-order e-mail no longer turns the flight order into "failed" (no API change):** the flight order stays `ready` with its download path, and `flight_order_status.reason` (otherwise `null` for `ready`) then says that the e-mail could not be sent, which the Home card may show next to the download.
 - **Booking your own flight checks the task's hours (no API change):** `contestant_self_registration` (the booking page, also in the app's web view) refuses a Starting Point Time outside the task's start and finish time with a 400 whose message names the allowed hours in the contest's time zone; with adaptive start the chosen time is what counts. Organisers adding contestants and the MSFS practice flight are not affected.
 - **A saved partial declaration survives a visit to the live map (no API change):** loading a contestant's score data (`/api/v1/contestant/<id>/score_data/`) for a flight whose declaration is not complete no longer replaces the saved declaration by an empty one, so "Declaration needed" no longer comes back after the pilot opened the map.
+### 2026-11-30
+#### Backend
+- **Development-only filming support, update:** `tutorial_app_flights --open-club-flight` makes the small club contest "Starmoen Flying Club" with a task named for the day that is open for registration today (the app's "Register today" list), with the account's team (aeroplane and club) in it and a few fictional club pilots ahead; nothing is booked for the account, which books it itself in the app. No API change, no production effect.
+- **Development-only filming support, tools (no app or API change):** `tutorials/app/record-app.mjs` now logs every tap of a filmed clip (`<clip>.taps.json`) and `tutorials/app/cut-clip.mjs` cuts a clip down with the taps carried along, so an advertisement can draw a ring at each tap of the app; the fly-today ad was re-recorded in daytime for natural flight times.
+#### App
+- **Debug builds only: the web views can use the local site too (release builds compile a no-op):** `debug-server.json` may also hold `webBase` and session `cookies`; the Android web view then sets those cookies for that address and loads its pages from there (no Firebase login) and accepts the host. Without them the web views are unchanged. Nothing changes for a pilot.
 
 ### 2026-11-29
 #### Backend
 - **The live map of a 2.A3 task shows the free catalogue points (no API change):** with no contestant selected the map now draws every free turn point of the task (from the existing `task_catalogue_targets`) as labelled amber rings without legs, and a selected contestant's declared route replaces them as before.
+- **Development-only filming support (no API change, no production effect):** `tutorial_account` can print a DRF API token (`--api-token`) and give the account free app tracking (`--app-tracking`); `tutorial_app_flights` gives that account its own flights (over, upcoming or on now, with a GPX of the flight) so the mobile app has something to show on an emulator. Both refuse unless the site runs in development.
+- **Development-only filming support, update:** `tutorial_app_flights` now puts the account's own flights in a contest of their own ("Starmoen Club Day", marked like the other seeded contests) instead of the demonstration contest "Starmoen Open", and removes what it earlier put there; the app's contest name in the filming data changes accordingly. No API change, no production effect.
+#### App
+- **Debug builds only: a local-server switch for filming (`DebugSeam`, release builds contain a no-op):** a debug build reads `files/debug-server.json` at start-up and can use another API address, a fixed DRF token (`Authorization: Token ...`, `AirsportsApi` takes the scheme as a parameter, default `JWT` unchanged) and another position-upload address; cleartext http only to `localhost`/`127.0.0.1`/`10.0.2.2` through a debug-only network security config. Nothing changes for a pilot.
 
 ### 2026-11-28
 #### Backend

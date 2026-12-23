@@ -3,12 +3,15 @@ import { request } from "playwright";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { AUTH_FILE, SCRIPTS_DIR, settings, tutorialName } from "./config";
+import { contestsToDelete, type ListedContest } from "../shared/cleanup";
+import { accountUserId } from "../../windows/backend.mjs";
 import type { CleanUp, Tutorial } from "./tutorial";
 
-// Removes what an earlier recording of a tutorial created (routes and navigation tasks, by exact name), so the replay
+// Removes what an earlier recording of a tutorial created (contests, routes and navigation tasks, by exact name), so the replay
 // starts from the same state every time and does not find two of everything. Runs before every recording
 // (npm run record) and on its own with npm run cleanup -- <tutorial>. Uses the site's API, logged in as the tutorial
-// user. Only against the local site: names like "Task 2.A3" could match real data elsewhere.
+// user. A contest is deleted only when its name is exact AND the tutorial account created it (src/shared/cleanup.ts); a contest
+// of that name that somebody else made stops the clean-up with an error and is never touched. Only against the local site: names like "Task 2.A3" could match real data elsewhere.
 
 type ContestPage = {
   next: string | null;
@@ -18,7 +21,8 @@ type ContestPage = {
 export async function cleanUp(spec: CleanUp | undefined): Promise<void> {
   const routeNames = new Set(spec?.routes ?? []);
   const taskNames = new Set(spec?.navigationTasks ?? []);
-  if (routeNames.size === 0 && taskNames.size === 0) return;
+  const contestNames = [...new Set(spec?.contests ?? [])];
+  if (routeNames.size === 0 && taskNames.size === 0 && contestNames.length === 0) return;
   const host = new URL(settings.baseUrl).hostname;
   if (!["localhost", "127.0.0.1"].includes(host) && process.env.TUTORIAL_ALLOW_CLEANUP !== "1") {
     throw new Error(`Not cleaning up on ${settings.baseUrl}: only the local site (set TUTORIAL_ALLOW_CLEANUP=1 to allow)`);
@@ -34,7 +38,32 @@ export async function cleanUp(spec: CleanUp | undefined): Promise<void> {
       console.log(`  cleaned up ${what}`);
     };
 
-    // Tasks first: a task keeps its route
+    // Contests first (their tasks go with them), then tasks, then routes: a task keeps its route
+    if (contestNames.length > 0) {
+      const userId = accountUserId();
+      if (userId === null) throw new Error("Cannot tell which site account the tool is logged in as, so no contest is deleted: run npm run login -- --auto");
+      const found: ListedContest[] = [];
+      for (const name of contestNames) {
+        let url: string | null = `/api/v1/contests/?search=${encodeURIComponent(name)}`;
+        while (url) {
+          const response = await api.get(url);
+          if (!response.ok()) throw new Error(`Could not list contests: ${response.status()}`);
+          const page = (await response.json()) as { next: string | null; results: ListedContest[] };
+          found.push(...page.results);
+          url = page.next ? new URL(page.next, settings.baseUrl).pathname + new URL(page.next, settings.baseUrl).search : null;
+        }
+      }
+      const verdict = contestsToDelete(found, contestNames, userId);
+      if (verdict.refused.length > 0) {
+        const list = verdict.refused.map((item) => `"${item.contest.name}" (id ${item.contest.id}: ${item.why})`).join("; ");
+        throw new Error(`Not deleting: ${list}. Contest names are unique, so the tutorial cannot create its own: choose another name`);
+      }
+      for (const contest of verdict.delete) {
+        await remove(`/api/v1/contests/${contest.id}/`, `contest "${contest.name}" (and its tasks)`);
+      }
+    }
+
+    // Tasks next
     if (taskNames.size > 0) {
       let url: string | null = "/api/v1/contests/";
       while (url) {

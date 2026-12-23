@@ -5,17 +5,21 @@ import {
   getRemotionEnvironment,
   Img,
   interpolate,
+  OffthreadVideo,
   Sequence,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { tapMarks, tapPosition } from "../shared/ad";
 import { planCamera } from "../shared/camera";
+import { clipAt, clipBox, phoneClipLayout, type PlacedClip } from "../shared/clip";
 import { captionCues } from "../shared/captions";
-import { STEP_LEAD_MS, type Edit, type PlacedOverlay } from "../shared/edit";
+import { STEP_LEAD_MS, type Edit, type PlacedLine, type PlacedOverlay } from "../shared/edit";
 import { HEADER_HEIGHT, VIDEO, WINDOW_MARGIN } from "../shared/layout";
 import { isHidden, type Action, type Box, type Frame, type Timeline } from "../shared/timeline";
 import { brand } from "./brand";
+import { PhoneBezel, phoneEnter, TapRing, tapRingSize } from "./Phone";
 import { theme } from "./theme";
 
 // The recorded page in a window, with the camera, cursor, highlights, captions and voice. Times are video times
@@ -23,7 +27,7 @@ import { theme } from "./theme";
 
 const JUMP_FADE_MS = 500;
 
-const lastAtOrBefore = <T extends { t: number }>(items: T[], t: number): T | undefined => {
+export const lastAtOrBefore = <T extends { t: number }>(items: T[], t: number): T | undefined => {
   let low = 0;
   let high = items.length - 1;
   let found: T | undefined;
@@ -83,9 +87,10 @@ export const Screen = ({
 
   return (
     <AbsoluteFill style={{ background: theme.background, fontFamily: theme.font }}>
+      {/* A narrow window (a phone page) would squeeze the header: it keeps a width of its own */}
       <Header
-        left={(VIDEO.width - windowWidth) / 2}
-        width={windowWidth}
+        left={(VIDEO.width - Math.max(windowWidth, 1100)) / 2}
+        width={Math.max(windowWidth, 1100)}
         series={timeline.series}
         title={timeline.title}
         chapter={chapter?.title}
@@ -143,6 +148,9 @@ export const Screen = ({
           <Cursor actions={pointerActions} outMs={outMs} viewport={viewport} zoom={zoom} />
         </div>
       </div>
+      {edit.clips.map((clip) => (
+        <ClipLayer key={clip.step} clip={clip} outMs={outMs} lines={edit.narration} />
+      ))}
       {voice &&
         edit.narration.map(
           (line) =>
@@ -175,8 +183,89 @@ export const Screen = ({
           windowWidth={windowWidth}
         />
       ))}
-      {(showCaptions ?? timeline.captions) && <Captions edit={edit} outMs={outMs} />}
+      {(showCaptions ?? timeline.captions) && !edit.clips.some((clip) => clip.frame === "phone" && clipAt(clip, outMs).visible) && (
+        <Captions edit={edit} outMs={outMs} />
+      )}
       {getRemotionEnvironment().isStudio && <StepBadge timeline={timeline} edit={edit} srcMs={srcMs} />}
+    </AbsoluteFill>
+  );
+};
+
+// Below the header and above where the captions stand (they cover the bottom of the frame)
+const CLIP_AREA = { top: HEADER_HEIGHT + 10, height: 790 };
+
+// A clip (showClip) over the page for its stretch: a phone in the middle of the frame on the brand's background, with a ring at each touch
+// the file's taps log; a landscape picture (no frame) is shown whole in the same place. The page stands still behind it.
+//
+// A phone is as tall as the frame allows, on the right, and the line being said stands large on the left (the captions at the bottom are
+// not drawn meanwhile): the layout of the advertisements' wide phone shape (phoneClipLayout).
+const ClipLayer = ({ clip, outMs, lines }: { clip: PlacedClip; outMs: number; lines: PlacedLine[] }) => {
+  const { fps } = useVideoConfig();
+  const { visible, opacity, mediaSeconds } = clipAt(clip, outMs);
+  if (!visible) return null;
+  const phone = clip.frame === "phone";
+  const placed = phone ? phoneClipLayout(clip, { width: VIDEO.width, height: VIDEO.height, headerHeight: HEADER_HEIGHT }) : null;
+  const flat = clipBox(clip, { width: VIDEO.width, height: CLIP_AREA.height });
+  const box = placed ? placed.screen : flat;
+  const screen = placed ? placed.screen : { ...flat, y: flat.y + CLIP_AREA.top };
+  // The line being said, held until the next one starts (the ones before the clip are not shown)
+  const said = placed ? lines.filter((line) => line.start <= outMs && line.start >= clip.startMs - 400).at(-1) : undefined;
+  const marks = tapMarks(clip.taps, mediaSeconds);
+  const picture = (
+    <div style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h, overflow: "hidden", background: "#000" }}>
+      <Sequence from={Math.round((clip.startMs / 1000) * fps)} layout="none">
+        <OffthreadVideo
+          src={staticFile(`media/${clip.file}`)}
+          trimBefore={Math.round(clip.from * fps)}
+          muted
+          style={{ position: "absolute", left: 0, top: 0, width: box.w, height: box.h }}
+        />
+      </Sequence>
+      {marks.map((mark, index) => {
+        const at = tapPosition(mark, clip, { cx: clip.width / 2, cy: clip.height / 2, width: clip.width, height: clip.height }, box.w);
+        return <TapRing key={index} x={at.x} y={at.y} phase={mark.phase} progress={mark.progress} size={tapRingSize(box)} />;
+      })}
+    </div>
+  );
+  return (
+    <AbsoluteFill style={{ background: theme.background, opacity, top: HEADER_HEIGHT, height: VIDEO.height - HEADER_HEIGHT }}>
+      <div style={{ position: "absolute", left: 0, top: -HEADER_HEIGHT, width: VIDEO.width, height: VIDEO.height }}>
+        {phone ? (
+          <>
+            {said && placed && (
+              <div
+                key={said.step}
+                style={{
+                  position: "absolute",
+                  left: placed.text.left,
+                  top: placed.text.top,
+                  width: placed.text.width,
+                  height: placed.text.height,
+                  display: "flex",
+                  alignItems: "center",
+                  color: theme.text,
+                  fontSize: 66,
+                  fontWeight: 800,
+                  lineHeight: 1.12,
+                  letterSpacing: -1,
+                  textWrap: "balance",
+                  textShadow: "0 4px 28px rgba(0,0,0,0.6)",
+                  opacity: Math.min(1, (outMs - said.start) / 300),
+                }}
+              >
+                {said.text}
+              </div>
+            )}
+            <PhoneBezel box={screen} enter={phoneEnter(outMs - clip.startMs)}>
+              {picture}
+            </PhoneBezel>
+          </>
+        ) : (
+          <div style={{ position: "absolute", left: screen.x, top: screen.y, width: box.w, height: box.h, borderRadius: 14, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.55)" }}>
+            {picture}
+          </div>
+        )}
+      </div>
     </AbsoluteFill>
   );
 };
@@ -189,7 +278,7 @@ const CURSOR_IDLE_FADE_START_MS = 3200;
 const CURSOR_IDLE_FADE_MS = 500;
 
 // A drawn cursor gliding between the clicks on a slight curve, pressing and rippling on each click, and following drags
-const Cursor = ({
+export const Cursor = ({
   actions,
   outMs,
   viewport,
@@ -323,7 +412,7 @@ const Cursor = ({
 };
 
 // Dims the rest of the page and outlines the element, with an optional label
-const HighlightBox = ({
+export const HighlightBox = ({
   box,
   label,
   startMs,
@@ -639,6 +728,9 @@ const OverlayCard = ({
         ...(isTop ? { top: WINDOW_MARGIN.top + 32 } : { bottom: WINDOW_MARGIN.bottom + 205 }),
         transform: `translate(${isLeft ? "0" : "-100%"}, 0) translateX(${slideX}px)`,
         opacity,
+        // max-content: a card anchored near the right edge (the default, top-right) would otherwise be as wide as the room
+        // between its anchor and the edge, a column of one word per line
+        width: "max-content",
         maxWidth: 620,
         display: "flex",
         alignItems: "stretch",

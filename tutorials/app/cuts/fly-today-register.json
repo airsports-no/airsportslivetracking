@@ -1,0 +1,14 @@
+{
+  "source": "out/app/app-register.mp4",
+  "taps": "out/app/app-register.taps.json",
+  "out": "public/media/fly-app-register.mp4",
+  "offset": 0.2,
+  "note": "Seconds of the source. The last cut has 0.35 s more than the scene shows (the fade into the next scene plays the tail).",
+  "segments": [
+    { "from": 17.6, "to": 18.9, "label": "Register a flight" },
+    { "from": 24.2, "to": 25.6, "label": "the booking page" },
+    { "from": 33.0, "to": 34.65, "label": "Book start time" },
+    { "from": 38.2, "to": 39.05, "label": "Home, the flight order being made" },
+    { "from": 58.3, "to": 60.14, "label": "the flight order is ready: download" }
+  ]
+}

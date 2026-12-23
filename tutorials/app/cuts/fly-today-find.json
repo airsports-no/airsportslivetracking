@@ -1,0 +1,12 @@
+{
+  "source": "out/app/app-register.mp4",
+  "taps": "out/app/app-register.taps.json",
+  "out": "public/media/fly-app-find.mp4",
+  "offset": 0.2,
+  "note": "Seconds of the source. The unfiltered 'Register today' list (real contests of the development database) is covered below the search box until the pilot has typed the club's name. The last cut has 0.35 s more than the scene shows (the fade into the next scene plays the tail).",
+  "segments": [
+    { "from": 4.3, "to": 5.75, "label": "Home, Register today" },
+    { "from": 8.3, "to": 9.65, "label": "the search box (list below it covered)", "mask": { "y": 0.26, "color": "0xf0f4f6" } },
+    { "from": 10.32, "to": 12.33, "label": "typing the club's name: the list narrows to the club" }
+  ]
+}

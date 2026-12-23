@@ -1,0 +1,21 @@
+{
+  "source": "out/app/app-declare.mp4",
+  "taps": "out/app/app-declare.taps.json",
+  "out": "public/media/sign-up-declaration-app.mp4",
+  "offset": 1.0,
+  "note": "Seconds of the source (recorded 2026-12-05 17:50, phone clock 17:50, as an ordinary pilot of the public club, scenario declare-today of record-app.mjs: the club's task is a 2.A3 contract navigation task, 'Saturday evening contract navigation'). The unfiltered 'Register today' list (real contests of the development database) is on screen from about 5.5 s to 10.5 s: segments only include it below the mask (y 0.26); the typing segment starts at 11.0 s, when the keyboard covers the lower half. The app's web view is white from 21 s to 25 s, shows 'Loading your declaration' at 36 s and a flash of Home without the flight at 103.7 s: all cut out. On the website's flight order panel the local site adds 'The e-mail with the flight order could not be sent' (the e-mail cannot be sent from the development site): the segment with the ready page covers that strip with a white band. Taps land 1.0 s after their logged time on the file.",
+  "segments": [
+    { "from": 3.5, "to": 5.4, "label": "Home, tap Register today" },
+    { "from": 9.0, "to": 10.7, "label": "the search box (list below it covered)", "mask": { "y": 0.26, "color": "0xf0f4f6" } },
+    { "from": 11.0, "to": 14.0, "label": "typing the club's name: the list narrows to the club" },
+    { "from": 19.3, "to": 20.9, "label": "Register a flight" },
+    { "from": 25.1, "to": 28.0, "label": "the booking page loads" },
+    { "from": 33.2, "to": 35.8, "label": "Book start time" },
+    { "from": 37.2, "to": 43.2, "label": "the declaration page" },
+    { "from": 45.0, "to": 56.0, "label": "points before and after MP" },
+    { "from": 59.4, "to": 65.0, "label": "period T" },
+    { "from": 67.6, "to": 71.4, "label": "Save declaration" },
+    { "from": 99.6, "to": 103.45, "label": "the flight order is ready, Done", "bands": [{ "y": 0.688, "h": 0.05, "color": "0xffffff" }] },
+    { "from": 104.4, "to": 105.9, "label": "Home: declaration complete" }
+  ]
+}

@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const CACHE_DIR = path.join(ROOT, ".cache");
-export const AUTH_FILE = path.join(ROOT, ".auth", "state.json");
+// TUTORIAL_AUTH_FILE: another saved login, for trying something without touching the usual one
+export const AUTH_FILE = process.env.TUTORIAL_AUTH_FILE || path.join(ROOT, ".auth", "state.json");
 export const SCRIPTS_DIR = path.join(ROOT, "scripts");
 export const RECORDINGS_DIR = path.join(ROOT, "public", "recordings");
 export const OUT_DIR = path.join(ROOT, "out");

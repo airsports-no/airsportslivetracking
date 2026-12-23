@@ -13,6 +13,8 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { account, backend } from "./backend.mjs";
+import { flightOrder } from "./flightorder.mjs";
 
 // window.playwright (the locator generator) is only there in this debug mode, which Playwright reads when it loads
 process.env.PWDEBUG = "console";
@@ -896,8 +898,9 @@ export function stepsBeforeChapter(source, title) {
 }
 
 // Plays steps back quickly to reach the state a chapter starts from: narration, highlights and pauses are skipped,
-// map steps go straight to their result
-export async function replaySteps(page, steps) {
+// map steps go straight to their result. replayHelpers() is what the steps use (page, map, say, ...): npm run check runs
+// a whole tutorial with it too.
+export function replayHelpers(page) {
   // A map step may come right after the step that opens the route editor: wait for its map
   const mapCall = async (body, argument) => {
     await page.waitForFunction(() => Boolean(window.__routeEditorMap), null, { timeout: 15000 });
@@ -1003,6 +1006,8 @@ export async function replaySteps(page, steps) {
     page,
     map,
     say: skip,
+    // The block's steps are played as they are: only the voice and the timing differ
+    narrate: async (_text, block) => block(),
     chapter: skip,
     overlay: skip,
     highlight: skip,
@@ -1012,6 +1017,8 @@ export async function replaySteps(page, steps) {
     endHidden: skip,
     showPdf: async () => console.log("  (a showPdf step is not replayed here)"),
     zoomPdf: skip,
+    // Not played here: npm run check validates the clip itself, and what comes before a re-recorded chapter needs no footage
+    showClip: skip,
     nextDialog: () => {},
     day: (offset = 0) => {
       const date = new Date(Date.now() + offset * 86400000);
@@ -1020,7 +1027,25 @@ export async function replaySteps(page, steps) {
     },
     pdfPage: () => page.locator("body"),
     pdfRegion: async () => page.locator("body"),
+    // Really run, also here: what a step makes is what the steps after it use
+    backend,
+    // Also really run: generating the flight order is what a later showPdf of a task made by the script needs
+    flightOrder: (taskId, contestantId, options) => flightOrder(page, taskId, contestantId, options),
+    // Read when used (an object with getters: it is copied by reference into globals and spreads)
+    account: {
+      get email() {
+        return account().email;
+      },
+      get displayName() {
+        return account().displayName;
+      },
+    },
   };
+  return helpers;
+}
+
+export async function replaySteps(page, steps) {
+  const helpers = replayHelpers(page);
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   await new AsyncFunction(...Object.keys(helpers), steps)(...Object.values(helpers));
 }

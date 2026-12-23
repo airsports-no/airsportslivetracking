@@ -4,10 +4,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { findPauses } from "../shared/captions";
 import { addedSays } from "../shared/edit";
-import type { Timeline } from "../shared/timeline";
+import { parseMarks } from "../shared/marks";
+import type { Say, Timeline } from "../shared/timeline";
 import type { Timing, Voice } from "../shared/timing";
 import { RECORDINGS_DIR, ROOT, SCRIPTS_DIR, settings, tutorialName } from "./config";
 import { synthesise } from "./narration";
+import { voiceWordTimes } from "./word-times";
 
 // npm run narrate -- <tutorial>
 //
@@ -64,7 +66,10 @@ export async function narrate(name: string): Promise<Voice> {
   const voice: Voice = { lines: {} };
   // The recording's say() lines (with the timing file's text where it has one) and the lines it adds
   for (const say of [...timeline.says, ...addedSays(timeline, timing)]) {
-    const text = timing.steps?.[say.step]?.text ?? say.text;
+    // The timing file's text can mark its own phrases with {braces}, as the script's can
+    const override = timing.steps?.[say.step]?.text;
+    const parsed = override !== undefined ? parseMarks(override) : { text: say.text, marks: (say as Say).marks ?? [] };
+    const text = parsed.text;
     // The script's spoken form only belongs to the script's text
     const spoken = text === say.text ? say.spoken : undefined;
     const speech = await synthesise(text, spoken);
@@ -74,11 +79,14 @@ export async function narrate(name: string): Promise<Voice> {
       .slice(0, 16);
     const file = `${key}.wav`;
     writeFileSync(path.join(directory, file), speech.wav);
+    const times = await voiceWordTimes(text, parsed.marks, speech.wav, spoken);
     voice.lines[say.step] = {
       text,
       file: `recordings/${name}/narration/${file}`,
       durationMs: speech.durationMs,
       pauses: findPauses(speech.wav),
+      words: times.words,
+      ...(parsed.marks.length ? { marks: times.marks } : {}),
     };
   }
   const used = new Set(Object.values(voice.lines).map((line) => path.basename(line.file)));

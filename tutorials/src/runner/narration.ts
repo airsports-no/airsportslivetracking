@@ -59,7 +59,7 @@ function requireEnv(name: string): string {
 }
 
 // Words the voice gets wrong, spelled the way they should sound. Only the voice uses them, captions keep the text.
-function applyPronunciations(text: string): string {
+export function applyPronunciations(text: string): string {
   if (!existsSync(PRONUNCIATIONS_FILE)) return text;
   const replacements: Record<string, string> = JSON.parse(readFileSync(PRONUNCIATIONS_FILE, "utf8"));
   return Object.entries(replacements).reduce(
