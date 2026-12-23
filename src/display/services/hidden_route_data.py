@@ -488,7 +488,9 @@ def public_observation_log_items(items: Optional[list], navigation_task) -> Opti
         if not isinstance(item, dict) or not str(item.get("gate") or "").startswith(OBSERVATION_GATE_PREFIX):
             result.append(item)
             continue
-        if "latitude" in item and NOT_MARKED in str(item.get("message") or ""):
+        # The text of a miss ends with it ("OBS A: 100.0 points Observation A: not marked"); a marked photo's text ends
+        # with its result, whatever the photo is called
+        if "latitude" in item and str(item.get("message") or "").endswith(f": {NOT_MARKED}"):
             continue
         item = dict(item)
         for key in _OBSERVATION_TEXT_FIELDS:

@@ -279,3 +279,33 @@ class PublicObservationHelpersTest(TestCase):
             ],
         )
         self.assertIs(public_observation_log_items(items, self.shown), items)
+
+    def test_a_marked_photo_named_like_a_miss_keeps_its_annotation(self):
+        items = [
+            {
+                "gate": "OBS not marked A",
+                "message": "OBS not marked A: 100.0 points Observation not marked A: 2.0 mm from the target (score 0)",
+                "latitude": 60.0,
+                "longitude": 11.0,
+            },
+            {
+                "gate": "OBS not marked A",
+                "message": "OBS not marked A: 100.0 points Observation not marked A: out of track",
+                "latitude": 60.0,
+                "longitude": 11.0,
+            },
+            {
+                "gate": "OBS not marked A",
+                "message": "OBS not marked A: 100.0 points Observation not marked A: not marked",
+                "latitude": 60.0,
+                "longitude": 11.0,
+            },
+        ]
+        result = public_observation_log_items(items, self.hidden)
+        self.assertEqual(
+            [item["message"] for item in result],
+            [
+                "OBS not marked A: 100.0 points Observation not marked A: marked (score 0)",
+                "OBS not marked A: 100.0 points Observation not marked A: out of track",
+            ],
+        )
