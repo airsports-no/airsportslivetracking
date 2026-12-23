@@ -561,22 +561,20 @@ CELERY_TASK_ROUTES = {
 # CELERY_RESULT_BACKEND = "django-db"
 
 # Deliberately a *different* Redis logical DB than CELERY_BROKER_URL/CHANNEL_LAYERS (below):
-# django.core.cache.backends.redis.RedisCache.clear() issues a raw FLUSHDB, and this cache is
-# cleared unconditionally on every tracker-processor start (position_processor.py) and in tests
-# (below). Sharing a DB with the Celery broker and the Channels layer meant that FLUSHDB wiped
-# every queued/unacked Celery message (including live_calculator dispatches), every websocket
-# group's membership set, and - since RedisQueue/calculator_running_utilities also default to
-# DB 0 - every in-flight contestant position queue and calculator liveness heartbeat, on every
-# restart of a live contest. Isolating the cache to its own DB means clear() only ever discards
-# this process's own cache entries (heartbeats/dispatch-pending markers), which are designed to
-# self-heal within seconds regardless.
+# django.core.cache.backends.redis.RedisCache.clear() issues a raw FLUSHDB. This cache is cleared
+# in tests (below) and used to be cleared on every tracker-processor start (position_processor.py).
+# Sharing a DB with the Celery broker and the Channels layer meant that FLUSHDB wiped every
+# queued/unacked Celery message (including live_calculator dispatches), every websocket group's
+# membership set, and every in-flight contestant position queue. The processor no longer clears
+# the cache at all: even in its own DB that wiped the live calculators' heartbeats, termination
+# requests and contest_list_version on every deploy.
 REDIS_CACHE_URL = (
     f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/1"
     if REDIS_PASSWORD
     else f"redis://{REDIS_HOST}:{REDIS_PORT}/1"
 )
-# What must survive a tracker-processor start (which clears "default"): the sign-up rate limit and the once-a-day
-# notice claims. Its own Redis logical DB, so FLUSHDB of the cache DB leaves it alone.
+# What must survive a FLUSHDB of "default" (tests; tracker-processor starts used to do it too): the sign-up rate
+# limit and the once-a-day notice claims. Its own Redis logical DB, so FLUSHDB of the cache DB leaves it alone.
 REDIS_DURABLE_CACHE_URL = REDIS_CACHE_URL[:-1] + "2"
 CACHES = {
     "default": {
