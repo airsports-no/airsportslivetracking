@@ -135,6 +135,23 @@ def _check_connection():
         probes.liveness(True)
 
 
+def reset_startup_state():
+    """
+    What the processor resets when it starts (every deploy and Spot preemption): its database connections and its
+    own heartbeat, nothing else in the cache.
+
+    There used to be a cache.clear() here (since the initial commit). It wiped the whole shared Django cache: the
+    live calculators' CALCULATOR_RUNNING_* heartbeats (so the pool scaler saw nothing running and could shrink the
+    pool under running calculators, and a contestant could be given a second calculator), termination requests,
+    contest_list_version and every other process's entries. Nothing else this process keeps in the cache needs a
+    reset: the last_seen_* markers are meant to survive a restart (they drop positions Traccar sends again), and the
+    contestant lookup cache (position_processor_process.contestant_cache) lives in memory and starts empty.
+    """
+    connections.close_all()
+    # Fresh, so check_connection()'s first tick does not see a stale heartbeat from before the restart.
+    cache.set(LAST_DEBUG_KEY, time.time(), 10 * DEBUG_INTERVAL)
+
+
 headers = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/51.0.2704.103 Safari/537.36"
 }
@@ -146,8 +163,7 @@ if __name__ == "__main__":
     Incoming positions are first sent to the initial processor. The person or contestant is then forwarded  to the live
     position transmitter process, which feeds the air sports data feed for partners (SafeSky).
     """
-    django.db.connections.close_all()
-    cache.clear()
+    reset_startup_state()
     child_supervision.start_child(
         "live_position_transmitter",
         Process(
@@ -187,7 +203,6 @@ if __name__ == "__main__":
         logger.info("Calculator pool scaling is disabled, not starting the scaler")
 
     probes.readiness(True)
-    cache.set(LAST_DEBUG_KEY, time.time(), 10 * DEBUG_INTERVAL)
     check_connection()
     print_messages_debug()
     failed_connecting_count = 0
