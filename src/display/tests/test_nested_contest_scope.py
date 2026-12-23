@@ -163,10 +163,30 @@ class TestNestedContestScope(APITestCase):
         self.assertEqual(status.HTTP_404_NOT_FOUND, response.status_code, response.content)
         self._assert_task_b_unchanged()
 
-    def test_list_contestants_of_task_of_other_contest_is_404(self, *_args):
+    def test_list_contestants_of_task_of_other_contest_is_empty(self, *_args):
+        # A read is narrowed, not refused: the same answer as for a task the caller may not see
         for name in ("contestants-list", "contestantsteamid-list"):
             response = self.client.get(self._contestants_url(name, self.contest_a, self.task_b))
-            self.assertEqual(status.HTTP_404_NOT_FOUND, response.status_code, (name, response.content))
+            self.assertEqual(status.HTTP_200_OK, response.status_code, (name, response.content))
+            self.assertEqual([], response.json())
+
+    def test_list_does_not_tell_an_anonymous_caller_whether_a_private_task_exists(self, *_args):
+        Contest.objects.filter(pk__in=[self.contest_a.pk, self.contest_b.pk]).update(is_public=False)
+        NavigationTask.objects.filter(pk__in=[self.task_a.pk, self.task_b.pk]).update(is_public=False)
+        self.client.logout()
+        missing_task_pk = NavigationTask.objects.order_by("-pk").first().pk + 1000
+        for name in ("contestants-list", "contestantsteamid-list"):
+            answers = []
+            for contest, task_pk in (
+                (self.contest_b, self.task_b.pk),  # the private task of the contest
+                (self.contest_a, self.task_b.pk),  # a task of another contest
+                (self.contest_a, missing_task_pk),  # no such task
+            ):
+                response = self.client.get(
+                    reverse(name, kwargs={"contest_pk": contest.pk, "navigationtask_pk": task_pk})
+                )
+                answers.append((response.status_code, response.json()))
+            self.assertEqual([(status.HTTP_200_OK, [])] * 3, answers, name)
 
     def test_contestant_of_other_contest_through_own_url_is_404(self, *_args):
         for contest, task in ((self.contest_a, self.task_b), (self.contest_a, self.task_a)):
@@ -183,12 +203,39 @@ class TestNestedContestScope(APITestCase):
             self.assertEqual(status.HTTP_404_NOT_FOUND, response.status_code, response.content)
         self._assert_task_b_unchanged()
 
-    def test_photo_observation_endpoints_of_other_contest_are_404(self, *_args):
-        for contest, task in ((self.contest_a, self.task_b), (self.contest_a, self.task_a)):
-            url = self._contestants_url("contestants-observation-photos", contest, task, pk=self.contestant_b.pk)
-            self.assertEqual(status.HTTP_404_NOT_FOUND, self.client.get(url).status_code)
-            url = self._contestants_url("contestants-photo-observations", contest, task, pk=self.contestant_b.pk)
-            self.assertEqual(status.HTTP_404_NOT_FOUND, self.client.post(url, {}, format="json").status_code)
+    def _observation_photos_status(self, contest, task) -> int:
+        url = self._contestants_url("contestants-observation-photos", contest, task, pk=self.contestant_b.pk)
+        return self.client.get(url).status_code
+
+    def test_photo_choice_is_refused_alike_in_and_out_of_scope_for_others(self, *_args):
+        # Somebody who may not act on the flight gets the same 403 whatever the URL, so it tells nothing about it
+        stranger = get_user_model().objects.create(email="scope-stranger@example.com")
+        urls = ((self.contest_b, self.task_b), (self.contest_a, self.task_b), (self.contest_a, self.task_a))
+        for user in (self.manager_a, stranger):
+            self.client.force_login(user)
+            self.assertEqual(
+                [status.HTTP_403_FORBIDDEN] * 3, [self._observation_photos_status(*url) for url in urls], user.email
+            )
+
+    def test_photo_choice_for_the_crew_and_the_manager_only_through_the_flights_own_url(self, *_args):
+        crew = get_user_model().objects.get(email="scope-pilot-b@example.com")
+        for user in (crew, self.manager_b):
+            self.client.force_login(user)
+            self.assertEqual(status.HTTP_200_OK, self._observation_photos_status(self.contest_b, self.task_b))
+            response = self.client.get(
+                reverse("all-contestants-observation-photos", kwargs={"pk": self.contestant_b.pk})
+            )
+            self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+            self.assertEqual(status.HTTP_404_NOT_FOUND, self._observation_photos_status(self.contest_a, self.task_a))
+            self.assertEqual(status.HTTP_404_NOT_FOUND, self._observation_photos_status(self.contest_a, self.task_b))
+
+    def test_photo_observation_registration_in_task_of_other_contest_is_404(self, *_args):
+        # A write by a manager of the URL's contest
+        url = self._contestants_url(
+            "contestants-photo-observations", self.contest_a, self.task_b, pk=self.contestant_b.pk
+        )
+        self.assertEqual(status.HTTP_404_NOT_FOUND, self.client.post(url, {}, format="json").status_code)
+        self.assertFalse(self.contestant_b.photo_observations.exists())
 
     def test_manager_of_the_other_contest_is_still_refused_with_403(self, *_args):
         # Somebody who manages neither contest of the URL is refused as before, before any lookup of the task
