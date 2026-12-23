@@ -312,6 +312,13 @@ def generate_contestant_data_block(
         data["contestant_track"] = public_track_fields(contestant_track_data, contestant.navigation_task)
     if latest_time:
         data["progress"] = contestant.calculate_progress(latest_time)
+    if not contestant.navigation_task.display_secrets and ("annotations" in data or "score_log_entries" in data):
+        from display.services.hidden_route_data import public_observation_log_items
+
+        # No photo observation errors, nor the misses placed on the photos (display.services.hidden_route_data)
+        for key in ("annotations", "score_log_entries"):
+            if key in data:
+                data[key] = public_observation_log_items(data[key], contestant.navigation_task)
     hidden = hidden_gate_names(contestant)
     if hidden:
         for key in ("annotations", "score_log_entries", "gate_scores"):
@@ -500,7 +507,12 @@ class WebsocketFacade:
 
     def transmit_photo_observations(self, contestant: "Contestant"):
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
-        observations = [serialize_photo_observation(o) for o in contestant.photo_observations.all()]
+        from display.services.hidden_route_data import public_photo_observations
+
+        # The public group: without the answer while the task hides secrets (display.services.hidden_route_data)
+        observations = public_photo_observations(
+            [serialize_photo_observation(o) for o in contestant.photo_observations.all()], contestant.navigation_task
+        )
         channel_data = generate_contestant_data_block(contestant)
         channel_data["photo_observations"] = observations
         self._safe_group_send(

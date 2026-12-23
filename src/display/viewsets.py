@@ -190,6 +190,9 @@ from display.services.hidden_route_data import (
     contestant_hidden_names,
     organiser_view_requested,
     public_compiled_payload,
+    public_observation_text,
+    public_photo_observation,
+    public_photo_observations,
     visible_route_waypoints,
 )
 from display.services.map_access import can_view_task_map, map_path_for
@@ -3685,10 +3688,11 @@ class ContestantTeamIdViewSet(NavigationTaskInContestMixin, ModelViewSet):
 
 # The shape of the score data the map is served: part of its cache keys (the versioned URL and the ETag), so that
 # changing it (2: gate_results; 3: administrative penalties no longer say who applied them; 4: no hidden gates in the
-# compiled route or the track's last gate, no private observation photos) is not hidden behind a finished flight's copy
+# compiled route or the track's last gate, no private observation photos; 5: no photo observation errors, nor the misses
+# placed on the photos, while the task hides secrets) is not hidden behind a finished flight's copy
 # cached before, which the browser and the CDN keep for a year. Raise it whenever the score data gains or changes
 # fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 4
+SCORE_DATA_FORMAT = 5
 
 
 def score_data_version(contestant) -> str:
@@ -4741,7 +4745,12 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 "display.change_contest", contestant.navigation_task.contest
             ):
                 return Response(self._crew_observation_data(contestant, observations, many=True))
-            return Response(PhotoObservationSerialiser(observations, many=True).data)
+            data = PhotoObservationSerialiser(observations, many=True).data
+            # Without the answer while the task hides secrets, except in the organiser's view
+            # (display.services.hidden_route_data)
+            if not organiser_view_requested(request, contestant.navigation_task.contest):
+                data = public_photo_observations(data, contestant.navigation_task)
+            return Response(data)
 
         contestant = get_object_or_404(
             Contestant.objects.select_related("navigation_task__contest", "team__crew__member1", "team__crew__member2"),
@@ -4771,6 +4780,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             raise ValidationError({"detail": str(e)})
         if not is_manager and judging_is_hidden(contestant):
             data = self._crew_observation_data(contestant, observation)
+        elif not is_manager:
+            data = public_photo_observation(PhotoObservationSerialiser(observation).data, contestant.navigation_task)
         else:
             data = PhotoObservationSerialiser(observation).data
         return Response(data, status=status.HTTP_201_CREATED if changed else status.HTTP_200_OK)
@@ -5035,10 +5046,16 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         for item in contestant.scorelogentry_set.all().order_by("time"):
             # A measure (2.A3 V, 2.A4 S) is not points: "V +1", "S = 62.4 kt"
             measure = measure_text(task_type, item.score_type, item.points)
+            # Without a photo observation's error for anybody else while the task hides secrets
+            message = (
+                item.message
+                if organiser
+                else public_observation_text(item.gate, item.message, contestant.navigation_task)
+            )
             log.setdefault(item.gate, []).append(
                 {
                     "pk": item.pk,
-                    "text": f"{measure} {item.message}" if measure else f"{item.points} points {item.message}",
+                    "text": f"{measure} {message}" if measure else f"{item.points} points {message}",
                     "points": item.points,
                     "score_kind": item.score_kind,
                     "score_type": item.score_type,
