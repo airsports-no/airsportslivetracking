@@ -580,6 +580,26 @@ def clear_team_test_score_on_contestant_delete(sender, instance: Contestant, **k
     """
     if not hasattr(instance.navigation_task, "tasktest"):
         return
+    from display.calculators.calculator_output import _set_team_test_score_from_track
+    from display.contestant_scheduling.schedule_contestants import has_flown
+
+    # A team can fly a task more than once, and the team's result row is shared by its flights (each score change of
+    # any of them writes it, a reset of one writes its empty score into it). When another flight of the team in this task
+    # has flown and stays (Clear contestants keeps flown flights), the row is rebuilt from that flight's score - the
+    # latest by take-off if there are several - the way a calculator writes it, instead of being deleted or kept as it is.
+    survivors = [
+        other
+        for other in Contestant.objects.filter(navigation_task=instance.navigation_task, team=instance.team)
+        .exclude(pk=instance.pk)
+        .select_related("contestanttrack")
+        .order_by("takeoff_time", "pk")
+        if has_flown(other) and getattr(other, "contestanttrack", None) is not None
+    ]
+    if survivors:
+        _set_team_test_score_from_track(
+            survivors[-1].contestanttrack.pk, instance.team, instance.navigation_task.tasktest
+        )
+        return
     for team_test_score in TeamTestScore.objects.filter(
         task_test=instance.navigation_task.tasktest, team=instance.team
     ):

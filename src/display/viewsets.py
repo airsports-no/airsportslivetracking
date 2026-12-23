@@ -1,5 +1,6 @@
 import base64
 import csv
+import copy
 import datetime
 import hashlib
 import json
@@ -3157,13 +3158,21 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
     @action(detail=True, methods=["post"])
     def remove_contestants(self, request, *args, **kwargs):
         """
-        Deletes every contestant from the navigation task. Mirrors the classic clear_contestants view.
+        "Clear contestants": deletes the navigation task's flights that have not flown and keeps the others, listed in
+        "kept" with the reason (the rule of the batch update: the flight has started, has a track or a score, or its
+        calculator is running or about to start; display.services.batch_contestant_update). With "include_flown": true in
+        the body every flight is deleted, flown ones with their tracks and scores too.
         """
+        from display.services.batch_contestant_update import clear_contestants
+
         navigation_task = self.get_object()
-        candidates = navigation_task.contestant_set.all()
-        deleted_count = candidates.count()
-        candidates.delete()
-        return Response({"deleted": deleted_count})
+        include_flown = request.data.get("include_flown") in (True, "true", "True", "1", 1)
+        outcome = clear_contestants(
+            navigation_task,
+            include_flown=include_flown,
+            is_busy=lambda pk: is_calculator_running(pk) or is_dispatch_pending(pk),
+        )
+        return Response(outcome)
 
     @action(detail=True, methods=["post"])
     def batch_update_contestants(self, request, *args, **kwargs):
@@ -3830,6 +3839,77 @@ class _MaxSizeUploadHandler(FileUploadHandler):
         return None
 
 
+# What a flight's planned duration depends on: a change to any of them gives the flight a new finish, as the batch
+# update does on a wind change.
+_DURATION_FIELDS = ("air_speed", "wind_speed", "wind_direction", "minutes_to_starting_point")
+_TIME_FIELDS = ("takeoff_time", "tracker_start_time", "finished_by_time")
+
+
+def _minute_only_round_trip(submitted, stored) -> bool:
+    """The stored time sent back by a form field without seconds: no seconds, and the stored time cut to the minute."""
+    if submitted is None or stored is None:
+        return False
+    return (
+        submitted.second == 0
+        and submitted.microsecond == 0
+        and submitted == stored.replace(second=0, microsecond=0)
+        and submitted != stored
+    )
+
+
+# The contestant form (ContestantFormModal.tsx, deriveTrackingTimes) sets the finish itself when the take-off or the
+# adaptive start changes: this long after the take-off.
+_FORM_DERIVED_FINISH_HOURS = {False: 2, True: 5}
+
+
+def _finish_the_form_would_send(flight: Contestant, data: dict) -> set:
+    """The finishes the contestant form sends without the organiser typing one: the stored finish, or the one it derives
+    from a moved take-off or a changed adaptive start (with and without the take-off's seconds, for older pages)."""
+    candidates = {flight.finished_by_time}
+    takeoff = data.get("takeoff_time", flight.takeoff_time)
+    adaptive = data.get("adaptive_start", flight.adaptive_start)
+    if takeoff != flight.takeoff_time or adaptive != flight.adaptive_start:
+        derived = takeoff + datetime.timedelta(hours=_FORM_DERIVED_FINISH_HOURS[bool(adaptive)])
+        candidates |= {derived, derived.replace(second=0, microsecond=0)}
+    return candidates
+
+
+def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
+    """
+    The contestant form's save (ContestantViewSet.update), run by update_contestant_with_related_state under the contest's
+    lock with the flight as it is stored now: changes `data` in place, or raises a 400 on wind_speed.
+
+    A time the form sends back without seconds, otherwise unchanged (a field without seconds, as older pages have), keeps
+    its seconds; a time the organiser changed is kept as typed. When the airspeed, the wind or the minutes to the starting
+    point change and the organiser did not type a finish, the finish is worked out again exactly as the batch update does
+    (display.services.batch_contestant_update.recalculated_finish) - but not for a flight the batch update would skip (it
+    has started, has a track or a score, or its calculator is running or about to start), which is left as sent.
+    """
+    from rest_framework.exceptions import ValidationError as DrfValidationError
+
+    from display.services.batch_contestant_update import NoGroundSpeed, may_not_be_changed, recalculated_finish
+
+    for name in _TIME_FIELDS:
+        if name in data and _minute_only_round_trip(data[name], getattr(flight, name)):
+            data[name] = getattr(flight, name)
+    if not any(name in data and data[name] != getattr(flight, name) for name in _DURATION_FIELDS):
+        return
+    if "finished_by_time" in data and data["finished_by_time"] not in _finish_the_form_would_send(flight, data):
+        return  # Typed by the organiser: never overwritten
+    if may_not_be_changed(flight, lambda pk: is_calculator_running(pk) or is_dispatch_pending(pk)) is not None:
+        return
+    planned = copy.copy(flight)
+    for name in _DURATION_FIELDS + ("takeoff_time", "adaptive_start"):
+        if name in data:
+            setattr(planned, name, data[name])
+    try:
+        finish = recalculated_finish(flight.navigation_task, planned, {})
+    except NoGroundSpeed as error:
+        raise DrfValidationError({"wind_speed": [str(error)]}) from error
+    if finish is not None:
+        data["finished_by_time"] = finish
+
+
 @extend_schema_view(
     **{
         action_name: extend_schema(parameters=_NAVIGATION_TASK_NESTED_PATH_PARAMETERS)
@@ -3975,6 +4055,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             # the instance's own navigation_task is always correct regardless
             # of which route (nested or the top-level /contestant/) was used.
             navigation_task = instance.navigation_task
+            # Worked out under the contest's lock, from the flight as it is then (update_contestant_with_related_state)
+            serialiser.context["before_save"] = _recalculate_finish_of_saved_flight
             team = serialiser.validated_data.get("team")
             # See the equivalent isinstance guard and locking rationale in create() above.
             if navigation_task is not None and isinstance(team, Team):

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import React, { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import BatchUpdateContestantsModal from './BatchUpdateContestantsModal';
+import BatchUpdateContestantsModal, { BatchUpdateContestantsModalHandle } from './BatchUpdateContestantsModal';
 
 const api = vi.hoisted(() => ({ batchUpdateContestants: vi.fn() }));
 vi.mock('../api', () => api);
@@ -69,6 +69,43 @@ describe('BatchUpdateContestantsModal', () => {
       container.querySelector('form.flex')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(container.querySelector('[data-testid="batch-notes"]')?.textContent).toContain('finish times were not recalculated');
+    act(() => root.unmount());
+  });
+
+  it('opens as new each time: no ticks, default values and no earlier result', async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    api.batchUpdateContestants.mockResolvedValue({
+      updated: 1,
+      skipped: [{ id: 2, label: '#2 Bob Two', reason: 'the flight has started, or has a track or a score' }],
+    });
+    const handle = createRef<BatchUpdateContestantsModalHandle>();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <BatchUpdateContestantsModal ref={handle} contestId={1} navigationTaskId={2} contestants={contestants} onUpdated={() => {}} />,
+      );
+    });
+    await act(async () => handle.current!.open());
+    const boxes = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
+    await act(async () => boxes()[0].click()); // select all
+    await act(async () => boxes()[boxes().length - 2].click()); // update wind
+    await act(async () => {
+      container.querySelector('form.flex')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain('Updated 1 of 2 selected contestant(s).');
+    expect(container.querySelector('[data-testid="batch-skipped"]')).not.toBeNull();
+
+    await act(async () => handle.current!.open());
+
+    expect(container.textContent).not.toContain('Updated 1 of 2');
+    expect(container.querySelector('[data-testid="batch-skipped"]')).toBeNull();
+    expect(boxes().every((box) => !box.checked)).toBe(true);
+    expect(container.querySelector('input[placeholder="e.g. 8"]')).toBeNull(); // the wind fields are closed again
+    expect(container.textContent).toContain('Update 0 contestant(s)');
     act(() => root.unmount());
   });
 });

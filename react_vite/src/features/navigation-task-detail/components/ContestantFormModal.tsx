@@ -44,10 +44,12 @@ const teamLabel = (option: ContestTeamOption): string => {
   return `${pilots} (${option.team.aeroplane.registration})`;
 };
 
+// With seconds, and the time fields take seconds (step 1): a finish worked out to the second (the scheduler, the batch
+// update) is sent back as it was instead of losing its seconds on every save.
 const toLocalInputValue = (iso: string): string => {
   const date = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 };
 
 const TRACKER_START_LEAD_MINUTES = 10;
@@ -280,7 +282,7 @@ const ContestantFormModal = forwardRef<ContestantFormModalHandle, ContestantForm
                   <span className="label-text text-xs">Takeoff time</span>
                   <input
                     type="datetime-local"
-                    step={60}
+                    step={1}
                     className="input input-bordered input-sm w-full"
                     value={takeoffTime}
                     onChange={(e) => handleTakeoffTimeChange(e.target.value)}
@@ -330,6 +332,8 @@ const ContestantFormModal = forwardRef<ContestantFormModalHandle, ContestantForm
               <p className="text-xs text-gray-500 -mt-2">
                 Tracker start time and finished-by time can mostly be left alone - they only matter for defining the
                 window in which the tracker is considered active for this contestant.
+                {isEditMode &&
+                  ' When the air speed, the wind or the minutes to the starting point change, the finish is worked out again on saving, as the batch update does (not for a flight that has started or has a track or a score).'}
               </p>
 
               <div className="grid grid-cols-2 gap-2">
@@ -388,7 +392,7 @@ const ContestantFormModal = forwardRef<ContestantFormModalHandle, ContestantForm
                   <span className="label-text text-xs">Tracker start time</span>
                   <input
                     type="datetime-local"
-                    step={60}
+                    step={1}
                     className="input input-bordered input-sm w-full"
                     value={trackerStartTime}
                     readOnly={adaptiveStart}
@@ -399,7 +403,7 @@ const ContestantFormModal = forwardRef<ContestantFormModalHandle, ContestantForm
                   <span className="label-text text-xs">Finished by time</span>
                   <input
                     type="datetime-local"
-                    step={60}
+                    step={1}
                     className="input input-bordered input-sm w-full"
                     value={finishedByTime}
                     onChange={(e) => setFinishedByTime(e.target.value)}

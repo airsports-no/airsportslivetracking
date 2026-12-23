@@ -110,7 +110,17 @@ def create_contestant_with_related_state(navigation_task, validated_data: dict, 
     return contestant
 
 
-def update_contestant_with_related_state(instance: Contestant, validated_data: dict, gate_times: dict | None = None, declaration_input=None, partial: bool = False) -> Contestant:
+def update_contestant_with_related_state(
+    instance: Contestant,
+    validated_data: dict,
+    gate_times: dict | None = None,
+    declaration_input=None,
+    partial: bool = False,
+    before_save=None,
+) -> Contestant:
+    """`before_save(flight, data)`, when given, runs under the contest's lock with the flight as it is stored now (refreshed,
+    nothing applied yet) and may change `data` in place or raise to refuse the change (the contestant form's recalculated
+    finish, ContestantViewSet.update)."""
     normalized_data = _normalize_datetime_fields(validated_data)
     if not partial:
         team = normalized_data["team"]
@@ -136,6 +146,8 @@ def update_contestant_with_related_state(instance: Contestant, validated_data: d
         except Contestant.DoesNotExist:
             # Deleted while this waited for the lock (a confirmed scheduling run, for example): a missing flight, not a 500
             raise Http404("The flight no longer exists (it was deleted meanwhile).") from None
+        if before_save is not None:
+            before_save(instance, normalized_data)
         for field_name, value in normalized_data.items():
             setattr(instance, field_name, value)
         # Serializer/view callers pass gate_times=None when they intend to

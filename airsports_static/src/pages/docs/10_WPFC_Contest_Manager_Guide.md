@@ -199,10 +199,15 @@ Scores for manual tests are entered directly into the Results Service table cell
 
 ### Batch Updates (Weather Delays and Wind Shifts)
 If morning fog rolls in or the competition director announces a wind component change, you do not need to edit flights one by one.
-*   Navigate to the **Batch Update** page for the Navigation Task.
+*   On the navigation task page, open the **Manage** menu and choose **Batch update contestants**. A window opens over the task page; it starts empty each time it is opened.
 *   Select the affected contestants.
 *   **Time Shifts:** Apply a time shift (e.g., +60 minutes) to all selected contestants. This is perfect for weather delays—it preserves the staggered starting order and intervals perfectly, simply shifting the entire block of flights forward in time.
-*   **Wind Updates:** You can similarly update the wind speed and direction for a block of selected contestants.
+*   **Wind Updates:** You can similarly update the wind speed and direction for a block of selected contestants. The finish of each changed flight is worked out again for the new wind.
+*   Flights that have started, have a track or a score, or whose calculator is running are not changed; the window lists them with the reason.
+*   **One flight's airspeed:** batch update has no airspeed. Click the pilot's name in the contestant list to open **Edit contestant** and change **Air speed**; when you save, the finish is worked out again the same way (not for a flight that has started).
+
+### Clearing contestants
+**Clear contestants** in the **Manage** menu removes the flights that have not flown and keeps the others (started, with a track or a score, or with a running calculator), with their tracks and scores; it lists the flights it kept and why. The teams stay registered. To delete the flown flights as well, there is a separate choice, **Delete all contestants, flown ones too…**, which deletes their tracks, scores and the team results of the task permanently.
 
 ### Low-Level Score Overrides (The Gates Page)
 In rare instances where the automated scoring engine makes a significant miscalculation, organizers can intervene at a granular level. 

@@ -2577,6 +2577,7 @@ class ContestantSerialiser(serializers.ModelSerializer):
             gate_times=gate_times,
             declaration_input=declaration_input,
             partial=self.partial,
+            before_save=self.context.get("before_save"),
         )
         if declaration_input is not None:
             send_flight_order_after_declaration(contestant, previous_declaration)

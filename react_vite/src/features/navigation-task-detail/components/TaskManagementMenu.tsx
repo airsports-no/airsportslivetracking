@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Settings } from 'lucide-react';
 import { generatePath, reverse } from '../../../urls';
-import { deleteNavigationTask, generateTaskImages, refreshEditableRoute, removeAllContestants, waitForGeneratedPdf } from '../api';
+import { ClearContestantsResult, clearContestants, deleteNavigationTask, generateTaskImages, refreshEditableRoute, waitForGeneratedPdf } from '../api';
+import { CLEAR_CONTESTANTS_CONFIRMATION, DELETE_ALL_CONTESTANTS_CONFIRMATION, clearContestantsSummary } from '../clearContestantsText';
 import { useToast } from '../../competition-map/hooks/useToast';
 import { useMissionDashboardStore } from '../../mission-dashboard/store';
 import { NavigationTaskDetail } from '../types';
 import { routeReloadErrorMessage } from '../routeReloadMessage';
 import BusyOverlay from '../../../components/common/BusyOverlay';
-import BatchUpdateContestantsModal from './BatchUpdateContestantsModal';
+import BatchUpdateContestantsModal, { BatchUpdateContestantsModalHandle } from './BatchUpdateContestantsModal';
 import ContestantFormModal, { ContestantFormModalHandle } from './ContestantFormModal';
 import DuplicateTaskModal, { DuplicateTaskModalHandle } from './DuplicateTaskModal';
 import FlightOrderConfigurationModal, { FlightOrderConfigurationModalHandle } from './FlightOrderConfigurationModal';
@@ -28,6 +29,8 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
   const navigate = useNavigate();
   const { showToast, ToastContainer, toasts, removeToast } = useToast();
   const [removingContestants, setRemovingContestants] = useState(false);
+  const [clearResult, setClearResult] = useState<ClearContestantsResult | null>(null);
+  const clearResultDialogRef = useRef<HTMLDialogElement>(null);
   const [reloadingRoute, setReloadingRoute] = useState(false);
   const [makingImages, setMakingImages] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -43,22 +46,31 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
   const speedMapsModalRef = useRef<GenerateSpeedMapsModalHandle>(null);
   const testFlightsModalRef = useRef<TestFlightsModalHandle>(null);
   const addContestantModalRef = useRef<ContestantFormModalHandle>(null);
-  const batchUpdateModalRef = useRef<HTMLDialogElement>(null);
+  const batchUpdateModalRef = useRef<BatchUpdateContestantsModalHandle>(null);
   const duplicateModalRef = useRef<DuplicateTaskModalHandle>(null);
 
   const nextContestantNumber =
     task.contestant_set.length > 0 ? Math.max(...task.contestant_set.map((c) => c.contestant_number)) + 1 : 1;
 
-  const handleRemoveContestants = async () => {
-    if (removingContestants || !window.confirm('Remove all contestants from this navigation task?')) return;
+  // Clear contestants keeps the flown flights (and names them afterwards); deleting those too is a separate choice.
+  const handleRemoveContestants = async (includeFlown: boolean) => {
+    const question = includeFlown ? DELETE_ALL_CONTESTANTS_CONFIRMATION : CLEAR_CONTESTANTS_CONFIRMATION;
+    if (removingContestants || !window.confirm(question)) return;
     setRemovingContestants(true);
     try {
-      await removeAllContestants(contestId, navigationTaskId);
+      const result = await clearContestants(contestId, navigationTaskId, includeFlown);
       onRefresh();
+      if (!mounted.current) return;
+      if (result.kept.length > 0) {
+        setClearResult(result);
+        clearResultDialogRef.current?.showModal();
+      } else {
+        showToast(clearContestantsSummary(result), 'success', 5000);
+      }
     } catch (err: any) {
       showToast(err.message || 'Failed to remove contestants', 'error');
     } finally {
-      setRemovingContestants(false);
+      if (mounted.current) setRemovingContestants(false);
     }
   };
 
@@ -135,13 +147,18 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
           </button>
         </li>
         <li>
-          <button type="button" onClick={() => batchUpdateModalRef.current?.showModal()} className="w-full text-left">
+          <button type="button" onClick={() => batchUpdateModalRef.current?.open()} className="w-full text-left">
             Batch update contestants
           </button>
         </li>
         <li>
-          <button type="button" disabled={removingContestants} onClick={handleRemoveContestants} className="text-error w-full text-left">
+          <button type="button" disabled={removingContestants} onClick={() => handleRemoveContestants(false)} className="text-error w-full text-left">
             Clear contestants
+          </button>
+        </li>
+        <li>
+          <button type="button" disabled={removingContestants} onClick={() => handleRemoveContestants(true)} className="text-error w-full text-left">
+            Delete all contestants, flown ones too…
           </button>
         </li>
         <li>
@@ -227,7 +244,33 @@ const TaskManagementMenu: React.FC<TaskManagementMenuProps> = ({ contestId, navi
       <ToastContainer toasts={toasts} removeToast={removeToast} />
       {deleting && <BusyOverlay message={`Deleting “${task.name}”…`} />}
       {reloadingRoute && <BusyOverlay message="Reloading the route…" detail="The task's route is rebuilt from the editable route." />}
-      {removingContestants && <BusyOverlay message="Removing all contestants…" detail="This can take a while when they have flown a lot." />}
+      {removingContestants && <BusyOverlay message="Removing contestants…" detail="This can take a while when they have flown a lot." />}
+      <dialog ref={clearResultDialogRef} className="modal">
+        <div className="modal-box">
+          <h3 className="font-bold text-lg mb-2">Contestants cleared</h3>
+          {clearResult && (
+            <>
+              <p className="text-sm mb-2">{clearContestantsSummary(clearResult)}</p>
+              <div className="text-warning text-sm" data-testid="clear-kept">
+                <p className="font-semibold">Kept, not removed:</p>
+                <ul className="list-disc list-inside">
+                  {clearResult.kept.map((item) => (
+                    <li key={item.id}>
+                      {item.label}: {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>
+          )}
+          <form method="dialog" className="modal-action">
+            <button className="btn btn-sm">Close</button>
+          </form>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button>close</button>
+        </form>
+      </dialog>
       <TestFlightsModal ref={testFlightsModalRef} contestId={contestId} navigationTaskId={navigationTaskId} onChanged={onRefresh} />
       <GenerateNavigationMapModal ref={generateMapModalRef} contestId={contestId} navigationTaskId={navigationTaskId} />
       <GenerateSpeedMapsModal
