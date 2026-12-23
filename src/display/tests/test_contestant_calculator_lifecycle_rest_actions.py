@@ -29,6 +29,7 @@ from display.models import (
     TaskSummary,
     TeamTestScore,
 )
+from display.tests.test_termination_request_lifetime import preserve_termination_request
 from display.utilities.calculator_termination_utilities import is_termination_requested, request_termination
 from utilities.mock_utilities import TraccarMock
 
@@ -68,6 +69,9 @@ class TestContestantCalculatorLifecycleRestActions(APITestCase):
             tracker_device_id="test_device",
             contestant_number=1,
         )
+        # A termination request has no expiry, and the test database's pks may be the dev database's too (both share
+        # Redis): put back what was there.
+        preserve_termination_request(self, self.contestant.pk)
         self.manager = get_user_model().objects.create(email="lifecycle-manager@example.com")
         assign_perm("view_contest", self.manager, self.contest)
         assign_perm("change_contest", self.manager, self.contest)

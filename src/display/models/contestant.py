@@ -394,12 +394,13 @@ class Contestant(models.Model):
             time.sleep(3)
         return
 
-    def request_calculator_termination(self):
+    def request_calculator_termination(self, timeout: Optional[float] = None):
         """
-        Signals that the calculator process (or job) shall terminate immediately and returns.
+        Signals that the calculator process (or job) shall terminate immediately and returns. The request holds until
+        it is cancelled (restart, or a recalculation) unless a timeout is given.
         """
         logger.info(f"Signalling manual termination for contestant {self}")
-        request_termination(self.pk)
+        request_termination(self.pk, timeout=timeout)
 
     def save(self, **kwargs):
         self.tracker_device_id = self.tracker_device_id.strip() if self.tracker_device_id else ""
