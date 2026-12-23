@@ -36,6 +36,7 @@ class Base(base.SchedulingSafetyBase):
         track = flight.contestanttrack
         track.calculator_started = True
         track.calculator_finished = True
+        track.score = points
         track.save()
         ScoreLogEntry.objects.create(contestant=flight, time=flight.takeoff_time, points=points, message="gate")
         TeamTestScore.objects.create(team=flight.team, task_test=self.navigation_task.tasktest, points=points)
@@ -93,6 +94,23 @@ class TestClearContestants(Base):
         self.assertFalse(Contestant.objects.filter(pk=again.pk).exists())
         self.assertEqual(40, TeamTestScore.objects.get(team=flown.team, task_test=self.navigation_task.tasktest).points)
         self.assertEqual(40, TaskSummary.objects.get(task=task, team=flown.team).points)
+
+    def test_a_reset_unflown_second_flight_does_not_leave_its_score_as_the_teams_result(self):
+        # The team's second flight was reset (a restart writes its empty score into the team's shared result row): when
+        # it is removed the row is rebuilt from the flown flight that stays
+        flown = self.flights[0]
+        self.fly(flown, points=40)
+        again = self.make_flight(self.teams[0], FIRST + minutes(300), 9)
+        again.contestanttrack.reset()
+        task_test = self.navigation_task.tasktest
+        self.assertEqual(0, TeamTestScore.objects.get(team=flown.team, task_test=task_test).points)
+
+        response = self.client.post(self.clear_url, {}, format="json")
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        self.assertFalse(Contestant.objects.filter(pk=again.pk).exists())
+        self.assertEqual(40, TeamTestScore.objects.get(team=flown.team, task_test=task_test).points)
+        self.assertEqual(40, TaskSummary.objects.get(task=task_test.task, team=flown.team).points)
 
     def test_include_flown_deletes_every_flight_and_its_results(self):
         flown = self.flights[1]
@@ -199,6 +217,65 @@ class TestContestantEdit(Base):
         flight.refresh_from_db()
         self.assertEqual(by_hand, flight.finished_by_time)
 
+    def test_a_finish_typed_with_a_moved_takeoff_is_kept(self):
+        flight = self.flights[0]
+        takeoff = flight.takeoff_time + minutes(20)
+        by_hand = takeoff + minutes(75)
+        response = self.client.put(
+            self.edit_url(flight),
+            self.form_payload(
+                flight, air_speed=95, takeoff_time=takeoff.isoformat(), finished_by_time=by_hand.isoformat()
+            ),
+            format="json",
+        )
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(by_hand, flight.finished_by_time)
+
+    def test_the_finish_the_form_derives_from_a_moved_takeoff_is_recalculated(self):
+        # The form sets the finish to two hours after a moved take-off by itself: that is not a finish typed by hand
+        flight = self.flights[0]
+        takeoff = flight.takeoff_time + minutes(20)
+        response = self.client.put(
+            self.edit_url(flight),
+            self.form_payload(
+                flight,
+                air_speed=95,
+                takeoff_time=takeoff.isoformat(),
+                finished_by_time=(takeoff + minutes(120)).isoformat(),
+            ),
+            format="json",
+        )
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(takeoff, flight.takeoff_time)
+        self.assertEqual(self.expected_finish(flight, 95, 0, 0), flight.finished_by_time)
+
+    def test_the_finish_follows_a_takeoff_moved_by_a_scheduling_run_meanwhile(self):
+        # The recalculation reads the flight under the contest's lock: a run that moved the take-off after the request
+        # loaded the flight is the take-off the finish follows
+        flight = self.flights[0]
+        payload = self.form_payload(flight, air_speed=95)
+        # A partial save that does not send the times (the partial serialiser takes the team as a nested object)
+        del payload["takeoff_time"], payload["tracker_start_time"], payload["team"]
+        moved = flight.takeoff_time + minutes(45)
+        original_refresh = Contestant.refresh_from_db
+
+        def run_commits_meanwhile(instance, *args, **kwargs):
+            if instance.pk == flight.pk and not getattr(run_commits_meanwhile, "done", False):
+                run_commits_meanwhile.done = True
+                Contestant.objects.filter(pk=flight.pk).update(
+                    takeoff_time=moved, tracker_start_time=moved - minutes(15)
+                )
+            return original_refresh(instance, *args, **kwargs)
+
+        with patch.object(Contestant, "refresh_from_db", run_commits_meanwhile):
+            response = self.client.patch(self.edit_url(flight), payload, format="json")
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(moved, flight.takeoff_time)
+        self.assertEqual(self.expected_finish(flight, 95, 0, 0), flight.finished_by_time)
+
     def test_a_wind_that_leaves_no_ground_speed_is_refused(self):
         flight = self.flights[0]
         response = self.client.put(
@@ -236,3 +313,19 @@ class TestContestantEdit(Base):
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()
         self.assertEqual((takeoff, with_seconds), (flight.takeoff_time, flight.finished_by_time))
+
+    def test_a_time_changed_to_other_seconds_is_kept_as_typed(self):
+        flight = self.flights[0]
+        stored = flight.finished_by_time.replace(second=19)
+        Contestant.objects.filter(pk=flight.pk).update(finished_by_time=stored)
+        flight.refresh_from_db()
+        typed = stored.replace(second=30)
+        typed_takeoff = flight.takeoff_time.replace(second=45)
+        response = self.client.put(
+            self.edit_url(flight),
+            self.form_payload(flight, finished_by_time=typed.isoformat(), takeoff_time=typed_takeoff.isoformat()),
+            format="json",
+        )
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual((typed_takeoff, typed), (flight.takeoff_time, flight.finished_by_time))
