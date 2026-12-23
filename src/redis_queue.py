@@ -9,9 +9,10 @@ from live_tracking_map.settings import REDIS_HOST, REDIS_PORT, REDIS_PASSWORD
 logger = logging.getLogger(__name__)
 
 
-# The namespace of the per-contestant position queues. The live queue of a contestant is "<namespace>:<pk>", a
-# recalculation's "<namespace>:override_<pk>". These lists have no TTL, so that the volatile-lru eviction policy can
-# never drop a queued position: what leaves them behind removes them (see display/services/position_queue_cleanup.py).
+# The namespace of the per-contestant position queues. The live queue of a contestant is "<namespace>:<pk>", without a
+# TTL, so that the volatile-lru eviction policy can never drop a queued position: what leaves one behind removes it (see
+# display/services/position_queue_cleanup.py). A recalculation's queue is "<namespace>:override_<pk>_<run id>", its own
+# per run, with a TTL (see playback_tools/playback.py).
 DEFAULT_NAMESPACE = "contestant_processor_queue"
 
 
@@ -20,8 +21,12 @@ class RedisEmpty(Exception):
 
 
 class RedisQueue:
-    def __init__(self, queue_name: str, namespace: str = DEFAULT_NAMESPACE, subscribe: Dict = None):
+    def __init__(
+        self, queue_name: str, namespace: str = DEFAULT_NAMESPACE, subscribe: Dict = None, ttl_seconds: int = None
+    ):
         self.queue_name = f"{namespace}:{queue_name}"
+        # When set, every append/push (re)sets the list's TTL to this, so an abandoned queue does not stay forever
+        self.ttl_seconds = ttl_seconds
         try:
             logger.debug("Attempting to connect to {}:{}".format(REDIS_HOST, REDIS_PORT))
             self.redis_handle = redis.StrictRedis(REDIS_HOST, REDIS_PORT, password=REDIS_PASSWORD)
@@ -39,13 +44,22 @@ class RedisQueue:
             self.event_thread = self.pubsub.run_in_thread(sleep_time=1, daemon=True)
             self.event_thread.name = "redis_interface_subscriber"
 
+    def _add(self, command: str, item: Any):
+        if not self.redis_handle:
+            return
+        if self.ttl_seconds is None:
+            getattr(self.redis_handle, command)(self.queue_name, pickle.dumps(item))
+            return
+        pipeline = self.redis_handle.pipeline(transaction=False)
+        getattr(pipeline, command)(self.queue_name, pickle.dumps(item))
+        pipeline.expire(self.queue_name, self.ttl_seconds)
+        pipeline.execute()
+
     def append(self, item: Any):
-        if self.redis_handle:
-            self.redis_handle.rpush(self.queue_name, pickle.dumps(item))
+        self._add("rpush", item)
 
     def push(self, item: Any):
-        if self.redis_handle:
-            self.redis_handle.lpush(self.queue_name, pickle.dumps(item))
+        self._add("lpush", item)
 
     def clear(self):
         """Deletes the whole queue."""

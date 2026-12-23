@@ -644,8 +644,8 @@ CELERY_BEAT_SCHEDULE = {
         "task": "display.tasks.send_pilot_push_notifications",
         "schedule": 60.0,
     },
-    # Live position queues have no TTL (so that Redis never evicts a queued position): delete those of contestants
-    # finished two days ago or deleted
+    # Live position queues have no TTL (so that Redis never evicts a queued position): delete those nothing needs any
+    # more (display/services/position_queue_cleanup.py)
     "sweep_stale_position_queues": {
         "task": "display.tasks.sweep_stale_position_queues",
         "schedule": crontab(minute=15),

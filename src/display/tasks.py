@@ -259,7 +259,10 @@ def sweep_stale_position_queues():
     display/services/position_queue_cleanup.py."""
     from display.services.position_queue_cleanup import sweep_stale_position_queues as sweep
 
-    sweep(Redis(REDIS_HOST, REDIS_PORT, 0, password=REDIS_PASSWORD))
+    sweep(
+        Redis(REDIS_HOST, REDIS_PORT, 0, password=REDIS_PASSWORD),
+        Redis(REDIS_HOST, REDIS_PORT, 2, password=REDIS_PASSWORD),
+    )
 
 
 @app.task
