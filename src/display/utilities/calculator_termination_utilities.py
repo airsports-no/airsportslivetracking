@@ -1,20 +1,50 @@
-from django.core.cache import cache
+"""
+A termination request tells a contestant's live calculator to stop, and keeps a new one from starting when the
+contestant's positions keep coming (run_live_contestant_calculator, position_processor_process.calculator_process and
+ContestantProcessor all read it).
+
+It is state, not a cached value, so it holds until something clears it on purpose (cancel_termination_request): the
+restart action, and the recalculations from Traccar, from the stored positions and from an uploaded GPX file
+(playback_tools/playback.py), which all clear it just before they run their own calculator. Without a timeout the
+cache's default (300 s) applied, and a terminate or reset wore off after five minutes, after which the next position
+started a calculator that scored the contestant again.
+
+It lives in the "durable" cache, because the "default" one is flushed on every tracker-processor start
+(position_processor.py), which forgot every request on each deploy.
+
+Only a contestant being deleted gets a lifetime: the request just has to stop its running calculator, and the key
+would otherwise stay for a contestant that no longer exists.
+"""
+
 import datetime
 from typing import Optional
 
+from django.core.cache import caches
+
 KEY_BASE = "CALCULATOR_TERMINATION_REQUESTED"
+# For contestants about to be deleted (the contestant's pre_delete signal, and stopping the calculators before a task
+# or contest is deleted). A running calculator sees the request within seconds; a deleted contestant gets no positions.
+DELETION_TERMINATION_TIMEOUT_SECONDS = 3600
 
 
-def request_termination(contestant_pk: int):
-    cache.set(f"{KEY_BASE}_{contestant_pk}", datetime.datetime.now(datetime.timezone.utc))
+def _cache():
+    return caches["durable"]
+
+
+def request_termination(contestant_pk: int, timeout: Optional[float] = None):
+    """
+    Asks the contestant's calculator to stop and keeps a new one from starting. timeout=None (the default) holds the
+    request until cancel_termination_request() clears it.
+    """
+    _cache().set(f"{KEY_BASE}_{contestant_pk}", datetime.datetime.now(datetime.timezone.utc), timeout=timeout)
 
 
 def cancel_termination_request(contestant_pk: int):
-    cache.delete(f"{KEY_BASE}_{contestant_pk}")
+    _cache().delete(f"{KEY_BASE}_{contestant_pk}")
 
 
 def is_termination_requested(contestant_pk: int) -> Optional[datetime.datetime]:
-    val = cache.get(f"{KEY_BASE}_{contestant_pk}")
+    val = _cache().get(f"{KEY_BASE}_{contestant_pk}")
     if val is True:
         # Fallback for old boolean values in cache
         return datetime.datetime.now(datetime.timezone.utc)
@@ -41,7 +71,7 @@ def stop_calculators(contestant_pks, timeout_seconds: float = 30.0, poll_seconds
     pks = list(contestant_pks)
     running = [pk for pk in pks if is_calculator_running(pk)]
     for pk in running:
-        request_termination(pk)
+        request_termination(pk, timeout=DELETION_TERMINATION_TIMEOUT_SECONDS)
     deadline = time.monotonic() + timeout_seconds
     while running and time.monotonic() < deadline:
         time.sleep(poll_seconds)

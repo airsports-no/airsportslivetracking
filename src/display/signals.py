@@ -51,6 +51,7 @@ from display.services.person_devices import (
     ensure_tracker_device,
     register_person_devices,
 )
+from display.utilities.calculator_termination_utilities import DELETION_TERMINATION_TIMEOUT_SECONDS
 from display.utilities.traccar_factory import get_traccar_instance
 from display.utilities.tracking_definitions import TrackingService
 
@@ -554,7 +555,8 @@ def stop_any_calculators(sender, instance: Contestant, **kwargs):
 
     ws = WebsocketFacade()
     ws.transmit_delete_contestant(instance)
-    instance.request_calculator_termination()
+    # The contestant is going away: the request only has to stop a running calculator, not outlive the contestant.
+    instance.request_calculator_termination(timeout=DELETION_TERMINATION_TIMEOUT_SECONDS)
     ScoreLogEntry.objects.filter(contestant=instance).delete()
 
 
