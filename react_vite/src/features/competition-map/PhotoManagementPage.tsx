@@ -72,7 +72,7 @@ export default function PhotoManagementPage() {
         if (contestId && navigationTaskId) {
             setLoading(true);
             Promise.all([
-                fetchNavigationTask(Number(contestId), Number(navigationTaskId)),
+                fetchNavigationTask(Number(contestId), Number(navigationTaskId), { organiserView: true }),
                 fetchPhotos(Number(contestId), Number(navigationTaskId))
             ]).then(([task, photosData]) => {
                 setNavTask(task);

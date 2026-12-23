@@ -96,6 +96,18 @@ from display.services.contestant_persistence import (
 from display.services.contestant_task_compiler import ContestantTaskCompiler
 from display.services.declaration_access import declaration_status
 from display.services.flight_order_status import flight_order_status
+from display.services.hidden_route_data import (
+    contestant_hidden_names,
+    hides_secrets,
+    is_organiser_view,
+    public_catalogue_targets,
+    public_compiled_payload,
+    public_declaration_payload,
+    public_gate_times,
+    public_route_data,
+    public_track_fields,
+    task_hidden_names,
+)
 from display.services.route_compatibility import assert_route_compatible_with_task_type
 from display.services.scoring_explanation import explain_navigation_task, offered_qmax_policies
 from display.services.task_compiler import TaskCompiler
@@ -744,15 +756,19 @@ class RouteSerialiser(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # The photos the viewer may see: someone who does not organise the task does not get its unknown-leg photos,
-        # decoys or (without observation registration) observation photos, which give the task away
-        from display.services.photo_management import photos_visible_to
+        navigation_task = getattr(instance, "navigationtask", None)
+        if navigation_task is None or is_organiser_view(self.context):
+            # A route not yet in a task has nothing to give away; the organiser's own view has everything
+            return data
+        # The same for every viewer (see display.services.hidden_route_data): only the public photos (not the task's
+        # unknown-leg photos, decoys or, without observation registration, observation photos, which give the task
+        # away), and no hidden gates while the task hides them
+        from display.services.photo_management import get_public_photo_names
 
-        request = self.context.get("request")
-        visible = {photo.pk for photo in photos_visible_to(getattr(request, "user", None), instance.photo_set.all())}
-        data["photo_set"] = [item for item in data["photo_set"] if item["id"] in visible]
+        public_names = get_public_photo_names(navigation_task)
+        data["photo_set"] = [item for item in data["photo_set"] if item["name"] in public_names]
         data["number_of_photos"] = len(data["photo_set"])
-        return data
+        return public_route_data(data, instance, task_hidden_names(navigation_task))
 
     @staticmethod
     def _create_waypoint(waypoint_data) -> Waypoint:
@@ -2338,6 +2354,57 @@ class ContestantTrackSerialiser(serializers.ModelSerializer):
         fields = "__all__"
 
 
+# The fields of a contestant in the API, an allow-list: a new model field is not public until it is added here. Exactly
+# what the website and the apps read or write today. Left out: predefined_gate_times, annotation_index (internal
+# housekeeping), has_been_tracked_by_simulator (is_simulator_flight says it), self_registered and scorecard_rules (read
+# by nobody). tracker_device_id is written by organisers and read back only in the organiser's view (see
+# display.services.hidden_route_data.organiser_view_requested).
+CONTESTANT_FIELDS = (
+    "id",
+    "pk",
+    "navigation_task",
+    "contest_id",
+    "team",
+    "contestant_number",
+    "takeoff_time",
+    "minutes_to_starting_point",
+    "finished_by_time",
+    "tracker_start_time",
+    "landing_time",
+    "adaptive_start",
+    "air_speed",
+    "wind_speed",
+    "wind_direction",
+    "track_version",
+    "score_version",
+    "tracking_service",
+    "tracking_device",
+    "tracker_device_id",
+    "tracker_id_display",
+    "competition_class_longform",
+    "competition_class_shortform",
+    "gate_times",
+    "declaration_payload",
+    "declaration_status",
+    "has_locked_absolute_declaration",
+    "schedule_locked",
+    "default_map_url",
+    "has_crossed_starting_line",
+    "first_position_time",
+    "last_position_time",
+    "calculator_finished",
+    "overlap_warnings",
+    "overlapping_tasks",
+    "flight_mode",
+    "is_simulator_flight",
+    "is_test_flight",
+    "blocked_positions_at",
+    "mock_positions_at",
+)
+# Only in the organiser's view
+CONTESTANT_ORGANISER_FIELDS = ("tracker_device_id",)
+
+
 class ContestantSerialiser(serializers.ModelSerializer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -2358,12 +2425,30 @@ class ContestantSerialiser(serializers.ModelSerializer):
 
     class Meta:
         model = Contestant
-        exclude = ("predefined_gate_times",)
+        fields = CONTESTANT_FIELDS
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         self._limit_tracker_contact(data, instance)
+        if not is_organiser_view(self.context):
+            self._limit_to_public(data, instance)
         return data
+
+    def _limit_to_public(self, data, instance) -> None:
+        """What everybody may see (display.services.hidden_route_data): no tracker device id, nothing of hidden gates."""
+        for key in CONTESTANT_ORGANISER_FIELDS:
+            data.pop(key, None)
+        # The tracker display names the device too: its entry stays (that the flight uses a tracker), without the id
+        for device in data.get("tracker_id_display") or []:
+            if instance.tracker_device_id and device.get("tracker") == instance.tracker_device_id:
+                device["tracker"] = ""
+        if not hides_secrets(instance.navigation_task):
+            return
+        hidden = contestant_hidden_names(instance)
+        if "gate_times" in data:
+            data["gate_times"] = public_gate_times(data["gate_times"], hidden)
+        if "declaration_payload" in data:
+            data["declaration_payload"] = public_declaration_payload(data["declaration_payload"], hidden)
 
     def _limit_tracker_contact(self, data, instance) -> None:
         """The tracker entries of the crew members are their e-mail addresses: only for the contest's managers and the person."""
@@ -2388,7 +2473,6 @@ class ContestantSerialiser(serializers.ModelSerializer):
         required=False,
     )
     declaration_payload = ReadWriteSerializerMethodField(required=False)
-    scorecard_rules = serializers.JSONField(help_text="Dictionary with all rules", read_only=True)
     tracker_id_display = serializers.JSONField(help_text="", read_only=True)
     default_map_url = SerializerMethodField("get_default_map_url", read_only=True)
     has_crossed_starting_line = serializers.BooleanField(read_only=True)
@@ -2671,7 +2755,7 @@ class ContestantNestedTeamSerialiser(ContestantSerialiser):
     class Meta:
         model = Contestant
         list_serializer_class = FilteredContestantNestedTeamSerialiser
-        exclude = ("predefined_gate_times",)
+        fields = CONTESTANT_FIELDS
 
     def to_representation(self, instance):
         # The team field limits the crew's contact details by the contest of this flight
@@ -2743,6 +2827,18 @@ class ContestantNestedTeamSerialiserWithContestantTrack(ContestantNestedTeamSeri
         help_text="The flight has started, or has a track, a score or a gate passing: the scheduler never moves or deletes "
         "it and the scheduling timeline does not offer to remove it."
     )
+
+    class Meta(ContestantNestedTeamSerialiser.Meta):
+        fields = CONTESTANT_FIELDS + ("contestanttrack", "compiled_effective_route_payload", "has_flown")
+
+    def _limit_to_public(self, data, instance) -> None:
+        super()._limit_to_public(data, instance)
+        if "compiled_effective_route_payload" in data:
+            data["compiled_effective_route_payload"] = public_compiled_payload(
+                data["compiled_effective_route_payload"], contestant_hidden_names(instance), instance.navigation_task
+            )
+        if data.get("contestanttrack"):
+            data["contestanttrack"] = public_track_fields(data["contestanttrack"], instance.navigation_task)
 
     def get_has_flown(self, obj) -> bool:
         # Worked out once for the whole task (a few queries however many flights it has), then looked up per flight.
@@ -2911,6 +3007,9 @@ class FutureContestantNestedTeamSerialiser(ContestantNestedTeamSerialiser):
     latest_emaillink = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
 
+    class Meta(ContestantNestedTeamSerialiser.Meta):
+        fields = CONTESTANT_FIELDS + ("latest_emaillink", "can_cancel")
+
     def get_can_cancel(self, obj: Contestant) -> bool:
         return _crew_may_cancel(self.context.get("request"), obj)
 
@@ -3034,7 +3133,10 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
         from display.flight_order_and_maps.effective_route_rendering import get_task_catalogue_targets
 
         contestant = self.context.get("contestant")
-        return get_task_catalogue_targets(obj, contestant=contestant)
+        targets = get_task_catalogue_targets(obj, contestant=contestant)
+        if is_organiser_view(self.context):
+            return targets
+        return public_catalogue_targets(targets, task_hidden_names(obj), obj)
 
     @staticmethod
     def setup_eager_loading(queryset):

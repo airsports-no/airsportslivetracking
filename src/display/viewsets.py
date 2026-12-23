@@ -1,4 +1,5 @@
 import base64
+import copy
 import csv
 import copy
 import datetime
@@ -183,7 +184,13 @@ from display.serialisers import (
     TrackAnnotationSerialiser,
 )
 from display.services.flight_order_status import flight_order_status
-from display.services.gate_results import gate_results_for
+from display.services.gate_results import HIDDEN_GATES, gate_results_for
+from display.services.hidden_route_data import (
+    ORGANISER_VIEW,
+    contestant_hidden_names,
+    organiser_view_requested,
+    public_compiled_payload,
+)
 from display.services.map_access import can_view_task_map, map_path_for
 from display.services.people_search import user_identities
 from display.services.access_resolver import resolve_contest_access
@@ -2577,6 +2584,8 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         except Http404:
             # This has to be handled where we retrieve the context
             pass
+        # Hidden gates and tracker device ids only in the organiser's own view (display.services.hidden_route_data)
+        context[ORGANISER_VIEW] = organiser_view_requested(self.request, context.get("contest"))
         return context
 
     def get_queryset(self):
@@ -3283,7 +3292,10 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         contestant.save()
         ContestantTaskCompiler(contestant).compile(force=True)
 
-        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(contestant, context={"request": request})
+        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(
+            contestant,
+            context={"request": request, ORGANISER_VIEW: organiser_view_requested(request, navigation_task.contest)},
+        )
         return Response(response_serialiser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
@@ -3666,14 +3678,16 @@ class ContestantTeamIdViewSet(NavigationTaskInContestMixin, ModelViewSet):
         navigation_task = self.url_navigation_task()
         if navigation_task is not None:
             context.update({"navigation_task": navigation_task})
+        context[ORGANISER_VIEW] = organiser_view_requested(self.request, getattr(navigation_task, "contest", None))
         return context
 
 
 # The shape of the score data the map is served: part of its cache keys (the versioned URL and the ETag), so that
-# changing it (2: gate_results; 3: administrative penalties no longer say who applied them) is not hidden behind a
-# finished flight's copy cached before, which the browser and the CDN keep for a year. Raise it whenever the score
-# data gains or changes fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 3
+# changing it (2: gate_results; 3: administrative penalties no longer say who applied them; 4: no hidden gates in the
+# compiled route or the track's last gate, no private observation photos) is not hidden behind a finished flight's copy
+# cached before, which the browser and the CDN keep for a year. Raise it whenever the score data gains or changes
+# fields; the map's api.ts has the same number.
+SCORE_DATA_FORMAT = 4
 
 
 def score_data_version(contestant) -> str:
@@ -3804,12 +3818,39 @@ def generate_score_data(contestant_pk):
     data["gate_results"] = gate_results_for(contestant)
     if hasattr(contestant, "contestanttaskconfiguration") and contestant.contestanttaskconfiguration.is_valid:
         payload = contestant.contestanttaskconfiguration.compiled_effective_route_payload or {}
-        data["compiled_effective_route_payload"] = payload
     else:
         compiled = _compile_keeping_declaration(contestant)
-        data["compiled_effective_route_payload"] = compiled.compiled_effective_route_payload or {}
+        payload = compiled.compiled_effective_route_payload or {}
+    # Public and shared through the CDN: the same for everybody, without hidden gates (display.services.hidden_route_data)
+    data["compiled_effective_route_payload"] = public_compiled_payload(
+        payload, contestant_hidden_names(contestant), contestant.navigation_task
+    )
 
     return data
+
+
+def _visible_waypoints(waypoints: list, hidden: set) -> list:
+    """
+    The route's waypoints without the hidden ones, a visible waypoint after a hidden one with the distance and bearing
+    from the visible one before it (the leg from the hidden gate would place it). Copies: the waypoints may be cached.
+    """
+    from display.utilities.coordinate_utilities import calculate_bearing, calculate_distance_lat_lon
+
+    visible = []
+    previous_hidden = False
+    for waypoint in waypoints:
+        if waypoint.name in hidden or waypoint.type in HIDDEN_GATES:
+            previous_hidden = True
+            continue
+        waypoint = copy.copy(waypoint)
+        if visible and previous_hidden:
+            before = visible[-1]
+            start, end = (before.latitude, before.longitude), (waypoint.latitude, waypoint.longitude)
+            before.distance_next = waypoint.distance_previous = calculate_distance_lat_lon(start, end)
+            before.bearing_next = waypoint.bearing_from_previous = calculate_bearing(start, end)
+        visible.append(waypoint)
+        previous_hidden = False
+    return visible
 
 
 MAX_GPX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -3995,6 +4036,15 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         navigation_task = self.url_navigation_task()
         if navigation_task is not None:
             context.update({"navigation_task": navigation_task})
+        # Hidden gates and tracker device ids only in the organiser's own view (display.services.hidden_route_data).
+        # On the top-level contestant route there is no task in the URL: the contest is the contestant's own.
+        contest = getattr(navigation_task, "contest", None)
+        if contest is None and self.kwargs.get("pk"):
+            contestant = (
+                Contestant.objects.select_related("navigation_task__contest").filter(pk=self.kwargs["pk"]).first()
+            )
+            contest = contestant.navigation_task.contest if contestant is not None else None
+        context[ORGANISER_VIEW] = organiser_view_requested(self.request, contest)
         return context
 
     def create(self, request, *args, **kwargs):
@@ -4486,6 +4536,9 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             declaration_payload = contestant.contestanttaskconfiguration.declaration_payload or {}
         refreshed = ContestantTaskCompiler(contestant).compile(declaration_payload=declaration_payload, force=False)
         payload = refreshed.compiled_effective_route_payload or {}
+        if payload and not contestant.navigation_task.user_has_change_permissions(request.user):
+            # Organiser-facing: anybody else (a public task) gets nothing of the hidden gates or the private photos
+            payload = public_compiled_payload(payload, contestant_hidden_names(contestant), contestant.navigation_task)
         if payload:
             return Response(
                 {
@@ -4980,6 +5033,12 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             contestant=contestant,
             include_contestant_declarations=True,
         )
+        # Everything for those who may change the contest; for anybody else (a public task) nothing of the gates the
+        # task keeps hidden (display.services.hidden_route_data)
+        organiser = contestant.navigation_task.user_has_change_permissions(request.user)
+        hidden = set() if organiser else contestant_hidden_names(contestant)
+        if hidden:
+            rendered_waypoints = _visible_waypoints(rendered_waypoints, hidden)
         distances = {waypoint.name: waypoint.distance_previous / 1852 for waypoint in rendered_waypoints}
         log: dict[str, list] = {}
         task_type = stored_task_type(contestant.navigation_task)
@@ -4995,9 +5054,10 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                     "score_type": item.score_type,
                 }
             )
-        actual_times = {item.gate: item.time for item in contestant.actualgatetime_set.all()}
+        actual_times = {item.gate: item.time for item in contestant.actualgatetime_set.all() if item.gate not in hidden}
         scoring = scoring_parameters(contestant.navigation_task)
-        planned_times = contestant.gate_times
+        planned_times = {gate: value for gate, value in contestant.gate_times.items() if gate not in hidden}
+        log = {gate: entries for gate, entries in log.items() if gate not in hidden}
         can_apply_quarantine_penalty = "change_contest" in get_user_perms(
             request.user, contestant.navigation_task.contest
         )

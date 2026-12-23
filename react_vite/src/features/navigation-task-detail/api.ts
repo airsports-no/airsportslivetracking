@@ -695,7 +695,8 @@ export async function fetchContestantDetail(
   navigationTaskId: number,
   contestantId: number
 ): Promise<ContestantEditDetail> {
-  const url = reverse('contestants-detail', contestId, navigationTaskId, contestantId);
+  // The organiser's view: the edit form shows the tracker device id, which the public view leaves out
+  const url = `${reverse('contestants-detail', contestId, navigationTaskId, contestantId)}?organiser_view=true`;
   const response = await fetch(url, { headers: { Accept: 'application/json' } });
   if (!response.ok) {
     const errorMessages = await getErrorMessages(response);

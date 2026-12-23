@@ -24,8 +24,22 @@ export interface NavigationTaskFilters {
   finishTimeLte?: string;
 }
 
-export async function fetchNavigationTask(contestId: number, navigationTaskId: number, filters?: Omit<NavigationTaskFilters, 'pks'>): Promise<NavigationTask> {
+/**
+ * The organiser's own view of a task: with the gates the task keeps hidden and the tracker device ids. The server gives
+ * it only to those who may change the contest (anybody else gets the public view, the same for everybody, which the
+ * live map uses); pages for organisers ask for it.
+ */
+export const ORGANISER_VIEW_PARAMETER = 'organiser_view';
+
+export interface NavigationTaskRequestOptions extends Omit<NavigationTaskFilters, 'pks'> {
+  organiserView?: boolean;
+}
+
+export async function fetchNavigationTask(contestId: number, navigationTaskId: number, filters?: NavigationTaskRequestOptions): Promise<NavigationTask> {
   const url = new URL(reverse('navigationtasks-detail', contestId, navigationTaskId), window.location.origin);
+  if (filters?.organiserView) {
+    url.searchParams.set(ORGANISER_VIEW_PARAMETER, 'true');
+  }
   if (filters?.startTimeGte) {
     url.searchParams.set('start_time__gte', filters.startTimeGte);
   }
@@ -82,7 +96,7 @@ export async function fetchContestantPaginatedTrack(contestId: number, navigatio
  * The shape of the score data, part of its versioned URL like the server's SCORE_DATA_FORMAT (display/viewsets.py) that
  * it must equal: a finished flight's copy cached for a year before a field was added is then not asked for again.
  */
-const SCORE_DATA_FORMAT = 3;
+export const SCORE_DATA_FORMAT = 4;
 
 export async function fetchContestantScoreData(contestId: number, navigationTaskId: number, contestantId: number, trackVersion?: number, scoreVersion?: number, displaySecrets?: boolean): Promise<ContestantScoreData> {
   // When the caller already knows the contestant's current track/score version (it's part of

@@ -1,0 +1,347 @@
+"""
+Hidden route data (secret and unknown-leg gates of a task that keeps them hidden) stays on the server: the public
+payloads leave it out for everybody alike, organisers included (they are cached by the CDN), and organisers get it from
+the same endpoints with ?organiser_view=true. Tracker device ids are only in the organiser's view.
+"""
+
+import datetime
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase
+from guardian.shortcuts import assign_perm
+from rest_framework.test import APIClient
+
+import websocket_channels
+from display.default_scorecards.create_scorecards import create_scorecards
+from display.models import (
+    Aeroplane,
+    Contest,
+    Contestant,
+    ContestTeam,
+    Crew,
+    EditableRoute,
+    NavigationTask,
+    Person,
+    Scorecard,
+    Team,
+)
+from display.serialisers import CONTESTANT_FIELDS, ContestantSerialiser
+from display.services.hidden_route_data import (
+    organiser_view_requested,
+    public_catalogue_targets,
+    public_compiled_payload,
+    public_track_fields,
+    public_waypoints,
+)
+from utilities.mock_utilities import TraccarMock
+from websocket_channels import serialize_contestant
+
+START = datetime.datetime(2026, 8, 1, 9, 0, tzinfo=datetime.timezone.utc)
+DEVICE_ID = "device-id-not-for-the-public"
+# The secret gates of display/tests/NM.csv
+SECRETS = ("SC 1/1", "SC 2/1", "SC 3/1")
+
+
+def task(display_secrets=False):
+    return SimpleNamespace(display_secrets=display_secrets)
+
+
+class PublicProjectionTest(SimpleTestCase):
+    def test_a_visible_waypoint_next_to_a_hidden_one_gets_the_leg_to_its_visible_neighbour(self):
+        waypoints = [
+            {
+                "name": "SP",
+                "type": "sp",
+                "latitude": 60.0,
+                "longitude": 11.0,
+                "distance_next": 1.0,
+                "bearing_next": 1.0,
+            },
+            {"name": "SC1", "type": "secret", "latitude": 60.01, "longitude": 11.0},
+            {"name": "TP1", "type": "tp", "latitude": 60.02, "longitude": 11.0, "distance_previous": 1.0},
+        ]
+        visible = public_waypoints(waypoints, {"SC1"})
+        self.assertEqual([item["name"] for item in visible], ["SP", "TP1"])
+        self.assertAlmostEqual(visible[0]["distance_next"], visible[1]["distance_previous"])
+        self.assertGreater(visible[0]["distance_next"], 2000)
+        self.assertAlmostEqual(visible[0]["bearing_next"], 0, places=3)
+        self.assertEqual(waypoints[0]["distance_next"], 1.0, "the input is not changed")
+
+    def test_the_compiled_route_loses_hidden_gates_wherever_they_are(self):
+        payload = {
+            "waypoint_names": ["SP", "SC1", "FP"],
+            "effective_waypoints": [
+                {"name": "SP", "type": "sp"},
+                {"name": "X", "type": "ul"},
+                {"name": "FP", "type": "fp"},
+            ],
+            "actual_route": {
+                "waypoints": [{"name": "SP", "type": "sp", "coordinates": [1, 2]}, {"name": "SC1", "type": "secret"}],
+                "unknown_leg_connectors": [{"from": "TP1", "to": "TP2"}],
+            },
+            "segments": [{"actual_coordinates_by_name": {"SP": [1, 2], "SC1": [3, 4]}}],
+            "known_time_gate_predictions": {"SC1": "12:00", "FP": "12:30"},
+            "hidden_gate_names": ["SC1"],
+            "unknown_legs_hidden_gates": [{"name": "SC1"}],
+            "compiled_auxiliary_paths": {"x": []},
+        }
+        with patch("display.services.photo_management.get_public_photo_names", return_value=set()):
+            public = public_compiled_payload(payload, {"SC1"}, task())
+        text = json.dumps(public)
+        self.assertNotIn("SC1", text)
+        self.assertNotIn('"X"', text)
+        for key in ("hidden_gate_names", "unknown_legs_hidden_gates", "compiled_auxiliary_paths"):
+            self.assertNotIn(key, public)
+        self.assertNotIn("unknown_leg_connectors", public["actual_route"])
+        self.assertEqual(public["waypoint_names"], ["SP", "FP"])
+        self.assertEqual(public["known_time_gate_predictions"], {"FP": "12:30"})
+        self.assertIn("SC1", json.dumps(payload), "the input is not changed")
+
+    def test_everything_stays_when_the_task_shows_secrets_except_private_photos(self):
+        payload = {
+            "waypoint_names": ["SP", "SC1"],
+            "hidden_gate_names": ["SC1"],
+            "observation_photos": [{"name": "Photo A"}, {"name": "Photo B"}],
+        }
+        with patch("display.services.photo_management.get_public_photo_names", return_value={"Photo A"}):
+            public = public_compiled_payload(payload, set(), task(display_secrets=True))
+        self.assertEqual(public["waypoint_names"], ["SP", "SC1"])
+        self.assertEqual(public["hidden_gate_names"], ["SC1"])
+        self.assertEqual(public["observation_photos"], [{"name": "Photo A"}])
+
+    def test_catalogue_targets_that_only_draw_hidden_things_are_left_out(self):
+        targets = [
+            {"name": "TP1", "kind": "catalogue_turnpoint", "segment_name": "segment_1", "is_unknown_leg_trigger": True},
+            {"name": "SC1", "kind": "catalogue_turnpoint", "segment_name": "segment_1"},
+            {"name": "D1", "kind": "catalogue_turnpoint", "trigger_point_id": "TP1"},
+            {"name": "H1", "kind": "hidden_gate"},
+            {"name": "TP1", "kind": "unknown_leg_trigger"},
+            {"name": "TP1→TP2", "kind": "unknown_leg_connector_end"},
+        ]
+        public = public_catalogue_targets(targets, {"SC1"}, task())
+        self.assertEqual(
+            [(t["name"], t["kind"]) for t in public], [("TP1", "catalogue_turnpoint"), ("D1", "catalogue_turnpoint")]
+        )
+        self.assertEqual(public_catalogue_targets(targets, set(), task(display_secrets=True)), targets)
+
+    def test_the_last_gate_is_never_given_while_secrets_are_hidden(self):
+        track = {"last_gate": "TP1", "last_gate_time_offset": 3, "current_leg": "TP1", "score": 10}
+        self.assertEqual(
+            public_track_fields(track, task()),
+            {"last_gate": None, "last_gate_time_offset": None, "current_leg": None, "score": 10},
+        )
+        self.assertEqual(public_track_fields(track, task(display_secrets=True)), track)
+
+    def test_the_organiser_view_needs_both_the_parameter_and_the_permission(self):
+        contest = object()
+
+        def request(method="GET", parameter=True, may_change=True):
+            user = SimpleNamespace(is_authenticated=True, is_superuser=False, has_perm=lambda *args: may_change)
+            return SimpleNamespace(
+                method=method, user=user, query_params={"organiser_view": "true"} if parameter else {}
+            )
+
+        self.assertTrue(organiser_view_requested(request(), contest))
+        self.assertFalse(organiser_view_requested(request(parameter=False), contest))
+        self.assertFalse(organiser_view_requested(request(may_change=False), contest))
+        self.assertTrue(organiser_view_requested(request(method="PUT", parameter=False), contest))
+        self.assertFalse(organiser_view_requested(request(method="PUT", parameter=False, may_change=False), contest))
+        anonymous = SimpleNamespace(method="GET", user=SimpleNamespace(is_authenticated=False), query_params={})
+        self.assertFalse(organiser_view_requested(anonymous, contest))
+
+
+class HiddenRouteDataEndpointsTest(TestCase):
+    @patch("display.models.contestant.get_traccar_instance", return_value=TraccarMock)
+    @patch("display.signals.get_traccar_instance", return_value=TraccarMock)
+    def setUp(self, *_args):
+        websocket_channels._hidden_gate_names_cache.clear()
+        create_scorecards()
+        User = get_user_model()
+        self.manager = User.objects.create(email="manager-hidden@example.com")
+        self.stranger = User.objects.create(email="stranger-hidden@example.com")
+        scorecard = Scorecard.get_originals().get(shortcut_name="FAI Precision")
+        with open("display/tests/NM.csv", "r") as file:
+            editable_route, _ = EditableRoute.create_from_csv("Hidden gates route", file.readlines()[1:])
+            route = editable_route.create_precision_route(True, scorecard)
+        self.contest = Contest.objects.create(
+            name="Hidden gates contest",
+            time_zone="Europe/Oslo",
+            start_time=START,
+            finish_time=START + datetime.timedelta(hours=8),
+            location="60.0,11.0",
+            is_public=True,
+            created_by=self.manager,
+        )
+        assign_perm("view_contest", self.manager, self.contest)
+        assign_perm("change_contest", self.manager, self.contest)
+        self.task = NavigationTask.create(
+            name="Hidden gates task",
+            contest=self.contest,
+            route=route,
+            original_scorecard=scorecard,
+            start_time=START.isoformat(),
+            finish_time=(START + datetime.timedelta(hours=8)).isoformat(),
+            is_public=True,
+            display_secrets=False,
+        )
+        pilot = Person.objects.create(first_name="Pia", last_name="Pilot", email="pilot-hidden@example.com")
+        team = Team.objects.create(
+            crew=Crew.objects.create(member1=pilot), aeroplane=Aeroplane.objects.create(registration="LN-HID")
+        )
+        ContestTeam.objects.create(contest=self.contest, team=team, air_speed=70)
+        self.contestant = Contestant.objects.create(
+            navigation_task=self.task,
+            team=team,
+            contestant_number=1,
+            takeoff_time=START + datetime.timedelta(minutes=30),
+            tracker_start_time=START + datetime.timedelta(minutes=10),
+            finished_by_time=START + datetime.timedelta(hours=3),
+            air_speed=70,
+            minutes_to_starting_point=5,
+            wind_speed=0,
+            wind_direction=0,
+            tracking_device="device",
+            tracker_device_id=DEVICE_ID,
+        )
+        self.contestant.contestanttrack.update_last_gate(SECRETS[0], 2)
+        self.assertTrue(set(SECRETS) <= set(self.contestant.gate_times), "the fixture has secret gates with times")
+        self.task_url = f"/api/v1/contests/{self.contest.pk}/navigationtasks/{self.task.pk}/"
+        self.contestant_url = f"{self.task_url}contestants/{self.contestant.pk}/"
+
+    def get(self, url, user=None, **parameters):
+        client = APIClient()
+        if user is not None:
+            client.force_authenticate(user)
+        response = client.get(url, parameters)
+        self.assertEqual(200, response.status_code, response.content)
+        return response
+
+    def show_secrets(self):
+        NavigationTask.objects.filter(pk=self.task.pk).update(display_secrets=True)
+        websocket_channels._hidden_gate_names_cache.clear()
+
+    @staticmethod
+    def route_parts(payload):
+        """What of the task detail depends on the hidden gates (the rest, such as the viewer's own permissions or crew
+        contact details for managers, is not about them)."""
+        contestant = payload["contestant_set"][0]
+        return {
+            "route": payload["route"],
+            "task_catalogue_targets": payload["task_catalogue_targets"],
+            "gate_times": contestant["gate_times"],
+            "compiled_effective_route_payload": contestant["compiled_effective_route_payload"],
+            "contestanttrack": contestant["contestanttrack"],
+            "declaration_payload": contestant["declaration_payload"],
+            "keys": sorted(contestant),
+        }
+
+    def assertNoSecrets(self, text):
+        for name in SECRETS:
+            self.assertNotIn(name, text)
+        self.assertNotIn(DEVICE_ID, text)
+
+    def test_the_task_detail_is_the_same_for_everybody_and_has_no_hidden_gates(self):
+        responses = [
+            self.get(self.task_url),
+            self.get(self.task_url, self.stranger),
+            self.get(self.task_url, self.manager),
+        ]
+        parts = [self.route_parts(response.json()) for response in responses]
+        self.assertEqual(parts[0], parts[1])
+        self.assertEqual(parts[0], parts[2])
+        for response in responses:
+            self.assertNoSecrets(response.content.decode())
+        waypoints = parts[0]["route"]["waypoints"]
+        self.assertNotIn("secret", {waypoint["type"] for waypoint in waypoints})
+        self.assertEqual(len(waypoints), parts[0]["route"]["number_of_wayoints"])
+        self.assertIsNone(parts[0]["contestanttrack"]["last_gate"])
+        self.assertNotIn("tracker_device_id", parts[0]["keys"])
+
+    def test_once_the_task_shows_secrets_everybody_gets_them(self):
+        self.show_secrets()
+        for user in (None, self.stranger, self.manager):
+            payload = self.get(self.task_url, user).json()
+            names = {waypoint["name"] for waypoint in payload["route"]["waypoints"]}
+            self.assertTrue(set(SECRETS) <= names)
+            self.assertTrue(set(SECRETS) <= set(payload["contestant_set"][0]["gate_times"]))
+            self.assertEqual(SECRETS[0], payload["contestant_set"][0]["contestanttrack"]["last_gate"])
+            self.assertNotIn(DEVICE_ID, json.dumps(payload), "device ids only in the organiser's view")
+
+    def test_the_organiser_view_has_everything(self):
+        payload = self.get(self.task_url, self.manager, organiser_view="true").json()
+        names = {waypoint["name"] for waypoint in payload["route"]["waypoints"]}
+        self.assertTrue(set(SECRETS) <= names)
+        contestant = payload["contestant_set"][0]
+        self.assertTrue(set(SECRETS) <= set(contestant["gate_times"]))
+        self.assertEqual(DEVICE_ID, contestant["tracker_device_id"])
+        self.assertEqual(SECRETS[0], contestant["contestanttrack"]["last_gate"])
+
+        detail = self.get(self.contestant_url, self.manager, organiser_view="true").json()
+        self.assertEqual(DEVICE_ID, detail["tracker_device_id"])
+        self.assertTrue(set(SECRETS) <= set(detail["gate_times"]))
+
+    def test_asking_for_the_organiser_view_without_the_permission_gives_the_public_one(self):
+        for user in (None, self.stranger):
+            self.assertNoSecrets(self.get(self.task_url, user, organiser_view="true").content.decode())
+            self.assertNoSecrets(self.get(self.contestant_url, user, organiser_view="true").content.decode())
+
+    def test_the_contestant_detail_has_no_hidden_gates(self):
+        for user in (None, self.stranger, self.manager):
+            self.assertNoSecrets(self.get(self.contestant_url, user).content.decode())
+
+    def test_the_score_data_has_no_hidden_gates(self):
+        response = self.get(f"{self.contestant_url}score_data/")
+        self.assertNoSecrets(response.content.decode())
+        self.assertIsNone(response.json()["contestant_track"]["last_gate"])
+        self.show_secrets()
+        self.assertIn(SECRETS[0], self.get(f"{self.contestant_url}score_data/").content.decode())
+
+    def test_the_score_data_url_carries_format_4(self):
+        from display.viewsets import score_data_version
+
+        self.assertTrue(score_data_version(self.contestant).endswith("-f4s0"))
+
+    def test_the_gate_times_page_is_complete_only_for_the_organisers(self):
+        url = f"{self.contestant_url}gate_times/"
+        for user in (None, self.stranger):
+            data = self.get(url, user).json()
+            self.assertNoSecrets(json.dumps(data))
+            self.assertEqual(set(data["rendered_waypoints"]), set(data["distances"]))
+        data = self.get(url, self.manager).json()
+        self.assertTrue(set(SECRETS) <= set(data["rendered_waypoints"]))
+        self.assertTrue(set(SECRETS) <= set(data["planned_times"]))
+
+    def test_the_websocket_contestant_message_has_no_hidden_gate_times_or_device_id(self):
+        message = serialize_contestant(Contestant.objects.get(pk=self.contestant.pk))
+        self.assertNotIn("tracker_device_id", message)
+        self.assertNoSecrets(json.dumps(message, cls=websocket_channels.DateTimeEncoder))
+        self.assertIn("SP", message["gate_times"])
+        self.show_secrets()
+        message = serialize_contestant(Contestant.objects.get(pk=self.contestant.pk))
+        self.assertTrue(set(SECRETS) <= set(message["gate_times"]))
+        self.assertNotIn("tracker_device_id", message)
+
+    def test_the_websocket_track_state_does_not_name_the_last_gate(self):
+        block = websocket_channels.generate_contestant_data_block(
+            self.contestant,
+            contestant_track_data=websocket_channels.serialize_contestant_track(self.contestant.contestanttrack),
+        )
+        self.assertIsNone(block["contestant_track"]["last_gate"])
+
+    def test_the_public_contestant_has_exactly_the_allowed_fields(self):
+        expected = set(CONTESTANT_FIELDS) - {"tracker_device_id"}
+        request = SimpleNamespace(user=SimpleNamespace(is_authenticated=False, is_superuser=False, email=None))
+        data = ContestantSerialiser(self.contestant, context={"request": request}).data
+        self.assertEqual(set(data), expected)
+        organiser = ContestantSerialiser(self.contestant, context={"request": request, "organiser_view": True}).data
+        self.assertEqual(set(organiser), set(CONTESTANT_FIELDS))
+        for left_out in (
+            "predefined_gate_times",
+            "annotation_index",
+            "has_been_tracked_by_simulator",
+            "self_registered",
+        ):
+            self.assertNotIn(left_out, organiser)

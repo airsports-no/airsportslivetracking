@@ -168,8 +168,16 @@ class TestUnknownLegPhotos(TestCase):
         self.assertIn("SP", public)
 
         request = SimpleNamespace(user=self.manager)
-        organiser = {item["name"] for item in RouteSerialiser(self.route, context={"request": request}).data["photo_set"]}
-        self.assertTrue(hidden <= organiser, "the organisers see everything")
+        # The ordinary payload is the same for everybody, the organisers too: it may be cached by the CDN
+        default = {item["name"] for item in RouteSerialiser(self.route, context={"request": request}).data["photo_set"]}
+        self.assertEqual(default, public)
+        organiser = {
+            item["name"]
+            for item in RouteSerialiser(self.route, context={"request": request, "organiser_view": True}).data[
+                "photo_set"
+            ]
+        }
+        self.assertTrue(hidden <= organiser, "the organisers' own view has everything")
 
     def test_the_photos_api_gives_others_only_the_public_photos(self, _generate_image):
         hidden = self._photos_others_may_not_see()

@@ -329,8 +329,8 @@ class TestKnownCircuitContestantApi(TestCase):
         self.assertEqual(payload.get("hidden_gate_names"), ["HG1"])
         self.assertEqual(payload.get("observation_judging_mode"), "external_manual")
         self.assertEqual(payload.get("manual_adjudication_categories"), ["observation", "map"])
-        self.assertEqual(payload.get("observation_photos", [])[0]["name"], "Photo 1")
-        self.assertEqual(payload.get("observation_photos", [])[0]["evidence_category"], "observation")
+        # Public payloads leave the observation photos' positions (the answer) out; the compiled evidence has them
+        self.assertEqual(payload.get("observation_photos"), [])
 
         photos_url = reverse("navigationtasks-photos", kwargs={"contest_pk": contest.pk, "pk": navigation_task.pk})
         photos_response = client.get(f"{photos_url}?contestant={contestant.pk}")
@@ -347,8 +347,8 @@ class TestKnownCircuitContestantApi(TestCase):
         self.assertEqual(score_payload.get("hidden_gate_names"), ["HG1"])
         self.assertEqual(score_payload.get("observation_judging_mode"), "external_manual")
         self.assertEqual(score_payload.get("manual_adjudication_categories"), ["observation", "map"])
-        self.assertEqual(score_payload.get("observation_photos", [])[0]["name"], "Photo 1")
-        self.assertEqual(score_payload.get("observation_photos", [])[0]["evidence_category"], "observation")
+        # Public payloads leave the observation photos' positions (the answer) out; the compiled evidence has them
+        self.assertEqual(score_payload.get("observation_photos"), [])
 
         evidence_url = reverse("contestants-compiled-evidence", kwargs={"contest_pk": contest.pk, "navigationtask_pk": navigation_task.pk, "pk": contestant.pk})
         evidence_response = client.get(evidence_url)
@@ -446,8 +446,8 @@ class TestUnknownLegsContestantApi(TestCase):
         self.assertEqual(payload.get("unknown_leg_names"), ["UL1"])
         self.assertEqual(payload.get("observation_judging_mode"), "external_manual")
         self.assertEqual(payload.get("manual_adjudication_categories"), ["observation", "map"])
-        self.assertEqual(payload.get("observation_photos", [])[0]["name"], "Photo 1")
-        self.assertEqual(payload.get("observation_photos", [])[0]["evidence_category"], "observation")
+        # Public payloads leave the observation photos' positions (the answer) out; the compiled evidence has them
+        self.assertEqual(payload.get("observation_photos"), [])
 
         photos_url = reverse("navigationtasks-photos", kwargs={"contest_pk": contest.pk, "pk": navigation_task.pk})
         photos_response = client.get(f"{photos_url}?contestant={contestant.pk}")
@@ -464,8 +464,8 @@ class TestUnknownLegsContestantApi(TestCase):
         self.assertEqual(score_payload.get("unknown_leg_names"), ["UL1"])
         self.assertEqual(score_payload.get("observation_judging_mode"), "external_manual")
         self.assertEqual(score_payload.get("manual_adjudication_categories"), ["observation", "map"])
-        self.assertEqual(score_payload.get("observation_photos", [])[0]["name"], "Photo 1")
-        self.assertEqual(score_payload.get("observation_photos", [])[0]["evidence_category"], "observation")
+        # Public payloads leave the observation photos' positions (the answer) out; the compiled evidence has them
+        self.assertEqual(score_payload.get("observation_photos"), [])
 
         evidence_url = reverse("contestants-compiled-evidence", kwargs={"contest_pk": contest.pk, "navigationtask_pk": navigation_task.pk, "pk": contestant.pk})
         evidence_response = client.get(evidence_url)

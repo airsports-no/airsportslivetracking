@@ -201,12 +201,15 @@ def serialize_team(t: "Team") -> dict:
 
 
 def serialize_contestant(c: "Contestant") -> dict:
+    """
+    The contestant as the live map's websocket group gets it, everybody alike: no tracker device id, and no times of
+    the gates the task keeps hidden (see hidden_gate_names).
+    """
     return {
         "id": c.id,
         "contest_id": c.navigation_task.contest_id,
         "name": str(c),
         "contestant_number": c.contestant_number,
-        "tracker_device_id": c.tracker_device_id,
         "team": serialize_team(c.team),
         "track_version": c.track_version,
         "score_version": c.score_version,
@@ -214,7 +217,7 @@ def serialize_contestant(c: "Contestant") -> dict:
         "takeoff_time": c.takeoff_time,
         "finished_by_time": c.finished_by_time,
         "adaptive_start": c.adaptive_start,
-        "gate_times": c.gate_times,
+        "gate_times": _without_hidden_gates(c.gate_times, c),
         "has_crossed_starting_line": c.has_crossed_starting_line,
         "is_test_flight": c.is_test_flight,
     }
@@ -260,6 +263,13 @@ def hidden_gate_names(contestant: "Contestant") -> set:
     return names
 
 
+def _without_hidden_gates(gate_times: Optional[dict], contestant: "Contestant") -> Optional[dict]:
+    hidden = hidden_gate_names(contestant)
+    if not hidden or not isinstance(gate_times, dict):
+        return gate_times
+    return {gate: value for gate, value in gate_times.items() if gate not in hidden}
+
+
 def generate_contestant_data_block(
     contestant: "Contestant",
     positions: List = None,
@@ -297,7 +307,9 @@ def generate_contestant_data_block(
     if danger_level is not None:
         data["danger_level"] = danger_level
     if contestant_track_data is not None:
-        data["contestant_track"] = contestant_track_data
+        from display.services.hidden_route_data import public_track_fields
+
+        data["contestant_track"] = public_track_fields(contestant_track_data, contestant.navigation_task)
     if latest_time:
         data["progress"] = contestant.calculate_progress(latest_time)
     hidden = hidden_gate_names(contestant)
