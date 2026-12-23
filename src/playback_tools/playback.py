@@ -1,5 +1,6 @@
 import datetime
 import time
+import uuid
 from urllib.parse import urlencode
 
 import logging
@@ -24,7 +25,7 @@ from display.models import Contest, Contestant, ContestantUploadedTrack
 import os
 
 from display.utilities.tracking_definitions import TrackingService
-from redis_queue import RedisQueue, RedisEmpty
+from redis_queue import RedisQueue
 
 TRACCAR_HOST = os.environ.get("TRACCAR_HOST", "traccar")
 server = f"{TRACCAR_HOST}:5055"
@@ -105,6 +106,21 @@ def load_data_traccar(tracks, offset=30, leadtime=0, round_sleep=0.2, contestant
             break
 
 
+# Long enough for any recalculation. The TTL only matters when the run's own cleanup never runs (the worker is killed):
+# the positions are still in the database or Traccar, so the recalculation can be run again.
+RECALCULATION_QUEUE_TTL_SECONDS = 24 * 3600
+
+
+def recalculation_queue(contestant_pk: int) -> tuple[str, RedisQueue]:
+    """
+    A position queue of its own for one recalculation run (or GPX import) of a contestant, and its name for
+    ContestantProcessor(queue_name_override=...). Its own, so that a run that fails and clears its queue never clears
+    the queue of another run of the same contestant.
+    """
+    queue_name = f"override_{contestant_pk}_{uuid.uuid4().hex}"
+    return queue_name, RedisQueue(queue_name, ttl_seconds=RECALCULATION_QUEUE_TTL_SECONDS)
+
+
 def recalculate_live_contestant(contestant: "Contestant"):
     try:
         contestant.contestantuploadedtrack.delete()
@@ -121,25 +137,20 @@ def recalculate_live_contestant(contestant: "Contestant"):
     elif contestant.tracking_service == TrackingService.FLY_MASTER:
         track = contestant.get_flymaster_track()
     if len(track):
-        queue_name = f"override_{contestant.pk}"
-        q = RedisQueue(queue_name)
-        while not q.empty():
-            try:
-                q.pop()
-            except RedisEmpty:
-                break
-        for i in track:
-            q.append(i)
-        q.append(None)
-        logger.debug(f"Loaded {len(track)} positions")
-        cancel_termination_request(contestant.pk)
-        contestant_processor = ContestantProcessor(contestant, live_processing=False, queue_name_override=queue_name, recalculate=True)
-        contestant_processor.run()
-        while not q.empty():
-            try:
-                q.pop()
-            except RedisEmpty:
-                break
+        queue_name, q = recalculation_queue(contestant.pk)
+        try:
+            for i in track:
+                q.append(i)
+            q.append(None)
+            logger.debug(f"Loaded {len(track)} positions")
+            cancel_termination_request(contestant.pk)
+            contestant_processor = ContestantProcessor(
+                contestant, live_processing=False, queue_name_override=queue_name, recalculate=True
+            )
+            contestant_processor.run()
+        finally:
+            # Also when filling the queue or the run fails
+            q.clear()
     else:
         logger.warning("Empty track for contestant, ignoring")
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
@@ -148,47 +159,40 @@ def recalculate_live_contestant(contestant: "Contestant"):
 def recalculate_from_existing_positions_sync(contestant: "Contestant"):
     positions = contestant.contestantreceivedposition_set.filter(interpolated=False).order_by("time")
     if positions.exists():
-        queue_name = f"override_{contestant.pk}"
-        q = RedisQueue(queue_name)
-        while not q.empty():
-            try:
-                q.pop()
-            except RedisEmpty:
-                break
-        
-        for pos in positions:
-            data = {
-                "id": pos.position_id,
-                "deviceId": pos.device_id,
-                "attributes": {"course": pos.course, "batteryLevel": pos.battery_level},
-                "device_time": pos.time,
-                "latitude": pos.latitude,
-                "longitude": pos.longitude,
-                "altitude": pos.altitude,
-                "speed": pos.speed,
-                "time": pos.time.isoformat(),
-                "server_time": pos.server_time,
-            }
-            q.append(data)
-        q.append(None)
-        
-        logger.info(f"Loaded {positions.count()} existing positions for recalculation")
-        cancel_termination_request(contestant.pk)
-        
-        # We must clear existing scores and interpolated positions before starting
-        contestant.reset_track_and_score()
-        # Wait, reset_track_and_score might delete the positions we just read if we are not careful.
-        # But we already read them into memory (or at least the QuerySet was evaluated if we iterated).
-        # Actually, let's be safe and evaluate the list.
-        
-        contestant_processor = ContestantProcessor(contestant, live_processing=False, queue_name_override=queue_name, recalculate=True)
-        contestant_processor.run()
-        
-        while not q.empty():
-            try:
-                q.pop()
-            except RedisEmpty:
-                break
+        queue_name, q = recalculation_queue(contestant.pk)
+        try:
+            for pos in positions:
+                data = {
+                    "id": pos.position_id,
+                    "deviceId": pos.device_id,
+                    "attributes": {"course": pos.course, "batteryLevel": pos.battery_level},
+                    "device_time": pos.time,
+                    "latitude": pos.latitude,
+                    "longitude": pos.longitude,
+                    "altitude": pos.altitude,
+                    "speed": pos.speed,
+                    "time": pos.time.isoformat(),
+                    "server_time": pos.server_time,
+                }
+                q.append(data)
+            q.append(None)
+
+            logger.info(f"Loaded {positions.count()} existing positions for recalculation")
+            cancel_termination_request(contestant.pk)
+
+            # We must clear existing scores and interpolated positions before starting
+            contestant.reset_track_and_score()
+            # Wait, reset_track_and_score might delete the positions we just read if we are not careful.
+            # But we already read them into memory (or at least the QuerySet was evaluated if we iterated).
+            # Actually, let's be safe and evaluate the list.
+
+            contestant_processor = ContestantProcessor(
+                contestant, live_processing=False, queue_name_override=queue_name, recalculate=True
+            )
+            contestant_processor.run()
+        finally:
+            # Also when filling the queue or the run fails
+            q.clear()
     else:
         logger.warning(f"No existing positions found for contestant {contestant}")
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
@@ -461,22 +465,17 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     if len(positions) == 0:
         logger.debug("No positions, returning")
         raise GpxImportError("The GPX file has no position with a time")
-    queue_name = f"override_{contestant_object.pk}"
-    q = RedisQueue(queue_name)
-    while not q.empty():
-        try:
-            q.pop()
-        except RedisEmpty:
-            break
-    for i in positions:
-        q.append(i)
-    q.append(None)
-    cancel_termination_request(contestant_object.pk)
-    contestant_processor = ContestantProcessor(contestant_object, live_processing=False, queue_name_override=queue_name, recalculate=True)
-    contestant_processor.run()
-    while not q.empty():
-        try:
-            q.pop()
-        except RedisEmpty:
-            break
+    queue_name, q = recalculation_queue(contestant_object.pk)
+    try:
+        for i in positions:
+            q.append(i)
+        q.append(None)
+        cancel_termination_request(contestant_object.pk)
+        contestant_processor = ContestantProcessor(
+            contestant_object, live_processing=False, queue_name_override=queue_name, recalculate=True
+        )
+        contestant_processor.run()
+    finally:
+        # Also when filling the queue or the run fails
+        q.clear()
     Contestant.objects.filter(pk=contestant_object.pk).update(track_version=F("track_version") + 1)

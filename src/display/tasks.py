@@ -254,6 +254,18 @@ def send_pilot_push_notifications():
 
 
 @app.task
+def sweep_stale_position_queues():
+    """Deletes the live position queues left behind by contestants long finished or deleted. See
+    display/services/position_queue_cleanup.py."""
+    from display.services.position_queue_cleanup import sweep_stale_position_queues as sweep
+
+    sweep(
+        Redis(REDIS_HOST, REDIS_PORT, 0, password=REDIS_PASSWORD),
+        Redis(REDIS_HOST, REDIS_PORT, 2, password=REDIS_PASSWORD),
+    )
+
+
+@app.task
 def debug():
     print(debug)
 

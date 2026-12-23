@@ -256,7 +256,16 @@ redis:
         memory: 1Gi
     config:
       maxmemory: 768mb
-      maxmemory-policy: allkeys-lru
+      # Not allkeys-lru: this one Redis also holds the Celery broker (queues, unacked messages, the
+      # _kombu.binding.* routing sets), the live position queues and the Channels layer, and
+      # allkeys-lru would evict those silently under memory pressure. volatile-lru only evicts keys
+      # that have a TTL: the Django cache entries (default TIMEOUT 300 s, never None for a pure
+      # cache entry), the calculator heartbeats (30 s TTL, refreshed every 5 s, so always among the
+      # most recently used) and the Channels layer's expiring keys. When nothing with a TTL is left
+      # to evict, writes fail with an OOM error instead of losing data.
+      # Production does not use this chart (redis.enabled is false; it runs on Memorystore, whose
+      # own maxmemory-policy is set on the instance, not here). This keeps a rollback safe.
+      maxmemory-policy: volatile-lru
     terminationGracePeriodSeconds: 25
 
   init:

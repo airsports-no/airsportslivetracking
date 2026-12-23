@@ -576,6 +576,9 @@ REDIS_CACHE_URL = (
 # What must survive a FLUSHDB of "default" (tests; tracker-processor starts used to do it too): the sign-up rate
 # limit and the once-a-day notice claims. Its own Redis logical DB, so FLUSHDB of the cache DB leaves it alone.
 REDIS_DURABLE_CACHE_URL = REDIS_CACHE_URL[:-1] + "2"
+# No "TIMEOUT": None here. Redis runs with maxmemory-policy volatile-lru (see helm/values.yaml), which evicts only keys
+# with a TTL, so Django's default TIMEOUT (300 s) is what makes a cache entry evictable. A key set with timeout=None is
+# never evicted: keep that for small state that must survive (contest_list_version), not for cached data.
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
@@ -640,6 +643,12 @@ CELERY_BEAT_SCHEDULE = {
     "send_pilot_push_notifications": {
         "task": "display.tasks.send_pilot_push_notifications",
         "schedule": 60.0,
+    },
+    # Live position queues have no TTL (so that Redis never evicts a queued position): delete those nothing needs any
+    # more (display/services/position_queue_cleanup.py)
+    "sweep_stale_position_queues": {
+        "task": "display.tasks.sweep_stale_position_queues",
+        "schedule": crontab(minute=15),
     },
 }
 
