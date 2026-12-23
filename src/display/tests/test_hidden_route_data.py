@@ -37,7 +37,7 @@ from display.services.hidden_route_data import (
     public_waypoints,
     visible_route_waypoints,
 )
-from display.utilities.coordinate_utilities import calculate_bearing
+from display.utilities.coordinate_utilities import calculate_bearing, calculate_distance_lat_lon, extend_line
 from display.utilities.route_building_utilities import build_waypoint, calculate_and_update_legs
 from utilities.mock_utilities import TraccarMock
 from websocket_channels import serialize_contestant
@@ -130,6 +130,18 @@ class PublicProjectionTest(SimpleTestCase):
         )
         self.assertEqual(public_catalogue_targets(targets, set(), task(display_secrets=True)), targets)
 
+    def test_a_curve_from_a_hidden_gate_is_left_out_and_curves_between_visible_points_kept(self):
+        curve = {"curve_control": [11.1, 60.1], "curve_start": [11.0, 60.0]}
+        targets = [
+            {"name": "TP1", "kind": "catalogue_turnpoint", "curve_from": "SP", **curve},
+            {"name": "EXT1", "kind": "catalogue_turnpoint", "curve_from": "UL1", **curve},
+        ]
+        public = {t["name"]: t for t in public_catalogue_targets(targets, {"UL1"}, task())}
+        self.assertEqual(public["TP1"], targets[0])
+        self.assertEqual(public["EXT1"], {"name": "EXT1", "kind": "catalogue_turnpoint"})
+        self.assertNotIn("UL1", json.dumps(public))
+        self.assertEqual(targets[1]["curve_from"], "UL1", "the cached targets are not changed")
+
     def test_the_last_gate_is_never_given_while_secrets_are_hidden(self):
         track = {"last_gate": "TP1", "last_gate_time_offset": 3, "current_leg": "TP1", "score": 10}
         self.assertEqual(
@@ -214,6 +226,53 @@ class VisibleRouteWaypointsTest(SimpleTestCase):
         if tp1.is_procedure_turn:
             self.assertEqual(tp1.procedure_turn_points[0], [tp1.latitude, tp1.longitude])
         self.assertEqual(original_tp1.bearing_from_previous, calculate_bearing((60.01, 11.03), (60.02, 11.0)))
+
+    def test_a_hidden_gate_before_a_dummy_point_is_measured_past(self):
+        points = (
+            ("SP", 60.0, 11.0, "sp"),
+            ("SC1", 60.01, 11.03, "secret"),
+            ("D1", 60.015, 11.02, "dummy"),
+            ("TP1", 60.02, 11.0, "tp"),
+            ("FP", 60.03, 11.0, "fp"),
+        )
+        visible, affected = visible_route_waypoints(route(*points), {"SC1"})
+        by_name = {w.name: w for w in visible}
+        self.assertEqual(affected, {"SP", "TP1"})
+        self.assertAlmostEqual(by_name["TP1"].distance_previous, by_name["SP"].distance_next, places=3)
+        self.assertAlmostEqual(
+            by_name["TP1"].bearing_from_previous, calculate_bearing((60.0, 11.0), (60.02, 11.0)), places=6
+        )
+
+    def test_an_interior_corridor_gate_gets_the_visible_miter_and_only_the_end_gates_keep_their_length(self):
+        from display.services.hidden_route_data import _corridor_gate_lines, _line_length_nm
+
+        points = (
+            ("SP", 60.0, 11.0, "sp"),
+            ("SC1", 60.01, 11.05, "secret"),
+            ("TP1", 60.02, 11.0, "tp"),
+            ("TP2", 60.02, 11.06, "tp"),
+            ("FP", 60.04, 11.06, "fp"),
+        )
+        original = route(*points)
+        full_lines = _corridor_gate_lines(original, False)
+        for waypoint in original:
+            waypoint.gate_line = full_lines[waypoint.name]
+        # SP with the corridor task's own fixed length, wider than its miter
+        sp = original[0]
+        widened = extend_line(sp.gate_line[0], sp.gate_line[1], 0.5)
+        sp.gate_line = [list(widened[0]), list(widened[1])]
+        sp_length = _line_length_nm(sp.gate_line)
+        visible, affected = visible_route_waypoints(original, {"SC1"}, corridor=True)
+        by_name = {w.name: w for w in visible}
+        self.assertEqual(affected, {"SP", "TP1"})
+        self.assertAlmostEqual(_line_length_nm(by_name["SP"].gate_line), sp_length, places=4)
+        visible_lines = _corridor_gate_lines([w for w in original if w.name != "SC1"], False)
+        self.assertAlmostEqual(
+            _line_length_nm(by_name["TP1"].gate_line), _line_length_nm(visible_lines["TP1"]), places=6
+        )
+        self.assertNotAlmostEqual(
+            _line_length_nm(by_name["TP1"].gate_line), _line_length_nm(full_lines["TP1"]), places=3
+        )
 
     def test_nothing_changes_without_hidden_gates(self):
         original = route(*self.POINTS)
@@ -358,8 +417,24 @@ class HiddenRouteDataEndpointsTest(TestCase):
             self.assertNoSecrets(self.get(self.contestant_url, user, organiser_view="true").content.decode())
 
     def test_the_contestant_detail_has_no_hidden_gates(self):
-        for user in (None, self.stranger, self.manager):
+        for user in (None, self.stranger):
             self.assertNoSecrets(self.get(self.contestant_url, user).content.decode())
+        text = self.get(self.contestant_url, self.manager).content.decode()
+        for name in SECRETS:
+            self.assertNotIn(name, text)
+
+    def test_the_contestant_detail_keeps_the_device_id_for_those_who_may_change_the_contest(self):
+        # An edit form that does not ask for the organiser view sends back what it got: it must get the stored id
+        response = self.get(self.contestant_url, self.manager)
+        self.assertEqual(DEVICE_ID, response.json()["tracker_device_id"])
+        self.assertIn("private", response["Cache-Control"])
+        top_level = f"/api/v1/contestant/{self.contestant.pk}/"
+        self.assertEqual(DEVICE_ID, self.get(top_level, self.manager).json()["tracker_device_id"])
+        for user in (None, self.stranger):
+            self.assertNotIn("tracker_device_id", self.get(self.contestant_url, user).json())
+        # Nowhere else without the organiser view
+        self.assertNotIn(DEVICE_ID, self.get(self.task_url, self.manager).content.decode())
+        self.assertNotIn(DEVICE_ID, self.get(f"{self.task_url}contestants/", self.manager).content.decode())
 
     def test_the_score_data_has_no_hidden_gates(self):
         response = self.get(f"{self.contestant_url}score_data/")
@@ -395,7 +470,9 @@ class HiddenRouteDataEndpointsTest(TestCase):
     def test_the_organiser_view_works_on_the_top_level_contestant_route(self):
         url = f"/api/v1/contestant/{self.contestant.pk}/"
         self.assertEqual(DEVICE_ID, self.get(url, self.manager, organiser_view="true").json()["tracker_device_id"])
-        self.assertNoSecrets(self.get(url, self.manager).content.decode())
+        text = self.get(url, self.manager).content.decode()
+        for name in SECRETS:
+            self.assertNotIn(name, text)
         self.assertNoSecrets(self.get(url, self.stranger, organiser_view="true").content.decode())
 
     def test_the_score_data_url_carries_format_4(self):
@@ -409,6 +486,12 @@ class HiddenRouteDataEndpointsTest(TestCase):
             data = self.get(url, user).json()
             self.assertNoSecrets(json.dumps(data))
             self.assertEqual(set(data["rendered_waypoints"]), set(data["distances"]))
+        # The gate after a hidden one is measured from the visible gate before it
+        points = {w.name: w for w in self.task.route.waypoints}
+        expected = calculate_distance_lat_lon(
+            (points["SP"].latitude, points["SP"].longitude), (points["TP1"].latitude, points["TP1"].longitude)
+        )
+        self.assertAlmostEqual(data["distances"]["TP1"], expected / 1852, places=3)
         data = self.get(url, self.manager).json()
         self.assertTrue(set(SECRETS) <= set(data["rendered_waypoints"]))
         self.assertTrue(set(SECRETS) <= set(data["planned_times"]))

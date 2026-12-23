@@ -183,12 +183,14 @@ from display.serialisers import (
     TrackAnnotationSerialiser,
 )
 from display.services.flight_order_status import flight_order_status
-from display.services.gate_results import HIDDEN_GATES, gate_results_for
+from display.services.gate_results import gate_results_for
 from display.services.hidden_route_data import (
     ORGANISER_VIEW,
+    TRACKER_DEVICE_ID_FOR_MANAGERS,
     contestant_hidden_names,
     organiser_view_requested,
     public_compiled_payload,
+    visible_route_waypoints,
 )
 from display.services.map_access import can_view_task_map, map_path_for
 from display.services.people_search import user_identities
@@ -3835,30 +3837,6 @@ def generate_score_data(contestant_pk, display_secrets: Optional[bool] = None):
     return data
 
 
-def _visible_waypoints(waypoints: list, hidden: set) -> list:
-    """
-    The route's waypoints without the hidden ones, a visible waypoint after a hidden one with the distance and bearing
-    from the visible one before it (the leg from the hidden gate would place it). Copies: the waypoints may be cached.
-    """
-    from display.utilities.coordinate_utilities import calculate_bearing, calculate_distance_lat_lon
-
-    visible = []
-    previous_hidden = False
-    for waypoint in waypoints:
-        if waypoint.name in hidden or waypoint.type in HIDDEN_GATES:
-            previous_hidden = True
-            continue
-        waypoint = copy.copy(waypoint)
-        if visible and previous_hidden:
-            before = visible[-1]
-            start, end = (before.latitude, before.longitude), (waypoint.latitude, waypoint.longitude)
-            before.distance_next = waypoint.distance_previous = calculate_distance_lat_lon(start, end)
-            before.bearing_next = waypoint.bearing_from_previous = calculate_bearing(start, end)
-        visible.append(waypoint)
-        previous_hidden = False
-    return visible
-
-
 MAX_GPX_UPLOAD_BYTES = 25 * 1024 * 1024
 GPX_TOO_LARGE_MESSAGE = f"The GPX file is too large (maximum {MAX_GPX_UPLOAD_BYTES // (1024 * 1024)} MB)."
 
@@ -4051,6 +4029,10 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             )
             contest = contestant.navigation_task.contest if contestant is not None else None
         context[ORGANISER_VIEW] = organiser_view_requested(self.request, contest)
+        # One contestant's details (private, never cached by the CDN) keep the tracker device id for those who may
+        # change the contest even without ?organiser_view: an edit form that does not ask for it sends its full PUT
+        # back with the id it got, and must not clear the stored one.
+        context[TRACKER_DEVICE_ID_FOR_MANAGERS] = getattr(self, "action", None) == "retrieve"
         return context
 
     def create(self, request, *args, **kwargs):
@@ -5045,7 +5027,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         organiser = contestant.navigation_task.user_has_change_permissions(request.user)
         hidden = set() if organiser else contestant_hidden_names(contestant)
         if hidden:
-            rendered_waypoints = _visible_waypoints(rendered_waypoints, hidden)
+            # Legs rebuilt between the visible gates, dummy points kept (display.services.hidden_route_data)
+            rendered_waypoints, _ = visible_route_waypoints(rendered_waypoints, hidden)
         distances = {waypoint.name: waypoint.distance_previous / 1852 for waypoint in rendered_waypoints}
         log: dict[str, list] = {}
         task_type = stored_task_type(contestant.navigation_task)

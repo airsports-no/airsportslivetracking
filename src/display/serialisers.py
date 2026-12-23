@@ -97,6 +97,7 @@ from display.services.contestant_task_compiler import ContestantTaskCompiler
 from display.services.declaration_access import declaration_status
 from display.services.flight_order_status import flight_order_status
 from display.services.hidden_route_data import (
+    TRACKER_DEVICE_ID_FOR_MANAGERS,
     contestant_hidden_names,
     hides_secrets,
     is_organiser_view,
@@ -2436,12 +2437,16 @@ class ContestantSerialiser(serializers.ModelSerializer):
 
     def _limit_to_public(self, data, instance) -> None:
         """What everybody may see (display.services.hidden_route_data): no tracker device id, nothing of hidden gates."""
-        for key in CONTESTANT_ORGANISER_FIELDS:
-            data.pop(key, None)
-        # The tracker display names the device too: its entry stays (that the flight uses a tracker), without the id
-        for device in data.get("tracker_id_display") or []:
-            if instance.tracker_device_id and device.get("tracker") == instance.tracker_device_id:
-                device["tracker"] = ""
+        if not (
+            self.context.get(TRACKER_DEVICE_ID_FOR_MANAGERS)
+            and viewer_manages_contest(self.context, instance.navigation_task.contest)
+        ):
+            for key in CONTESTANT_ORGANISER_FIELDS:
+                data.pop(key, None)
+            # The tracker display names the device too: its entry stays (that the flight uses a tracker), without the id
+            for device in data.get("tracker_id_display") or []:
+                if instance.tracker_device_id and device.get("tracker") == instance.tracker_device_id:
+                    device["tracker"] = ""
         if not hides_secrets(instance.navigation_task):
             return
         hidden = contestant_hidden_names(instance)

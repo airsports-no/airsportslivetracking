@@ -26,6 +26,8 @@ from display.utilities.gate_definitions import DUMMY
 
 # The serialiser context key and the query parameter that ask for the organiser's full view.
 ORGANISER_VIEW = "organiser_view"
+# Serialiser context: the tracker device id for those who may change the contest even outside the organiser view
+TRACKER_DEVICE_ID_FOR_MANAGERS = "tracker_device_id_for_managers"
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 
 # Parts of a compiled route payload that only describe hidden things: left out while the task hides them.
@@ -248,8 +250,10 @@ def visible_route_waypoints(
             if line is None:
                 continue
             original_length = _line_length_nm(gate.gate_line) if len(gate.gate_line or []) == 2 else None
-            if original_length and abs(original_length - _line_length_nm(line)) > 1e-6:
-                # SP and FP of a corridor task have a fixed length of their own: keep it
+            is_end_gate = index in (0, len(gates) - 1)
+            if is_end_gate and original_length and abs(original_length - _line_length_nm(line)) > 1e-6:
+                # SP and FP of a corridor task have a fixed length of their own: keep it. An interior gate keeps the
+                # visible route's miter: its old length was set by the turn at the hidden gate.
                 extended = extend_line(line[0], line[1], original_length - _line_length_nm(line))
                 if extended:
                     line = [list(extended[0]), list(extended[1])]
@@ -344,15 +348,23 @@ def public_route_data(data: dict, route, hidden: set[str], scorecard=None) -> di
     return data
 
 
+# The curve of a catalogue target's incoming leg (effective_route_rendering._attach_curve_controls)
+_CURVE_KEYS = ("curve_control", "curve_from", "curve_start")
+
+
 def public_catalogue_targets(targets: list, hidden: set[str], navigation_task) -> list:
     """The task's catalogue targets without those that only draw hidden things, while the task hides them."""
     if not hides_secrets(navigation_task):
         return targets
-    return [
-        target
-        for target in targets or []
-        if (target.get("kind") or "catalogue_turnpoint") not in HIDDEN_TARGET_KINDS and target.get("name") not in hidden
-    ]
+    result = []
+    for target in targets or []:
+        if (target.get("kind") or "catalogue_turnpoint") in HIDDEN_TARGET_KINDS or target.get("name") in hidden:
+            continue
+        if target.get("curve_from") in hidden:
+            # A curve from a hidden gate would place it: the leg is drawn straight instead
+            target = {key: value for key, value in target.items() if key not in _CURVE_KEYS}
+        result.append(target)
+    return result
 
 
 def _without_hidden(value: Any, hidden: set[str]) -> Any:
