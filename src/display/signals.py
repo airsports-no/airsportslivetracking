@@ -51,7 +51,7 @@ from display.services.person_devices import (
     ensure_tracker_device,
     register_person_devices,
 )
-from display.utilities.calculator_termination_utilities import DELETION_TERMINATION_TIMEOUT_SECONDS
+from display.utilities.calculator_termination_utilities import shorten_termination_request
 from display.utilities.traccar_factory import get_traccar_instance
 from display.utilities.tracking_definitions import TrackingService
 
@@ -555,9 +555,16 @@ def stop_any_calculators(sender, instance: Contestant, **kwargs):
 
     ws = WebsocketFacade()
     ws.transmit_delete_contestant(instance)
-    # The contestant is going away: the request only has to stop a running calculator, not outlive the contestant.
-    instance.request_calculator_termination(timeout=DELETION_TERMINATION_TIMEOUT_SECONDS)
+    # Without expiry: if the delete rolls back the contestant stays, and so must a terminate or reset already in effect.
+    instance.request_calculator_termination()
     ScoreLogEntry.objects.filter(contestant=instance).delete()
+
+
+@receiver(post_delete, sender=Contestant)
+def expire_termination_request_of_deleted_contestant(sender, instance: Contestant, **kwargs):
+    # Only once the delete has committed, so the key does not outlive the contestant.
+    contestant_pk = instance.pk
+    transaction.on_commit(lambda: shorten_termination_request(contestant_pk))
 
 
 @receiver(pre_delete, sender=Contestant)

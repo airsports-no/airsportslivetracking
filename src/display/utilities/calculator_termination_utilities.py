@@ -12,8 +12,10 @@ started a calculator that scored the contestant again.
 It lives in the "durable" cache, because the "default" one is flushed on every tracker-processor start
 (position_processor.py), which forgot every request on each deploy.
 
-Only a contestant being deleted gets a lifetime: the request just has to stop its running calculator, and the key
-would otherwise stay for a contestant that no longer exists.
+Only a deleted contestant's request gets a lifetime, so the key does not stay for a contestant that no longer exists.
+It is given once the delete has committed (shorten_termination_request, from the contestant's post_delete signal through
+transaction.on_commit): a delete that rolls back, or a task or contest delete refused because its calculators did not
+stop, leaves the contestant with a request that still holds.
 """
 
 import datetime
@@ -22,8 +24,8 @@ from typing import Optional
 from django.core.cache import caches
 
 KEY_BASE = "CALCULATOR_TERMINATION_REQUESTED"
-# For contestants about to be deleted (the contestant's pre_delete signal, and stopping the calculators before a task
-# or contest is deleted). A running calculator sees the request within seconds; a deleted contestant gets no positions.
+# For contestants whose delete has committed. A running calculator sees the request within seconds; a deleted contestant
+# gets no positions.
 DELETION_TERMINATION_TIMEOUT_SECONDS = 3600
 
 
@@ -37,6 +39,11 @@ def request_termination(contestant_pk: int, timeout: Optional[float] = None):
     request until cancel_termination_request() clears it.
     """
     _cache().set(f"{KEY_BASE}_{contestant_pk}", datetime.datetime.now(datetime.timezone.utc), timeout=timeout)
+
+
+def shorten_termination_request(contestant_pk: int):
+    """Gives an existing request the deleted contestant's lifetime. Only for a contestant whose delete has committed."""
+    _cache().touch(f"{KEY_BASE}_{contestant_pk}", DELETION_TERMINATION_TIMEOUT_SECONDS)
 
 
 def cancel_termination_request(contestant_pk: int):
@@ -71,7 +78,8 @@ def stop_calculators(contestant_pks, timeout_seconds: float = 30.0, poll_seconds
     pks = list(contestant_pks)
     running = [pk for pk in pks if is_calculator_running(pk)]
     for pk in running:
-        request_termination(pk, timeout=DELETION_TERMINATION_TIMEOUT_SECONDS)
+        # Without expiry: the delete may still be refused or roll back. A committed contestant delete shortens it.
+        request_termination(pk)
     deadline = time.monotonic() + timeout_seconds
     while running and time.monotonic() < deadline:
         time.sleep(poll_seconds)

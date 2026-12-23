@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache, caches
+from django.db import transaction
 from django.urls import reverse
 from guardian.shortcuts import assign_perm
 from rest_framework.test import APITestCase
@@ -32,7 +33,7 @@ from display.models import (
 from display.utilities.calculator_termination_utilities import (
     DELETION_TERMINATION_TIMEOUT_SECONDS,
     KEY_BASE,
-    cancel_termination_request,
+    CalculatorsStillRunning,
     is_termination_requested,
     request_termination,
     stop_calculators,
@@ -54,6 +55,25 @@ def redis_ttl(contestant_pk: int) -> int:
     durable = caches["durable"]
     key = durable.make_key(f"{KEY_BASE}_{contestant_pk}")
     return durable._cache.get_client(key).ttl(key)
+
+
+def preserve_termination_request(testcase, contestant_pk: int):
+    """
+    Tests share the durable Redis DB with the dev site, whose contestants can have the test database's pks: put back
+    whatever request was there (with its expiry) when the test ends, and start the test without one.
+    """
+    durable = caches["durable"]
+    key = f"{KEY_BASE}_{contestant_pk}"
+    value, ttl = durable.get(key), redis_ttl(contestant_pk)
+
+    def restore():
+        if value is None:
+            durable.delete(key)
+        else:
+            durable.set(key, value, timeout=None if ttl < 0 else max(ttl, 1))
+
+    testcase.addCleanup(restore)
+    durable.delete(key)
 
 
 @patch("display.models.contestant.get_traccar_instance", return_value=TraccarMock)
@@ -91,8 +111,7 @@ class TestTerminationRequestLifetime(APITestCase):
             contestant_number=1,
         )
         # The test database's pks may be the dev database's too, and both share Redis: leave nothing behind.
-        self.addCleanup(cancel_termination_request, self.contestant.pk)
-        cancel_termination_request(self.contestant.pk)
+        preserve_termination_request(self, self.contestant.pk)
         self.manager = get_user_model().objects.create(email="termlife-manager@example.com")
         assign_perm("view_contest", self.manager, self.contest)
         assign_perm("change_contest", self.manager, self.contest)
@@ -147,17 +166,58 @@ class TestTerminationRequestLifetime(APITestCase):
         self.assertEqual(-1, redis_ttl(self.contestant.pk))
         self.assertFalse(self._calculator_would_start())
 
-    def test_a_deleted_contestant_s_request_expires(self, *args):
+    def test_a_committed_delete_gives_the_request_an_expiry(self, *args):
         pk = self.contestant.pk
-        self.addCleanup(cancel_termination_request, pk)
-        self.contestant.delete()
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            self.contestant.delete()
+        # Until the delete commits, the request holds without expiry
+        self.assertEqual(-1, redis_ttl(pk))
+        for callback in callbacks:
+            callback()
         ttl = redis_ttl(pk)
         self.assertGreater(ttl, 0)
         self.assertLessEqual(ttl, DELETION_TERMINATION_TIMEOUT_SECONDS)
 
-    def test_stopping_calculators_before_a_delete_gives_the_request_an_expiry(self, *args):
+    def test_a_rolled_back_delete_keeps_a_standing_request(self, *args):
+        self.client.post(self._url("reset"))
+        pk = self.contestant.pk
+        with self.captureOnCommitCallbacks(execute=True):
+            with self.assertRaises(RuntimeError):
+                with transaction.atomic():
+                    self.contestant.delete()  # also sets self.contestant.pk to None
+                    raise RuntimeError("the delete fails")
+        self.contestant = Contestant.objects.get(pk=pk)
+        self.assertEqual(-1, redis_ttl(pk))
+        self.assertFalse(self._calculator_would_start())
+
+    def test_stop_calculators_never_gives_the_request_an_expiry(self, *args):
+        request_termination(self.contestant.pk)
         with patch("display.utilities.calculator_running_utilities.is_calculator_running", side_effect=[True, False]):
             self.assertTrue(stop_calculators([self.contestant.pk], timeout_seconds=5, poll_seconds=0))
+        self.assertEqual(-1, redis_ttl(self.contestant.pk))
+
+    def test_a_task_delete_refused_because_calculators_still_run_keeps_the_request(self, *args):
+        self.client.post(self._url("reset"))
+
+        def stop_quickly(pks):
+            return stop_calculators(pks, timeout_seconds=0.05, poll_seconds=0.01)
+
+        with (
+            patch("display.utilities.calculator_running_utilities.is_calculator_running", return_value=True),
+            patch("display.utilities.calculator_termination_utilities.stop_calculators", side_effect=stop_quickly),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            with self.assertRaises(CalculatorsStillRunning):
+                self.navigation_task.delete()
+        self.assertTrue(Contestant.objects.filter(pk=self.contestant.pk).exists())
+        self.assertEqual(-1, redis_ttl(self.contestant.pk))
+
+    def test_a_committed_task_delete_after_stopping_calculators_gives_the_request_an_expiry(self, *args):
+        with (
+            patch("display.utilities.calculator_running_utilities.is_calculator_running", side_effect=[True, False]),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.navigation_task.delete()
         ttl = redis_ttl(self.contestant.pk)
         self.assertGreater(ttl, 0)
         self.assertLessEqual(ttl, DELETION_TERMINATION_TIMEOUT_SECONDS)
