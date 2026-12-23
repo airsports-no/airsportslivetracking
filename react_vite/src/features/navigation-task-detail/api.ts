@@ -89,22 +89,32 @@ export async function recalculateWithStartTime(
   return response.json();
 }
 
+export interface GpxUploadResult {
+  // Only when the import leaves points of the file out: says how many and why, in plain words
+  warning?: string;
+}
+
 export async function uploadGpxTrack(
   contestId: number,
   navigationTaskId: number,
   contestantId: number,
-  base64TrackFile: string
-): Promise<void> {
+  trackFile: File
+): Promise<GpxUploadResult> {
   const url = reverse('contestants-gpx-track', contestId, navigationTaskId, contestantId);
+  // Multipart so the file is not counted against Django's JSON/body memory limit.
+  // Do not set Content-Type: the browser adds the multipart boundary.
+  const formData = new FormData();
+  formData.append('track_file', trackFile);
   const response = await fetch(url, {
     method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ track_file: base64TrackFile }),
+    headers: { 'X-CSRFToken': getCookie('csrftoken')! },
+    body: formData,
   });
   if (!response.ok) {
     const errorMessages = await getErrorMessages(response);
     throw new Error(`Failed to upload GPX track: ${errorMessages}`);
   }
+  return response.json();
 }
 
 export interface AdministrativePenaltyCategory {

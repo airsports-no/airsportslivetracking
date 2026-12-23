@@ -23,6 +23,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 import pytz
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Prefetch, Q
+from django.core.files.uploadhandler import FileUploadHandler, StopUpload
 from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -294,8 +295,13 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import validate_gpx_file
+from playback_tools.playback import summarise_gpx_points, validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
+
+
+# See ContestantViewSet.slice: how long after finished_by_time a slice is trusted to be complete even if the
+# calculator never reported finished.
+SLICE_IMMUTABLE_GRACE_AFTER_FINISH = datetime.timedelta(hours=24)
 
 logger = logging.getLogger(__name__)
 
@@ -1652,13 +1658,25 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         )
 
     @action(detail=True, methods=["get"])
+    def my_permissions(self, request, *args, **kwargs):
+        """
+        What the requesting user may do with the contest. Kept out of the shared (CDN-cached) responses such as
+        results_details, which are the same for everyone.
+        """
+        contest = self.get_object()
+        response = Response({"change_contest": request.user.has_perm("display.change_contest", contest)})
+        # Depends on who asks, and the CDN does not key on the session
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=True, methods=["get"])
     def results_details(self, request, *args, **kwargs):
         """
         Retrieve the full list of contest summaries, tasks summaries, and individual test results for the contest
         """
         contest = self.get_object()
 
-        contest.permission_change_contest = request.user.has_perm("display.change_contest", contest)
+        # The same for every viewer, so the CDN can share it: what the viewer may do is in my_permissions
         serialiser = ContestResultsDetailsSerialiser(contest)
         response = Response(serialiser.data)
 
@@ -1755,7 +1773,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         """
         contest = self.get_object()
         contest_teams = ContestTeam.objects.filter(contest=contest)
-        response = Response(ContestTeamNestedSerialiser(contest_teams, many=True).data)
+        response = Response(ContestTeamNestedSerialiser(contest_teams, many=True, context={"request": request}).data)
 
         if contest.is_public and not request.user.is_authenticated:
             # Team lists can change during signup/withdrawal.
@@ -1900,7 +1918,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         TaskSummary.objects.filter(task__contest=contest, team__pk=team_id).delete()
         TeamTestScore.objects.filter(task_test__task__contest=contest, team__pk=team_id).delete()
         ws = WebsocketFacade()
-        ws.transmit_contest_results(request.user, contest)
+        ws.transmit_contest_results(contest)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(
@@ -2118,7 +2136,7 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
             raise drf_exceptions.ValidationError(exc.messages if hasattr(exc, "messages") else str(exc))
         return Response(
             {
-                "imported": ContestTeamNestedSerialiser(imported, many=True).data,
+                "imported": ContestTeamNestedSerialiser(imported, many=True, context={"request": request}).data,
                 "already_registered": already_registered,
                 "not_imported": not_imported,
             },
@@ -3192,7 +3210,7 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
         contestant.save()
         ContestantTaskCompiler(contestant).compile(force=True)
 
-        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(contestant)
+        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(contestant, context={"request": request})
         return Response(response_serialiser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
@@ -3581,9 +3599,10 @@ class ContestantTeamIdViewSet(ModelViewSet):
 
 
 # The shape of the score data the map is served: part of its cache keys (the versioned URL and the ETag), so that
-# adding to it (2: gate_results) is not hidden behind a finished flight's copy cached before, which the browser and the
-# CDN keep for a year. Raise it whenever the score data gains or changes fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 2
+# changing it (2: gate_results; 3: administrative penalties no longer say who applied them) is not hidden behind a
+# finished flight's copy cached before, which the browser and the CDN keep for a year. Raise it whenever the score
+# data gains or changes fields; the map's api.ts has the same number.
+SCORE_DATA_FORMAT = 3
 
 
 def score_data_version(contestant) -> str:
@@ -3647,15 +3666,14 @@ def generate_score_data(contestant_pk):
             }
         )
     administrative_penalties = []
-    for penalty in contestant.administrativepenalty_set.select_related("score_log_entry", "actor").all():
+    for penalty in contestant.administrativepenalty_set.select_related("score_log_entry").all():
         administrative_penalties.append(
             {
                 "id": penalty.id,
                 "score_log_entry": penalty.score_log_entry_id,
                 "category": penalty.category,
                 "reason": penalty.reason,
-                "actor_id": penalty.actor_id,
-                "actor_email": penalty.actor.email if penalty.actor else None,
+                # Who applied it is not included: this response is public and shared through the CDN
                 "created_at": penalty.created_at.isoformat()
                 if hasattr(penalty.created_at, "isoformat")
                 else penalty.created_at,
@@ -3721,6 +3739,33 @@ def generate_score_data(contestant_pk):
         data["compiled_effective_route_payload"] = compiled.compiled_effective_route_payload or {}
 
     return data
+
+
+MAX_GPX_UPLOAD_BYTES = 25 * 1024 * 1024
+GPX_TOO_LARGE_MESSAGE = f"The GPX file is too large (maximum {MAX_GPX_UPLOAD_BYTES // (1024 * 1024)} MB)."
+
+
+class _MaxSizeUploadHandler(FileUploadHandler):
+    """Counts the bytes of every file part and stops the upload once they pass ``limit``.
+
+    Runs before Django's own handlers, so an oversized upload is never written to memory or a temporary file.
+    """
+
+    def __init__(self, request=None, limit: int = MAX_GPX_UPLOAD_BYTES):
+        super().__init__(request)
+        self.limit = limit
+        self.received = 0
+        self.exceeded = False
+
+    def receive_data_chunk(self, raw_data, start):
+        self.received += len(raw_data)
+        if self.received > self.limit:
+            self.exceeded = True
+            raise StopUpload(connection_reset=False)
+        return raw_data
+
+    def file_complete(self, file_size):
+        return None
 
 
 @extend_schema_view(
@@ -4049,8 +4094,14 @@ class ContestantViewSet(ModelViewSet):
         current_count = positions_qs.count()
 
         # 2. Determine if this specific slice is truly immutable.
+        # finished_by_time passing is NOT enough on its own: a calculator that is running behind real
+        # time (it processes and stores positions late) is still appending to old slices, and the CDN
+        # would keep an incomplete one for a year. Only trust the clock once the flight has been over
+        # for SLICE_IMMUTABLE_GRACE_AFTER_FINISH, so a calculator that never finished does not leave
+        # slices uncacheable forever.
         is_immutable = (hasattr(contestant, "contestanttrack") and contestant.contestanttrack.calculator_finished) or (
-            contestant.finished_by_time and contestant.finished_by_time < now
+            contestant.finished_by_time is not None
+            and contestant.finished_by_time < now - SLICE_IMMUTABLE_GRACE_AFTER_FINISH
         )
 
         # 3. Create a sensitive ETag including the count of positions.
@@ -4328,10 +4379,13 @@ class ContestantViewSet(ModelViewSet):
     @action(detail=True, methods=["post"])
     def gpx_track(self, request, pk=None, **kwargs):
         """
-        Consumes a FC GPX file that contains the GPS track of a contestant. Mirrors the classic
+        Consumes a FC GPX file that contains the GPS track of a contestant, either as a multipart
+        file field ``track_file`` or (legacy) a JSON body with base64 ``track_file``. Mirrors the classic
         upload_gpx_track_for_contesant view's guards: refuses while the calculator is running,
         and validates the GPX content itself (not just its base64 encoding) before wiping the
-        existing track.
+        existing track. Answers 201 with ``{}``, or, when the import will leave points of the file out
+        (see playback_tools.playback.GpxPointsSummary), with ``warning`` (plain words for the organiser)
+        and the counts in ``left_out_points``.
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         if is_calculator_running(contestant.pk):
@@ -4343,17 +4397,50 @@ class ContestantViewSet(ModelViewSet):
         # existing track: reset_track_and_score() used to run unconditionally first, so a
         # missing or malformed upload destroyed the contestant's positions/score log and
         # returned a 400 with nothing to replace them.
-        serialiser = self.get_serializer(data=request.data)
-        serialiser.is_valid(raise_exception=True)
-        track_file = serialiser.validated_data["track_file"]
-        decoded_track_file = base64.decodebytes(bytes(track_file, "utf-8")).decode("utf-8")
+        # Refuse an oversized multipart body before Django parses it (and spools it to a temporary file). The
+        # Content-Length check rejects honest clients at once; the upload handler stops reading a body without
+        # one (chunked) as soon as it passes the limit.
+        if request.content_type.startswith("multipart/"):
+            declared_length = int(request.META.get("CONTENT_LENGTH") or 0)
+            if declared_length > MAX_GPX_UPLOAD_BYTES:
+                raise drf_exceptions.ValidationError({"track_file": GPX_TOO_LARGE_MESSAGE})
+            size_limit = _MaxSizeUploadHandler(request._request, limit=MAX_GPX_UPLOAD_BYTES)
+            request._request.upload_handlers.insert(0, size_limit)
+        else:
+            size_limit = None
+        uploaded_file = request.FILES.get("track_file")
+        if size_limit is not None and size_limit.exceeded:
+            raise drf_exceptions.ValidationError({"track_file": GPX_TOO_LARGE_MESSAGE})
+        if uploaded_file is not None:
+            # Multipart upload: file parts are not subject to DATA_UPLOAD_MAX_MEMORY_SIZE.
+            if uploaded_file.size > MAX_GPX_UPLOAD_BYTES:
+                raise drf_exceptions.ValidationError(
+                    {"track_file": GPX_TOO_LARGE_MESSAGE}
+                )
+            try:
+                decoded_track_file = uploaded_file.read().decode("utf-8")
+            except UnicodeDecodeError:
+                raise drf_exceptions.ValidationError({"track_file": "The GPX file must be UTF-8 encoded text."})
+        else:
+            # Legacy form: JSON body with a base64 encoded file (kept for existing external clients).
+            serialiser = self.get_serializer(data=request.data)
+            serialiser.is_valid(raise_exception=True)
+            track_file = serialiser.validated_data["track_file"]
+            decoded_track_file = base64.decodebytes(bytes(track_file, "utf-8")).decode("utf-8")
         try:
-            validate_gpx_file(decoded_track_file)
+            gpx = validate_gpx_file(decoded_track_file)
         except Exception as e:
             raise drf_exceptions.ValidationError(str(e))
+        # The import runs in the background, but which points it leaves out (a second interleaved track, impossible
+        # speeds, invalid coordinates) depends on the file alone, so the organiser is told here, with the upload's answer.
+        summary = summarise_gpx_points(gpx)
         contestant.reset_track_and_score()
         import_gpx_track.apply_async((contestant.pk, decoded_track_file))
-        return Response({}, status=status.HTTP_201_CREATED)
+        if not summary.left_out:
+            return Response({}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"warning": summary.message(), "left_out_points": summary.as_dict()}, status=status.HTTP_201_CREATED
+        )
 
     @action(detail=True, methods=["post"])
     def terminate(self, request, pk=None, **kwargs):
@@ -4679,7 +4766,7 @@ class ContestantViewSet(ModelViewSet):
             transaction.on_commit(lambda: ws.transmit_contestant(new_contestant))
             transaction.on_commit(lambda: recalculate_existing_positions.delay(new_contestant.pk))
 
-        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(new_contestant)
+        response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(new_contestant, context={"request": request})
         return Response(response_serialiser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])

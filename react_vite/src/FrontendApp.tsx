@@ -5,7 +5,8 @@ import 'leaflet/dist/leaflet.css';
 import './frontendapp.css';
 import { FrontendRouter } from './FrontendRouter';
 import { initUrls } from './urls';
-import { installStaleBuildReload } from './utils/staleBuildReload';
+import { dropEventDuringStaleBuildReload, installStaleBuildReload } from './utils/staleBuildReload';
+import { installDomMutationGuard } from './utils/domMutationGuard';
 import { Loading } from './features/route-editor/components/basicComponents';
 
 // sentryDsn/release are injected server-side into document.configuration (base_tailwind.html,
@@ -17,11 +18,14 @@ if (document.configuration.sentryDsn) {
     dsn: document.configuration.sentryDsn,
     release: document.configuration.release || undefined,
     sendDefaultPii: false,
+    // Errors caused by a stale-build reload in the moment before the page is replaced (JAVASCRIPT-REACT-1T)
+    beforeSend: dropEventDuringStaleBuildReload,
   });
 }
 
 // Reload once when a lazy chunk of a replaced deploy is gone (see utils/staleBuildReload.ts).
 installStaleBuildReload();
+installDomMutationGuard();
 
 const App = () => {
   const [urlsInitialized, setUrlsInitialized] = useState(false);

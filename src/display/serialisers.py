@@ -2,6 +2,7 @@ import base64
 import copy
 import datetime
 import logging
+import math
 from typing import Optional
 
 import dateutil
@@ -117,7 +118,12 @@ from display.utilities.task_types import (
     stored_task_type,
 )
 from display.utilities.coordinate_utilities import calculate_distance_lat_lon
-from display.utilities.country_code_utilities import CountryNotFoundException, get_country_code_from_location
+from display.utilities.country_code_utilities import (
+    COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE,
+    CountryLookupUnavailable,
+    CountryNotFoundException,
+    get_country_code_from_location,
+)
 from display.utilities.route_building_utilities import create_precision_route_from_gpx
 from display.utilities.simulator_policy import FLIGHT_MODE_CHOICES, FLIGHT_MODE_SIMULATOR, policy_allows
 from display.utilities.tracking_definitions import (
@@ -353,6 +359,77 @@ class AvailableTokenGrantSerializer(serializers.ModelSerializer):
         )
 
 
+# Crew contact details (and the person's internal bookkeeping) are for the contest's managers and the person
+# themselves. Everything else about a crew member (name, picture, country, ...) stays public.
+CREW_PRIVATE_PERSON_FIELDS = ("email", "phone", "validated", "creation_time", "app_aircraft_registration")
+
+
+def _viewer_of(context):
+    user = getattr(context.get("request"), "user", None)
+    return user if user is not None and user.is_authenticated else None
+
+
+def viewer_manages_contest(context, contest) -> bool:
+    """Whether the requesting user may manage the contest (the same change_contest permission the organiser tools need)."""
+    user = _viewer_of(context)
+    if user is None or contest is None:
+        return False
+    cache = context.setdefault("_manages_contest", {}) if isinstance(context, dict) else {}
+    key = (user.pk, contest.pk)
+    if key not in cache:
+        cache[key] = user.has_perm("display.change_contest", contest)
+    return cache[key]
+
+
+def viewer_manages_contest_id(context, contest_id) -> bool:
+    """viewer_manages_contest by the contest's id: the contest is only loaded once per viewer, not once per row."""
+    user = _viewer_of(context)
+    if user is None or contest_id is None:
+        return False
+    cache = context.setdefault("_manages_contest", {}) if isinstance(context, dict) else {}
+    if (user.pk, contest_id) not in cache:
+        return viewer_manages_contest(context, Contest.objects.filter(pk=contest_id).first())
+    return cache[(user.pk, contest_id)]
+
+
+class CrewContactContestMixin:
+    """
+    For a serialiser that nests TeamNestedSerialiser: the contest whose managers may see the crew's contact details is
+    this row's contest (its id, from crew_contact_contest_id), so the team field does not have to look it up per row.
+    """
+
+    def crew_contact_contest_id(self, instance):
+        return instance.contest_id
+
+    def to_representation(self, instance):
+        self._crew_contact_contest_id = self.crew_contact_contest_id(instance)
+        return super().to_representation(instance)
+
+
+def limit_crew_contact(crew_data: Optional[dict], crew, context, contests, manager: bool = False) -> None:
+    """
+    Removes the private person fields from a serialised crew, in place, unless the viewer manages one of the contests
+    or the member is the viewer.
+    """
+    if not crew_data or crew is None:
+        return
+    user = _viewer_of(context)
+    if user is not None and not manager:
+        manager = any(viewer_manages_contest(context, contest) for contest in contests())
+    if manager:
+        return
+    own_email = (getattr(user, "email", None) or "").lower()
+    for key in ("member1", "member2"):
+        member_data = crew_data.get(key)
+        person = getattr(crew, key, None)
+        if not member_data or person is None:
+            continue
+        if own_email and own_email == (person.email or "").lower():
+            continue
+        for field in CREW_PRIVATE_PERSON_FIELDS:
+            member_data.pop(field, None)
+
+
 class CrewSerialiser(serializers.ModelSerializer):
     member1 = PersonSerialiserExcludingTracking()
     member2 = PersonSerialiserExcludingTracking(required=False)
@@ -390,6 +467,23 @@ class TeamNestedSerialiser(CountryFieldMixin, serializers.ModelSerializer):
         model = Team
         fields = "__all__"
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        # Inside a flight or a contest team the contest is that row's; otherwise every contest the team takes part in
+        contest_id = getattr(self.parent, "_crew_contact_contest_id", None)
+        manager = contest_id is not None and viewer_manages_contest_id(self.context, contest_id)
+
+        def contests():
+            if contest_id is not None:
+                return []
+            return Contest.objects.filter(
+                Q(contestteam__team=instance) | Q(navigationtask__contestant__team=instance)
+            ).distinct()
+
+        limit_crew_contact(data.get("crew"), instance.crew, self.context, contests, manager=manager)
+        return data
+
     def create(self, validated_data):
         aeroplane, crew, club = self.nested_update(validated_data)
         team, _ = Team.objects.get_or_create(crew=crew, aeroplane=aeroplane, club=club, defaults=validated_data)
@@ -422,7 +516,7 @@ class TeamNestedSerialiser(CountryFieldMixin, serializers.ModelSerializer):
         return aeroplane, crew, club
 
 
-class ContestSummaryNestedSerialiser(serializers.ModelSerializer):
+class ContestSummaryNestedSerialiser(CrewContactContestMixin, serializers.ModelSerializer):
     team = TeamNestedSerialiser()
 
     class Meta:
@@ -943,7 +1037,7 @@ class ContestTeamSerialiser(serializers.ModelSerializer):
         return team
 
 
-class ContestTeamWithTeamSerialiser(ContestTeamSerialiser):
+class ContestTeamWithTeamSerialiser(CrewContactContestMixin, ContestTeamSerialiser):
     """The contest team with its team in full (what GET teams/<id> gives), so a page needs one request, not one per team."""
 
     team = TeamNestedSerialiser(read_only=True)
@@ -1096,18 +1190,42 @@ class ContestSerialiser(ObjectPermissionsAssignmentMixin, CountryFieldMixin, ser
         )
         return AvailableTokenGrantSerializer(grants, many=True).data
 
-    def validate(self, validated_data):
+    @staticmethod
+    def _parse_location(location) -> tuple[float, float] | None:
         try:
-            validated_data["country"] = get_country_code_from_location(
-                *[float(x) for x in validated_data["location"].split(",")]
-            )
-        except CountryNotFoundException:
-            raise serializers.ValidationError(
-                f"The contest location {validated_data['location']} is not in a valid country",
-                code="invalid",
-            )
-        except:
-            pass
+            latitude, longitude = [float(x) for x in location.split(",")]
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return latitude, longitude
+
+    def _location_unchanged(self, coordinates: tuple[float, float]) -> bool:
+        stored = self._parse_location(self.instance.location) if self.instance else None
+        return stored is not None and all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(stored, coordinates))
+
+    def validate(self, validated_data):
+        # The country is looked up only on create or when the location changes. An update that resends the
+        # unchanged location (the SPA's contest edit form sends it on every save) keeps the stored country, so that
+        # an outage of the address lookup service does not block edits that have nothing to do with the location.
+        coordinates = self._parse_location(validated_data.get("location"))
+        if coordinates is not None:
+            unchanged = self._location_unchanged(coordinates)
+            if not (unchanged and self.instance.country):
+                try:
+                    validated_data["country"] = get_country_code_from_location(*coordinates)
+                except CountryNotFoundException:
+                    raise serializers.ValidationError(
+                        f"The contest location {validated_data['location']} is not in a valid country",
+                        code="invalid",
+                    )
+                except CountryLookupUnavailable:
+                    if not unchanged:
+                        raise serializers.ValidationError(
+                            COUNTRY_LOOKUP_UNAVAILABLE_MESSAGE, code="country_lookup_unavailable"
+                        )
+                    # Filling in a country that was missing for an unchanged location can wait for a later save
+                except Exception:
+                    # As before: an unexpected lookup failure leaves the country as it is rather than failing the save
+                    logger.exception("Unexpected error looking up the country of a contest location")
         method = validated_data.get("overall_result_method", getattr(self.instance, "overall_result_method", None))
         table = validated_data.get("standings_points_table", getattr(self.instance, "standings_points_table", None))
         if method == Contest.STANDINGS_POINTS and not table:
@@ -1497,7 +1615,7 @@ class AdminTeamRegistrationSerialiser(serializers.Serializer):
             raise ValidationError(exc.messages if hasattr(exc, "messages") else str(exc))
 
 
-class ContestTeamManagementSerialiser(serializers.ModelSerializer):
+class ContestTeamManagementSerialiser(CrewContactContestMixin, serializers.ModelSerializer):
     contest = ContestParticipationSerialiser(read_only=True)
     team = TeamNestedSerialiser(read_only=True)
     can_edit = serializers.BooleanField(read_only=True)
@@ -1507,7 +1625,7 @@ class ContestTeamManagementSerialiser(serializers.ModelSerializer):
         fields = "__all__"
 
 
-class ContestTeamNestedSerialiser(serializers.ModelSerializer):
+class ContestTeamNestedSerialiser(CrewContactContestMixin, serializers.ModelSerializer):
     team = TeamNestedSerialiser()
 
     class Meta:
@@ -2242,6 +2360,27 @@ class ContestantSerialiser(serializers.ModelSerializer):
         model = Contestant
         exclude = ("predefined_gate_times",)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        self._limit_tracker_contact(data, instance)
+        return data
+
+    def _limit_tracker_contact(self, data, instance) -> None:
+        """The tracker entries of the crew members are their e-mail addresses: only for the contest's managers and the person."""
+        devices = data.get("tracker_id_display")
+        if not devices or viewer_manages_contest(self.context, instance.navigation_task.contest):
+            return
+        own_email = (getattr(_viewer_of(self.context), "email", None) or "").lower()
+        crew = instance.team.crew
+        private = {
+            (person.email or "").lower()
+            for person in (crew.member1, crew.member2)
+            if person is not None and (person.email or "").lower() != own_email
+        }
+        for device in devices:
+            if (device.get("tracker") or "").lower() in private:
+                device["tracker"] = ""
+
     gate_times = serializers.JSONField(
         help_text="Dictionary where the keys are gate names (must match the gate names in the route file) and the "
         "values are $date-time strings (with time zone). Missing values will be populated from internal "
@@ -2532,6 +2671,11 @@ class ContestantNestedTeamSerialiser(ContestantSerialiser):
         model = Contestant
         list_serializer_class = FilteredContestantNestedTeamSerialiser
         exclude = ("predefined_gate_times",)
+
+    def to_representation(self, instance):
+        # The team field limits the crew's contact details by the contest of this flight
+        self._crew_contact_contest_id = instance.navigation_task.contest_id
+        return super().to_representation(instance)
 
     def create(self, validated_data):
         team_data = validated_data.pop("team")
@@ -3266,7 +3410,6 @@ class ContestResultsDetailsSerialiser(CountryFieldMixin, serializers.ModelSerial
     contestsummary_set = ContestSummaryNestedSerialiser(many=True)
     task_set = TaskNestedSerialiser(many=True)
     time_zone = TimeZoneSerializerField(required=True)
-    permission_change_contest = serializers.BooleanField(read_only=True)
     country = CountryField(required=False)
     # The place and the points of each team in each task when the overall result is made from standings points; null
     # for a contest that sums its task scores

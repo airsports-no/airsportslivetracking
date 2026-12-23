@@ -327,7 +327,7 @@ def post_task_summary_change(sender, instance: TaskSummary, **kwargs):
 
     def send_update():
         ws = WebsocketFacade()
-        ws.transmit_contest_results(None, contest)
+        ws.transmit_contest_results(contest)
 
     transaction.on_commit(send_update)
 
@@ -345,7 +345,7 @@ def push_contest_summary_change(sender, instance: ContestSummary, **kwargs):
 
     def send_update():
         ws = WebsocketFacade()
-        ws.transmit_contest_results(None, contest)
+        ws.transmit_contest_results(contest)
 
     transaction.on_commit(send_update)
 
@@ -373,7 +373,7 @@ def push_task_change(sender, instance: Task, **kwargs):
     contest = instance.contest
 
     def send_update():
-        WebsocketFacade().transmit_contest_results(None, contest)
+        WebsocketFacade().transmit_contest_results(contest)
 
     transaction.on_commit(send_update)
 
@@ -418,7 +418,7 @@ def push_test_change(sender, instance: TaskTest, **kwargs):
 
     def send_update():
         ws = WebsocketFacade()
-        ws.transmit_contest_results(None, contest)
+        ws.transmit_contest_results(contest)
 
     transaction.on_commit(send_update)
 

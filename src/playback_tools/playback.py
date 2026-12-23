@@ -5,10 +5,17 @@ from urllib.parse import urlencode
 import logging
 import requests
 import gpxpy
+import math
+from dataclasses import dataclass
+from typing import Optional
 
 from display.calculators.contestant_processor import ContestantProcessor
 from display.utilities.calculator_termination_utilities import cancel_termination_request
-from display.utilities.coordinate_utilities import calculate_speed_between_points, calculate_bearing
+from display.utilities.coordinate_utilities import (
+    calculate_bearing,
+    calculate_distance_lat_lon,
+    calculate_speed_between_points,
+)
 
 from django.db import transaction
 from django.db.models import F
@@ -197,10 +204,208 @@ def validate_gpx_file(file):
             for point in segment.points:
                 if point.time is None or point.time.tzinfo is None:
                     raise InvalidGpxTimeFormatException("Timezone information is missing")
+    return gpx
 
 
 class GpxImportError(ValueError):
     """A GPX file that cannot be scored: it cannot be read, or has no position with a time. In words for the caller."""
+
+
+# A GPX file can hold a second stream of positions interleaved with the aircraft's own (seen on 2026-12-12: phone-recorded
+# files with, every second, a point a few milliseconds after the real one but kilometres away, often with a negative
+# altitude). Scored as one track, the aircraft jumps back and forth between the two, which wrecks the gate, corridor and
+# backtracking scoring. So the points are split into streams, each point going to the longest stream it can be reached
+# from at no more than GPX_MAXIMUM_PLAUSIBLE_SPEED_KNOTS (a jump of up to GPX_OUTLIER_MINIMUM_DISTANCE_METRES always counts
+# as reachable: GPS noise between points close in time), and only the stream with the most points is imported.
+GPX_MAXIMUM_PLAUSIBLE_SPEED_KNOTS = 400
+GPX_OUTLIER_MINIMUM_DISTANCE_METRES = 300
+# Streams compared with each point, the most recently extended first: bounds the work for a file full of noise
+GPX_MAXIMUM_STREAMS_COMPARED = 20
+
+
+def _is_reachable(previous: dict, point: dict) -> bool:
+    distance = calculate_distance_lat_lon(
+        (previous["latitude"], previous["longitude"]), (point["latitude"], point["longitude"])
+    )
+    if distance <= GPX_OUTLIER_MINIMUM_DISTANCE_METRES:
+        return True
+    seconds = max(abs((point["device_time"] - previous["device_time"]).total_seconds()), 1.0)
+    return distance / 1852 / (seconds / 3600) <= GPX_MAXIMUM_PLAUSIBLE_SPEED_KNOTS
+
+
+def _streams(points: list[dict]) -> list[list[dict]]:
+    """The streams the points are split into (see GPX_MAXIMUM_PLAUSIBLE_SPEED_KNOTS), the most recently extended last."""
+    streams: list[list[dict]] = []  # the most recently extended last
+    longest: Optional[list[dict]] = None
+    for point in points:
+        compared = streams[-GPX_MAXIMUM_STREAMS_COMPARED:]
+        # The longest stream is always compared too, so a burst of noise cannot push the aircraft's own stream out of the
+        # window and split its track in two
+        if longest is not None and not any(stream is longest for stream in compared):
+            compared = [longest] + compared
+        candidates = [stream for stream in compared if _is_reachable(stream[-1], point)]
+        if candidates:
+            stream = max(candidates, key=len)
+            # By identity: list.remove() compares the streams' contents point by point
+            del streams[next(i for i in range(len(streams) - 1, -1, -1) if streams[i] is stream)]
+        else:
+            stream = []
+        stream.append(point)
+        streams.append(stream)
+        if longest is None or len(stream) > len(longest):
+            longest = stream
+    return streams
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number:,} {singular if number == 1 else plural}"
+
+
+@dataclass(frozen=True)
+class GpxPointsSummary:
+    """How many of the points in a GPX file were imported, and why the others were left out."""
+
+    total: int  # every track point in the file
+    kept: int
+    # No time (an upload through the API is refused for this, see validate_gpx_file)
+    without_time: int = 0
+    # Not numbers, or outside -90..90 / -180..180
+    invalid_coordinates: int = 0
+    # In a stream of two or more points beside the main one: a second track interleaved with the aircraft's
+    second_track: int = 0
+    # Alone in its stream: reachable from no other point without an impossible speed
+    impossible_speed: int = 0
+
+    @property
+    def left_out(self) -> int:
+        return self.without_time + self.invalid_coordinates + self.second_track + self.impossible_speed
+
+    def as_dict(self) -> dict:
+        return {
+            "total": self.total,
+            "kept": self.kept,
+            "left_out": self.left_out,
+            "second_track": self.second_track,
+            "impossible_speed": self.impossible_speed,
+            "invalid_coordinates": self.invalid_coordinates,
+            "without_time": self.without_time,
+        }
+
+    def message(self) -> str:
+        """For the organiser who uploaded the file, in plain words; empty when nothing was left out."""
+        if not self.left_out:
+            return ""
+        reasons = []
+        if self.second_track:
+            reasons.append(f"{self.second_track:,} belonged to a second track interleaved with the aircraft's")
+        if self.impossible_speed:
+            speeds = "an impossible speed" if self.impossible_speed == 1 else "impossible speeds"
+            reasons.append(f"{self.impossible_speed:,} implied {speeds}")
+        if self.invalid_coordinates:
+            reasons.append(f"{self.invalid_coordinates:,} had invalid coordinates")
+        if self.without_time:
+            reasons.append(f"{self.without_time:,} had no time")
+        listed = reasons[0] if len(reasons) == 1 else ", ".join(reasons[:-1]) + " and " + reasons[-1]
+        verb = "was" if self.left_out == 1 else "were"
+        return (
+            f"{self.left_out:,} of {_count(self.total, 'point', 'points')} in the uploaded file {verb} left out: {listed}. "
+            "The import will leave these points out; check the file if this is unexpected."
+        )
+
+
+def gpx_points_to_positions(gpx, device_id: str) -> list[dict]:
+    """
+    The positions of the points with a time in a parsed GPX file, in file order, keeping only the main stream of points (see
+    GPX_MAXIMUM_PLAUSIBLE_SPEED_KNOTS). Speed and course are derived from the previous position kept.
+    """
+    return gpx_points_to_positions_with_summary(gpx, device_id)[0]
+
+
+def summarise_gpx_points(gpx) -> GpxPointsSummary:
+    """What gpx_points_to_positions would keep of a parsed GPX file and leave out, without building the positions."""
+    return _main_points_and_summary(gpx)[1]
+
+
+def gpx_points_to_positions_with_summary(gpx, device_id: str) -> tuple[list[dict], GpxPointsSummary]:
+    """gpx_points_to_positions, and what it left out."""
+    main_points, summary = _main_points_and_summary(gpx)
+    return _positions(main_points, device_id), summary
+
+
+def _main_points_and_summary(gpx) -> tuple[list[dict], GpxPointsSummary]:
+    total = 0
+    without_time = 0
+    invalid_coordinates = 0
+    points = []
+    for track in gpx.tracks:
+        for segment in track.segments:
+            for point in segment.points:
+                total += 1
+                if not point.time:
+                    without_time += 1
+                    continue
+                try:
+                    latitude, longitude = float(point.latitude), float(point.longitude)
+                    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+                        raise ValueError(f"coordinates {latitude}, {longitude} are not numbers")
+                    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                        raise ValueError(f"coordinates {latitude}, {longitude} are out of range")
+                    points.append(
+                        {
+                            "latitude": latitude,
+                            "longitude": longitude,
+                            "altitude": float(point.elevation) if point.elevation else 0,
+                            "device_time": point.time,
+                        }
+                    )
+                except Exception as e:
+                    invalid_coordinates += 1
+                    logger.warning(f"Skipping GPX point {len(points)} due to error: {e}")
+    streams = _streams(points)
+    main = max(streams, key=len) if streams else []  # the main stream: only it is imported
+    left_out_streams = [stream for stream in streams if stream is not main]
+    summary = GpxPointsSummary(
+        total=total,
+        kept=len(main),
+        without_time=without_time,
+        invalid_coordinates=invalid_coordinates,
+        second_track=sum(len(stream) for stream in left_out_streams if len(stream) > 1),
+        impossible_speed=sum(1 for stream in left_out_streams if len(stream) == 1),
+    )
+    return main, summary
+
+
+def _positions(points: list[dict], device_id: str) -> list[dict]:
+    positions = []
+    previous_point = None
+    for index, point in enumerate(points):
+        speed = 0.0
+        course = 0.0
+        if previous_point:
+            speed = calculate_speed_between_points(
+                (previous_point["latitude"], previous_point["longitude"]),
+                (point["latitude"], point["longitude"]),
+                previous_point["device_time"],
+                point["device_time"],
+            )
+            course = calculate_bearing(
+                (previous_point["latitude"], previous_point["longitude"]),
+                (point["latitude"], point["longitude"]),
+            )
+        position = {
+            "deviceId": device_id,
+            "id": index,
+            "latitude": point["latitude"],
+            "longitude": point["longitude"],
+            "altitude": point["altitude"],
+            "attributes": {"batteryLevel": 1.0, "course": course},
+            "speed": speed,
+            "course": course,
+            "device_time": point["device_time"],
+        }
+        positions.append(position)
+        previous_point = position
+    return positions
 
 
 def insert_gpx_file(contestant_object: "Contestant", file):
@@ -211,44 +416,9 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     except Exception as error:
         logger.exception("Failed parsing GPX file")
         raise GpxImportError("The GPX file could not be read") from error
-    positions = []
-    index = 0
-    previous_point = None
-    for track in gpx.tracks:
-        for segment in track.segments:
-            for point in segment.points:
-                if point.time:
-                    try:
-                        speed = 0.0
-                        course = 0.0
-                        if previous_point:
-                            speed = calculate_speed_between_points(
-                                (previous_point["latitude"], previous_point["longitude"]),
-                                (float(point.latitude), float(point.longitude)),
-                                previous_point["device_time"],
-                                point.time,
-                            )
-                            # logger.debug(f"speed: {speed}")
-                            course = calculate_bearing(
-                                (previous_point["latitude"], previous_point["longitude"]),
-                                (point.latitude, point.longitude),
-                            )
-                        point_dict = {
-                            "deviceId": contestant_object.tracker_device_id,
-                            "id": index,
-                            "latitude": float(point.latitude),
-                            "longitude": float(point.longitude),
-                            "altitude": float(point.elevation) if point.elevation else 0,
-                            "attributes": {"batteryLevel": 1.0, "course": course},
-                            "speed": speed,
-                            "course": course,
-                            "device_time": point.time,
-                        }
-                        positions.append(point_dict)
-                        previous_point = point_dict
-                        index += 1
-                    except Exception as e:
-                        logger.warning(f"Skipping point {index} due to error: {e}")
+    positions, summary = gpx_points_to_positions_with_summary(gpx, contestant_object.tracker_device_id)
+    if summary.left_out:
+        logger.info(f"{contestant_object}: Left out GPX points: {summary.as_dict()}")
 
     # if len(positions) > 0:
     #     first_time = positions[0]["device_time"]

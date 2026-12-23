@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  exitFullscreen,
+  getFullscreenElement,
+  isFullscreenSupported,
+  onFullscreenChange,
+  requestElementFullscreen,
+} from '../../utils/fullscreen';
 import { ColumnDef, createColumnHelper } from '@tanstack/react-table';
 import { DataTable } from '../../components/common/DataTable/DataTable';
 import { useContestResultsWebSocket } from '../../hooks/useContestResultsWebSocket';
 import { ContestSummary, Task } from '../../store/contestResultsStore';
-import { useContestResultsStore } from '../../store/contestResultsStore';
+import { canEditContest, useContestResultsStore } from '../../store/contestResultsStore';
 import { EditableCell } from '../../components/common/DataTable/EditableCell';
 import { useScoreUpdates } from '../../hooks/useScoreUpdates';
 import { TaskModal } from './TaskModal';
@@ -67,18 +74,17 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenSupported = useMemo(() => isFullscreenSupported(), []);
 
   useEffect(() => {
-    const handleFullscreenChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    return onFullscreenChange(() => setIsFullscreen(getFullscreenElement() === containerRef.current));
   }, []);
 
   const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+    if (getFullscreenElement()) {
+      exitFullscreen().catch(() => {});
     } else {
-      containerRef.current?.requestFullscreen().catch(() => {});
+      requestElementFullscreen(containerRef.current).catch(() => {});
     }
   }, []);
 
@@ -87,6 +93,9 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
   const error = useContestResultsStore((state) => state.error);
   const wsConnected = useContestResultsStore((state) => state.wsConnected);
   const fetchResults = useContestResultsStore((state) => state.fetchResults);
+  // Only when the results shown and the permission both belong to this contest (mutations below target contestId)
+  const canChangeContest = useContestResultsStore((state) => canEditContest(state, contestId));
+  const fetchPermissions = useContestResultsStore((state) => state.fetchPermissions);
   const createOrUpdateTask = useContestResultsStore((state) => state.createOrUpdateTask);
   const createOrUpdateTest = useContestResultsStore((state) => state.createOrUpdateTest);
   const deleteTask = useContestResultsStore((state) => state.deleteTask);
@@ -103,9 +112,10 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
   useEffect(() => {
     if (contestId) {
       fetchResults(contestId);
+      fetchPermissions(contestId);
       fetchContest(contestId).then(setContest);
     }
-  }, [contestId, fetchResults]);
+  }, [contestId, fetchResults, fetchPermissions]);
 
   useContestResultsWebSocket(contestId); // Listen for real-time updates
   const { updateContestSummary, updateTaskSummary, updateTestResult } = useScoreUpdates(); // Use the new hook
@@ -223,7 +233,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
   };
 
   const updateMyData = async (rowIndex: number, columnId: string, value: any) => {
-    if (!results || !results.permission_change_contest) return;
+    if (!results || !canChangeContest) return;
 
     const row = data[rowIndex];
     const teamId = row.team.id;
@@ -258,7 +268,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
           cell: (info) => (
             <div className="flex items-center gap-2">
               <span className="align-middle crew-name">{teamRankingTable(info.getValue())}</span>
-              {results.permission_change_contest && info.row.original.team?.id && (
+              {canChangeContest && info.row.original.team?.id && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -283,7 +293,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
           header: () => (
             <div className="flex items-center gap-2">
               <span>Σ</span>
-              {results.permission_change_contest && (
+              {canChangeContest && (
                 <button
                   onClick={handleNewTask}
                   className="btn btn-xs btn-ghost"
@@ -296,7 +306,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
           ),
           enableSorting: true,
           sortDescFirst: results.summary_score_sorting_direction?.toUpperCase() === 'DESC',
-          cell: results.permission_change_contest && !results.autosum_scores ? EditableCell : (info) => info.getValue(),
+          cell: canChangeContest && !results.autosum_scores ? EditableCell : (info) => info.getValue(),
           meta: {
             fixedSortDirection: results.summary_score_sorting_direction,
           },
@@ -326,7 +336,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
                     {test.heading} (w {test.weight ?? 1})
                   </span>
                   <ScoreColumnNote scoring={scoringOf(test)} />
-                  {results.permission_change_contest && (
+                  {canChangeContest && (
                     <div className="flex items-center gap-1">
                       <button
                         onClick={(e) => {
@@ -379,7 +389,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
               enableSorting: true,
               sortDescFirst: test.sorting?.toUpperCase() === 'DESC',
               cell:
-                results.permission_change_contest && test.navigation_task === null
+                canChangeContest && test.navigation_task === null
                   ? EditableCell
                   : (info) => <ResultCell value={info.getValue()} scoring={scoringOf(test)} teamId={info.row.original.id} />,
               meta: {
@@ -417,7 +427,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
               ) : (
                 provisionalScorings(task).length > 0 && <ScoreColumnNote scoring={provisionalScorings(task)[0]} showScale={false} />
               )}
-              {results.permission_change_contest && (
+              {canChangeContest && (
                 <div className="flex items-center gap-1">
                   <button
                     onClick={(e) => {
@@ -482,7 +492,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
           enableSorting: true,
           sortDescFirst: task.summary_score_sorting_direction?.toUpperCase() === 'DESC',
           cell:
-            results.permission_change_contest && !task.autosum_scores
+            canChangeContest && !task.autosum_scores
               ? EditableCell
               : standings
                 ? (info) => (
@@ -505,7 +515,7 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
     });
 
     return baseColumns;
-  }, [results, contestId, expandedTasks, standings]);
+  }, [results, canChangeContest, contestId, expandedTasks, standings]);
 
   const data = useMemo(() => {
     if (!results) return [];
@@ -621,10 +631,12 @@ export const ContestResultsTable: React.FC<ContestResultsTableProps> = () => {
           </div>
           <h2 className="text-2xl font-bold text-center">{results.name}</h2>
           <div className="flex-1 flex justify-end gap-2">
-            <button type="button" onClick={toggleFullscreen} className="btn btn-sm btn-outline gap-2">
-              {isFullscreen ? <Minimize2Icon size={16} /> : <Maximize2Icon size={16} />}
-              {isFullscreen ? 'Exit full screen' : 'Full screen'}
-            </button>
+            {fullscreenSupported && (
+              <button type="button" onClick={toggleFullscreen} className="btn btn-sm btn-outline gap-2">
+                {isFullscreen ? <Minimize2Icon size={16} /> : <Maximize2Icon size={16} />}
+                {isFullscreen ? 'Exit full screen' : 'Full screen'}
+              </button>
+            )}
             <a
               href={reverse('contests-results-csv', contestId ?? 0)}
               className="btn btn-sm btn-outline gap-2"

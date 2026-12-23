@@ -51,6 +51,17 @@ GPX_VALID_TZ_AWARE = """<?xml version="1.0" encoding="UTF-8"?>
   </trkseg></trk>
 </gpx>"""
 
+# The third point is 1 degree (60 NM) away, a second after the second one
+GPX_WITH_A_STRAY_POINT = """<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test">
+  <trk><trkseg>
+    <trkpt lat="60.0" lon="11.0"><time>2026-01-01T10:00:00Z</time></trkpt>
+    <trkpt lat="60.0005" lon="11.0"><time>2026-01-01T10:00:01Z</time></trkpt>
+    <trkpt lat="61.0" lon="11.0"><time>2026-01-01T10:00:02Z</time></trkpt>
+    <trkpt lat="60.001" lon="11.0"><time>2026-01-01T10:00:03Z</time></trkpt>
+  </trkseg></trk>
+</gpx>"""
+
 
 class TestValidateGpxFile(TestCase):
     def test_timeless_point_raises_invalid_gpx_time_exception_not_attributeerror(self):
@@ -145,3 +156,86 @@ class TestGpxTrackRestActionValidatesBeforeDestroying(APITestCase):
         self.assertEqual(self.contestant.track_version, track_version_before + 1)
         mock_import.apply_async.assert_called_once()
 
+
+    @patch("display.viewsets.import_gpx_track")
+    def test_multipart_upload_resets_track_and_dispatches_import(self, mock_import, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        track_version_before = self.contestant.track_version
+        upload = SimpleUploadedFile("track.gpx", GPX_VALID_TZ_AWARE.encode("utf-8"), content_type="application/gpx+xml")
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.contestant.refresh_from_db()
+        self.assertEqual(self.contestant.track_version, track_version_before + 1)
+        mock_import.apply_async.assert_called_once_with((self.contestant.pk, GPX_VALID_TZ_AWARE))
+
+    def test_multipart_invalid_gpx_does_not_reset_track(self, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        track_version_before = self.contestant.track_version
+        upload = SimpleUploadedFile("track.gpx", GPX_TIMELESS_POINT.encode("utf-8"))
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 400)
+        self.contestant.refresh_from_db()
+        self.assertEqual(self.contestant.track_version, track_version_before)
+
+    @patch("display.viewsets.MAX_GPX_UPLOAD_BYTES", 10)
+    def test_multipart_too_large_file_is_rejected_without_reset(self, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        track_version_before = self.contestant.track_version
+        upload = SimpleUploadedFile("track.gpx", GPX_VALID_TZ_AWARE.encode("utf-8"))
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("too large", str(response.content))
+        self.contestant.refresh_from_db()
+        self.assertEqual(self.contestant.track_version, track_version_before)
+
+
+    @patch("display.viewsets.import_gpx_track")
+    def test_valid_file_answers_without_a_warning(self, mock_import, *args):
+        encoded = base64.b64encode(GPX_VALID_TZ_AWARE.encode("utf-8")).decode("utf-8")
+        response = self.client.post(self.url, data={"track_file": encoded}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual({}, response.json())
+
+    @patch("display.viewsets.import_gpx_track")
+    def test_left_out_points_are_reported_to_the_uploader(self, mock_import, *args):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        upload = SimpleUploadedFile(
+            "track.gpx", GPX_WITH_A_STRAY_POINT.encode("utf-8"), content_type="application/gpx+xml"
+        )
+        response = self.client.post(self.url, data={"track_file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(
+            "1 of 4 points in the uploaded file was left out: 1 implied an impossible speed. The import will leave "
+            "these points out; check the file if this is unexpected.",
+            response.json()["warning"],
+        )
+        self.assertEqual(3, response.json()["left_out_points"]["kept"])
+        self.assertEqual(1, response.json()["left_out_points"]["impossible_speed"])
+        mock_import.apply_async.assert_called_once_with((self.contestant.pk, GPX_WITH_A_STRAY_POINT))
+
+
+class TestMaxSizeUploadHandler(TestCase):
+    """A body without Content-Length (chunked) is cut off while it is read, before it reaches memory or disk."""
+
+    def test_passes_chunks_through_up_to_the_limit(self):
+        from display.viewsets import _MaxSizeUploadHandler
+
+        handler = _MaxSizeUploadHandler(limit=10)
+        self.assertEqual(handler.receive_data_chunk(b"12345", 0), b"12345")
+        self.assertEqual(handler.receive_data_chunk(b"67890", 5), b"67890")
+        self.assertFalse(handler.exceeded)
+
+    def test_stops_the_upload_past_the_limit(self):
+        from django.core.files.uploadhandler import StopUpload
+
+        from display.viewsets import _MaxSizeUploadHandler
+
+        handler = _MaxSizeUploadHandler(limit=10)
+        handler.receive_data_chunk(b"12345678", 0)
+        with self.assertRaises(StopUpload):
+            handler.receive_data_chunk(b"901", 8)
+        self.assertTrue(handler.exceeded)

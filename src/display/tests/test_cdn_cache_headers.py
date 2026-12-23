@@ -17,7 +17,6 @@ from django.test import SimpleTestCase, TransactionTestCase
 from guardian.shortcuts import assign_perm
 
 from display.default_scorecards.default_scorecard_fai_precision_2020 import get_default_scorecard
-from display.viewsets import score_data_version
 from display.models import (
     Aeroplane,
     Contest,
@@ -30,6 +29,7 @@ from display.models import (
     Route,
     Team,
 )
+from display.viewsets import SLICE_IMMUTABLE_GRACE_AFTER_FINISH, score_data_version
 from utilities.mock_utilities import TraccarMock
 
 
@@ -231,6 +231,40 @@ class CDNCacheHeadersTests(TransactionTestCase):
         response = self.client.get(self._slice_versioned_url(minute_index, self.contestant.track_version))
 
         self.assertEqual(response.status_code, 200)
+        self.assertIn("s-maxage=31536000", response["Cache-Control"])
+
+    # --- 3b-i. finished_by_time passing must not freeze a slice while the calculator is behind. ---
+    def _versioned_slice_after_finish(self, finished_ago: datetime.timedelta, calculator_finished: bool):
+        self._make_public()
+        minute_index = _far_past_minute_index()
+        window_start = datetime.datetime.fromtimestamp(minute_index * 60, tz=datetime.timezone.utc)
+        ContestantReceivedPosition.objects.create(
+            contestant=self.contestant,
+            time=window_start + datetime.timedelta(seconds=10),
+            latitude=60.0,
+            longitude=11.0,
+        )
+        Contestant.objects.filter(pk=self.contestant.pk).update(
+            finished_by_time=datetime.datetime.now(datetime.timezone.utc) - finished_ago
+        )
+        self.contestant.refresh_from_db()
+        self.contestant.contestanttrack.calculator_finished = calculator_finished
+        self.contestant.contestanttrack.save()
+        return self.client.get(self._slice_versioned_url(minute_index, self.contestant.track_version))
+
+    def test_slice_after_finished_by_time_with_running_calculator_is_cached_briefly(self):
+        response = self._versioned_slice_after_finish(datetime.timedelta(hours=1), calculator_finished=False)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("s-maxage=31536000", response["Cache-Control"])
+
+    def test_slice_with_finished_calculator_gets_the_one_year_cache_even_before_finished_by_time(self):
+        response = self._versioned_slice_after_finish(datetime.timedelta(hours=-1), calculator_finished=True)
+        self.assertIn("s-maxage=31536000", response["Cache-Control"])
+
+    def test_slice_long_after_finished_by_time_gets_the_one_year_cache_without_calculator_finish(self):
+        response = self._versioned_slice_after_finish(
+            SLICE_IMMUTABLE_GRACE_AFTER_FINISH + datetime.timedelta(hours=1), calculator_finished=False
+        )
         self.assertIn("s-maxage=31536000", response["Cache-Control"])
 
     # --- 3b-ii. A caller cannot forge a future/mismatched version to poison the CDN: the

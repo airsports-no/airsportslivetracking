@@ -29,6 +29,7 @@ from typing import Callable, Iterable, Optional, Sequence
 from unittest.mock import patch
 
 from display.calculators.calculator_factory import calculator_factory
+from display.calculators.calculator_output import LiveCalculatorOutput
 from display.calculators.contestant_processor import ContestantProcessor, ScoreAccumulator
 from display.calculators.gate_calculator import GateCalculator
 from display.calculators.update_score_message import UpdateScoreMessage
@@ -723,7 +724,7 @@ def make_score_applier(contestant) -> ContestantProcessor:
     processor.contestant = contestant
     processor.scorecard = contestant.navigation_task.scorecard
     processor.accumulated_scores = ScoreAccumulator()
-    processor.gate_scores = {}
+    processor.output = LiveCalculatorOutput(contestant)
     processor.suppress_side_effects = not is_quality_task(contestant.navigation_task)
     processor.score = initial_track_score(contestant.navigation_task)
     return processor

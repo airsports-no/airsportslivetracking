@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 import time
 from io import BytesIO
 from typing import Optional
@@ -110,8 +111,8 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
     app of the pilot or the copilot with it as their tracking id. One definition for the termination of concurrent flights,
     the overlap check of saved flights and the overlap check of the scheduling preview.
     """
-    # Mirrors Contestant.get_tracker_ids(): the physical tracker; the pilot's app and the copilot's, if there is one (also
-    # when only the pilot is tracked); the copilot's app alone
+    # Mirrors Contestant.get_tracker_ids(): the physical tracker; the pilot's app (pilot's app only, or either app); the
+    # copilot's app (copilot's app only, or either app)
     return Q(
         Q(tracking_device=TRACKING_DEVICE, tracker_device_id__in=tracker_ids)
         | Q(
@@ -119,12 +120,36 @@ def tracker_identity_q(tracker_ids, tracking_service) -> Q:
             team__crew__member1__app_tracking_id__in=tracker_ids,
         )
         | Q(
-            tracking_device__in=(TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT),
+            tracking_device__in=(TRACKING_COPILOT, TRACKING_PILOT_AND_COPILOT),
             team__crew__member2__app_tracking_id__in=tracker_ids,
-        )
-        | Q(tracking_device=TRACKING_COPILOT, team__crew__member2__app_tracking_id__in=tracker_ids),
+        ),
         tracking_service=tracking_service,
     )
+
+
+
+# The form datetime.isoformat() writes for a stored gate time: a four-digit year, optional fraction, optional UTC offset
+# of whole hours and quarter hours. Only these take the fast path; anything else (corrupt values seen in production,
+# such as "0026-09-23T00:22:07.608034-00:14:44" or an offset with seconds) is left to dateutil, which decides as before.
+_GATE_TIME_FAST_PATH = re.compile(
+    r"(?P<year>\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-](?P<hours>\d{2}):(?P<minutes>00|15|30|45))?"
+)
+
+
+def _parse_gate_time(value: str) -> datetime.datetime:
+    """
+    A stored gate time (an ISO 8601 string, as written by datetime.isoformat()). For the well-formed values above,
+    datetime.fromisoformat() gives the same result as dateutil and is about 50 times faster: Contestant.gate_times
+    parses every gate's time on each call, and the live calculators call it for every position they send (11 ms for a
+    162-gate route). Everything else goes to dateutil, so a value it rejects is still rejected.
+    """
+    match = _GATE_TIME_FAST_PATH.fullmatch(value)
+    if match and 1900 <= int(match["year"]) <= 2200 and int(match["hours"] or 0) <= 14:
+        try:
+            return datetime.datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    return dateutil.parser.parse(value)
 
 
 class Contestant(models.Model):
@@ -504,8 +529,9 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
                 first_gate = self.navigation_task.route.waypoints[0]
                 last_gate = self.navigation_task.route.waypoints[-1]
 
-                first_gate_time = self.gate_times[first_gate.name]
-                last_gate_time = self.gate_times[last_gate.name]
+                gate_times = self.gate_times
+                first_gate_time = gate_times[first_gate.name]
+                last_gate_time = gate_times[last_gate.name]
                 route_duration = (last_gate_time - first_gate_time).total_seconds()
                 route_duration_progress = (latest_time - first_gate_time).total_seconds()
                 route_progress = 100 * route_duration_progress / route_duration
@@ -1106,7 +1132,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             if payload:
                 try:
                     return {
-                        key: dateutil.parser.parse(value) if isinstance(value, str) else value
+                        key: _parse_gate_time(value) if isinstance(value, str) else value
                         for key, value in payload.items()
                     }
                 except (ValueError, OverflowError, TypeError):
@@ -1167,7 +1193,10 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         if self.tracking_device == TRACKING_DEVICE:
             return [self.tracker_device_id]
-        if self.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT):
+        if self.tracking_device == TRACKING_PILOT:
+            # Only the pilot's phone: accepting either phone is what TRACKING_PILOT_AND_COPILOT is for
+            return [self.team.crew.member1.app_tracking_id]
+        if self.tracking_device == TRACKING_PILOT_AND_COPILOT:
             trackers = [self.team.crew.member1.app_tracking_id]
             if self.team.crew.member2 is not None:
                 trackers.append(self.team.crew.member2.app_tracking_id)
@@ -1186,7 +1215,10 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         if self.tracking_device == TRACKING_DEVICE:
             # A raw physical tracker has no associated Person, so there is no simulator ID to report.
             return []
-        if self.tracking_device in (TRACKING_PILOT, TRACKING_PILOT_AND_COPILOT):
+        if self.tracking_device == TRACKING_PILOT:
+            # Only the pilot's phone: accepting either phone is what TRACKING_PILOT_AND_COPILOT is for
+            return [self.team.crew.member1.simulator_tracking_id]
+        if self.tracking_device == TRACKING_PILOT_AND_COPILOT:
             trackers = [self.team.crew.member1.simulator_tracking_id]
             if self.team.crew.member2 is not None:
                 trackers.append(self.team.crew.member2.simulator_tracking_id)

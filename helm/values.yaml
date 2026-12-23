@@ -105,7 +105,9 @@ liveCalculator:
   concurrency: 12
   slotsPerPod: 12
   requestCpu: 750m
-  requestMemory: 1536Mi
+  # Raised from 1536Mi (2026-12-12): with 12 calculators a pod used 2.3-2.6Gi, and every time its node ran short
+  # of memory the calculator was evicted first, as the pod furthest above its request (four times in one contest).
+  requestMemory: 3Gi
   limitCpu: 3000m
   # Raised from 2560Mi after a real contest day (2026-09-19, 84 flights): peak observed
   # container memory was 2290Mi (89% of the old limit, no OOMKill yet but no margin left),
