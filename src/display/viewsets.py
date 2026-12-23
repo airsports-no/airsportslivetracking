@@ -7,6 +7,7 @@ import logging
 import math
 import uuid
 from collections import OrderedDict
+from typing import Optional
 from urllib import parse
 
 import dateutil.parser
@@ -304,6 +305,54 @@ from websocket_channels import WebsocketFacade, generate_contestant_data_block
 SLICE_IMMUTABLE_GRACE_AFTER_FINISH = datetime.timedelta(hours=24)
 
 logger = logging.getLogger(__name__)
+
+
+def get_navigation_task_in_contest(contest_pk, navigation_task_pk) -> NavigationTask:
+    """
+    The navigation task of a nested URL (contests/<contest_pk>/navigationtasks/<navigationtask_pk>/...), only if it
+    belongs to that contest: 404 otherwise. The permission classes check the contest in the URL, so a task loaded by its
+    own pk alone could belong to a contest the permission check never looked at.
+    """
+    return get_object_or_404(NavigationTask, pk=navigation_task_pk, contest_id=contest_pk)
+
+
+class NavigationTaskInContestMixin:
+    """
+    For the viewsets nested under contests/<contest_pk>/navigationtasks/<navigationtask_pk>/: a write answers 404 when the
+    task is not one of the contest's (after the permission checks, which look at the contest, so only somebody who may
+    change the contest of the URL gets that far), and the contestants are kept to the task and the contest of the URL.
+    A read is only narrowed: a list is then empty and a detail 404, as for a task the caller may not see, so a read
+    does not tell whether a private task exists. The same viewsets are also reached without those URL parts (the
+    top-level contestant/ route); nothing is narrowed there.
+    """
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if request.method in permissions.SAFE_METHODS:
+            return
+        contest_pk = self.kwargs.get("contest_pk")
+        navigation_task_pk = self.kwargs.get("navigationtask_pk")
+        if contest_pk is not None and navigation_task_pk is not None:
+            get_navigation_task_in_contest(contest_pk, navigation_task_pk)
+
+    def url_navigation_task(self) -> Optional[NavigationTask]:
+        """The task of the URL, or None when the URL has none (or it is not one of the contest's)."""
+        navigation_task_pk = self.kwargs.get("navigationtask_pk")
+        if navigation_task_pk is None:
+            return None
+        try:
+            return get_navigation_task_in_contest(self.kwargs.get("contest_pk"), navigation_task_pk)
+        except Http404:
+            return None
+
+    def scope_contestants_to_url(self, queryset):
+        navigation_task_pk = self.kwargs.get("navigationtask_pk")
+        contest_pk = self.kwargs.get("contest_pk")
+        if navigation_task_pk:
+            queryset = queryset.filter(navigation_task_id=navigation_task_pk)
+        if contest_pk:
+            queryset = queryset.filter(navigation_task__contest_id=contest_pk)
+        return queryset
 
 
 class AssignContestTokenSerializer(serializers.Serializer):
@@ -2234,6 +2283,21 @@ class ContestTeamViewSet(ModelViewSet):
             context["user_person"] = Person.objects.filter(email=self.request.user.email).first()
         return context
 
+    def _assert_contest_of_url(self, serializer):
+        # contest is a writable field of ContestTeamSerialiser: a registration may only be created in, or moved to, the
+        # contest of the URL (whose permissions were checked), never another one named in the body.
+        contest = serializer.validated_data.get("contest")
+        if contest is not None and contest.pk != int(self.kwargs["contest_pk"]):
+            raise drf_exceptions.ValidationError({"contest": "The registration must belong to the contest of the URL."})
+
+    def perform_create(self, serializer):
+        self._assert_contest_of_url(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._assert_contest_of_url(serializer)
+        serializer.save()
+
     def get_queryset(self):
         contest_id = self.kwargs.get("contest_pk")
         contests = get_objects_for_user(
@@ -3560,7 +3624,7 @@ _NAVIGATION_TASK_NESTED_SCHEMA_VIEW = extend_schema_view(
 
 
 @_NAVIGATION_TASK_NESTED_SCHEMA_VIEW
-class ContestantTeamIdViewSet(ModelViewSet):
+class ContestantTeamIdViewSet(NavigationTaskInContestMixin, ModelViewSet):
     queryset = Contestant.objects.all()
     permission_classes = [
         ContestantPublicPermissions | (permissions.IsAuthenticated & ContestantNavigationTaskContestPermissions)
@@ -3585,16 +3649,14 @@ class ContestantTeamIdViewSet(ModelViewSet):
                 navigation_task__is_public=True,
                 navigation_task__contest__is_public=True,
             )
-        ).filter(navigation_task_id=navigation_task_id)
+        ).filter(navigation_task_id=navigation_task_id, navigation_task__contest_id=self.kwargs.get("contest_pk"))
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        try:
-            navigation_task = get_object_or_404(NavigationTask, pk=self.kwargs.get("navigationtask_pk"))
+        # Only a task of the URL's contest; without one the serialiser's create answers 404
+        navigation_task = self.url_navigation_task()
+        if navigation_task is not None:
             context.update({"navigation_task": navigation_task})
-        except Http404:
-            # This has to be handled where we retrieve the context
-            pass
         return context
 
 
@@ -3791,7 +3853,7 @@ class _MaxSizeUploadHandler(FileUploadHandler):
         )
     }
 )
-class ContestantViewSet(ModelViewSet):
+class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
     queryset = Contestant.objects.all()
     permission_classes = [
         ContestantPublicPermissions | (permissions.IsAuthenticated & ContestantNavigationTaskContestPermissions)
@@ -3818,7 +3880,6 @@ class ContestantViewSet(ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
-        navigation_task_id = self.kwargs.get("navigationtask_pk")
         if self.request.method in permissions.SAFE_METHODS:
             qs = Contestant.objects.filter(visible_navigation_tasks_q(self.request.user, prefix="navigation_task__"))
         else:
@@ -3835,8 +3896,7 @@ class ContestantViewSet(ModelViewSet):
                     navigation_task__contest__is_public=True,
                 )
             )
-        if navigation_task_id:
-            qs = qs.filter(navigation_task_id=navigation_task_id)
+        qs = self.scope_contestants_to_url(qs)
         if self.request.method in permissions.SAFE_METHODS:
             qs = qs.select_related(
                 "navigation_task__contest",
@@ -3851,14 +3911,10 @@ class ContestantViewSet(ModelViewSet):
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        try:
-            navigation_task_id = self.kwargs.get("navigationtask_pk")
-            if navigation_task_id:
-                navigation_task = get_object_or_404(NavigationTask, pk=navigation_task_id)
-                context.update({"navigation_task": navigation_task})
-        except Http404:
-            # This has to be handled where we retrieve the context
-            pass
+        # Only a task of the URL's contest; without one the serialiser's create answers 404
+        navigation_task = self.url_navigation_task()
+        if navigation_task is not None:
+            context.update({"navigation_task": navigation_task})
         return context
 
     def create(self, request, *args, **kwargs):
@@ -4525,6 +4581,15 @@ class ContestantViewSet(ModelViewSet):
         recalculate_live_data_for_contestant.apply_async((contestant.pk,))
         return Response({"detail": "Started loading track."})
 
+    def _assert_contestant_in_url_scope(self, contestant) -> None:
+        """
+        After the crew/manager check of the photo observation actions (which look the contestant up by its own pk, for the
+        app's top-level route): on a nested route the contestant must also be of the URL's task and contest, 404 otherwise.
+        Checked after the authorisation, so somebody who may not act on the contestant gets the same 403 either way.
+        """
+        if not self.scope_contestants_to_url(Contestant.objects.filter(pk=contestant.pk)).exists():
+            raise Http404("No such contestant in this navigation task")
+
     @staticmethod
     def _is_crew_member(user, contestant) -> bool:
         email = (user.email or "").lower()
@@ -4561,6 +4626,7 @@ class ContestantViewSet(ModelViewSet):
         is_manager = request.user.has_perm("display.change_contest", contestant.navigation_task.contest)
         if not (is_manager or self._is_crew_member(request.user, contestant)):
             raise drf_exceptions.PermissionDenied("You can only register observations for your own flight")
+        self._assert_contestant_in_url_scope(contestant)
         serialiser = PhotoObservationRegistrationSerialiser(data=request.data)
         serialiser.is_valid(raise_exception=True)
         try:
@@ -4618,6 +4684,7 @@ class ContestantViewSet(ModelViewSet):
         is_manager = request.user.has_perm("display.change_contest", contestant.navigation_task.contest)
         if not (is_manager or self._is_crew_member(request.user, contestant)):
             raise drf_exceptions.PermissionDenied("You can only see the observation photos of your own flight")
+        self._assert_contestant_in_url_scope(contestant)
         enabled = contestant.navigation_task.allow_observation_registration
         photos = []
         numbers = {}
@@ -4666,6 +4733,9 @@ class ContestantViewSet(ModelViewSet):
             pk=pk,
         )
         is_manager = request.user.has_perm("display.change_contest", contestant.navigation_task.contest)
+        if is_manager or self._is_crew_member(request.user, contestant):
+            # Only for those who may act on the flight, so that the others get the same 403 either way
+            self._assert_contestant_in_url_scope(contestant)
         if not is_manager:
             if not self._is_crew_member(request.user, contestant):
                 raise drf_exceptions.PermissionDenied("You can only cancel observations of your own flight")
@@ -5037,11 +5107,22 @@ class TaskTestViewSet(ModelViewSet):
         # Task.contest - but it must still belong to the URL's contest, otherwise
         # an organiser with change_contest on contest A could attach a test to a
         # task in contest B by supplying {"task": <id in contest B>}.
-        contest_id = self.kwargs.get("contest_pk")
-        task = serializer.validated_data.get("task")
-        if task is not None and str(task.contest_id) != str(contest_id):
-            raise drf_exceptions.ValidationError("The selected task does not belong to this contest.")
+        self._assert_in_contest_of_url(serializer)
         serializer.save()
+
+    def perform_update(self, serializer):
+        self._assert_in_contest_of_url(serializer)
+        serializer.save()
+
+    def _assert_in_contest_of_url(self, serializer):
+        # task and navigation_task are writable fields of TaskTestSerialiser: both must be of the URL's contest
+        contest_id = int(self.kwargs["contest_pk"])
+        task = serializer.validated_data.get("task")
+        if task is not None and task.contest_id != contest_id:
+            raise drf_exceptions.ValidationError("The selected task does not belong to this contest.")
+        navigation_task = serializer.validated_data.get("navigation_task")
+        if navigation_task is not None and navigation_task.contest_id != contest_id:
+            raise drf_exceptions.ValidationError("The selected navigation task does not belong to this contest.")
 
     def destroy(self, request, *args, **kwargs):
         task_test = self.get_object()
