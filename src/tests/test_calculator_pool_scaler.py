@@ -450,3 +450,55 @@ class TestRunIterationRecoversFromARealDeadConnection:
 
         assert self._in_thread(scenario) == 4  # the bug: every poll fails on the same dead connection
 
+
+class TestStartupShrinkGrace:
+    """
+    Right after the scaler starts it may grow the pool but not shrink it: a running count read before the calculators'
+    heartbeats are back (the processor used to clear the whole cache on every start) must not shrink the pool under them.
+    """
+
+    CONFIG = TestReconcileOnceIndependentFloor.CONFIG
+
+    def _reconcile(self, shrink_allowed):
+        mock_broker_redis = MagicMock()
+        mock_broker_redis.llen.return_value = 0
+        with patch("calculator_pool_scaler._patch_replicas") as mock_patch:
+            _reconcile_once(MagicMock(), mock_broker_redis, MagicMock(), self.CONFIG, shrink_allowed=shrink_allowed)
+        return mock_patch
+
+    @patch("calculator_pool_scaler.count_all_running", return_value=0)
+    @patch("calculator_pool_scaler._current_replicas", return_value=2)
+    @patch("calculator_pool_scaler._scheduled_contestant_pks", return_value=[])
+    def test_does_not_shrink_during_the_grace(self, mock_scheduled, mock_current, mock_running):
+        self._reconcile(shrink_allowed=False).assert_not_called()
+
+    @patch("calculator_pool_scaler.count_all_running", return_value=0)
+    @patch("calculator_pool_scaler._current_replicas", return_value=1)
+    @patch("calculator_pool_scaler._scheduled_contestant_pks", return_value=list(range(13)))
+    def test_still_grows_during_the_grace(self, mock_scheduled, mock_current, mock_running):
+        mock_patch = self._reconcile(shrink_allowed=False)
+        mock_patch.assert_called_once()
+        assert mock_patch.call_args.args[-1] == 2
+
+    @patch("calculator_pool_scaler.scaling_enabled", return_value=True)
+    @patch("calculator_pool_scaler._build_apps_api", return_value=object())
+    @patch("calculator_pool_scaler.redis.Redis")
+    @patch("calculator_pool_scaler._reconcile_once")
+    @patch("calculator_pool_scaler.close_old_connections")
+    @patch("calculator_pool_scaler.time.sleep")
+    @patch("calculator_pool_scaler.time.monotonic")
+    def test_run_forever_allows_shrinking_only_after_the_grace(
+        self, mock_monotonic, mock_sleep, mock_close_old, mock_reconcile, mock_redis, mock_build_api, mock_enabled
+    ):
+        class StopLoop(Exception):
+            pass
+
+        grace = calculator_pool_scaler.STARTUP_SHRINK_GRACE_SECONDS
+        # Start, then the moments of three polls: right away, just inside the grace, and after it.
+        mock_monotonic.side_effect = [1000.0, 1000.0, 1000.0 + grace - 1, 1000.0 + grace]
+        mock_sleep.side_effect = [None, None, StopLoop]
+
+        with pytest.raises(StopLoop):
+            calculator_pool_scaler.run_forever()
+
+        assert [c.kwargs["shrink_allowed"] for c in mock_reconcile.call_args_list] == [False, False, True]

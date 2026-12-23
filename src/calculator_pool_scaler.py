@@ -42,6 +42,13 @@ LIVE_CALCULATOR_QUEUE_KEY = "live_calculator"
 # only escalate to ERROR (Sentry) when reconciliation fails repeatedly in a row.
 RECONCILE_FAILURE_ERROR_THRESHOLD = 3
 
+# For this long after the scaler starts it may grow the pool but never shrink it. The running count comes from the
+# calculators' CALCULATOR_RUNNING_* heartbeats (30 s TTL, refreshed every <=5 s); anything that loses them around a
+# processor start (as the cache.clear() position_processor.py used to call on every start did) would otherwise read
+# as "nothing runs" on the very first poll and shrink the pool under running calculators. Two heartbeat TTLs: by then
+# every live calculator has written its heartbeat again. Delaying a shrink by a minute after a deploy costs nothing.
+STARTUP_SHRINK_GRACE_SECONDS = 60
+
 
 def scaling_enabled() -> bool:
     return settings.PRODUCTION and os.environ.get("CALCULATOR_POOL_SCALING_ENABLED", "0") == "1"
@@ -171,7 +178,13 @@ def wake_pool_if_cold():
         logger.warning(f"calculator_pool_scaler: failed to wake pool: {exc}")
 
 
-def _reconcile_once(apps_api, redis_connection: redis.Redis, cache_redis_connection: redis.Redis, config: dict):
+def _reconcile_once(
+    apps_api,
+    redis_connection: redis.Redis,
+    cache_redis_connection: redis.Redis,
+    config: dict,
+    shrink_allowed: bool = True,
+):
     scheduled_pks = _scheduled_contestant_pks(config["prewarm_minutes"])
     # count_all_running, not count_running(scheduled_pks): the latter can only ever report a
     # subset of whatever pks the schedule query just produced, collapsing the "independent floor"
@@ -197,6 +210,12 @@ def _reconcile_once(apps_api, redis_connection: redis.Redis, cache_redis_connect
             f"{running} calculators run and {queued} are queued"
         )
         return
+    if target < current and not shrink_allowed:
+        logger.info(
+            f"calculator_pool_scaler: keeping {config['deployment']} at {current} (target {target}) during the "
+            f"{STARTUP_SHRINK_GRACE_SECONDS}s startup grace"
+        )
+        return
     if target != current:
         logger.info(
             f"calculator_pool_scaler: scaling {config['deployment']} {current} -> {target} "
@@ -206,7 +225,9 @@ def _reconcile_once(apps_api, redis_connection: redis.Redis, cache_redis_connect
         _patch_replicas(apps_api, config["deployment"], config["namespace"], target)
 
 
-def _run_iteration(apps_api, redis_connection, cache_redis_connection, config: dict, consecutive_failures: int) -> int:
+def _run_iteration(
+    apps_api, redis_connection, cache_redis_connection, config: dict, consecutive_failures: int, shrink_allowed=True
+) -> int:
     """
     One poll of run_forever(): reconcile, never raise, return the updated consecutive failure count.
 
@@ -221,7 +242,7 @@ def _run_iteration(apps_api, redis_connection, cache_redis_connection, config: d
     except Exception:
         logger.warning("calculator_pool_scaler: failed to clean up old database connections", exc_info=True)
     try:
-        _reconcile_once(apps_api, redis_connection, cache_redis_connection, config)
+        _reconcile_once(apps_api, redis_connection, cache_redis_connection, config, shrink_allowed=shrink_allowed)
         return 0
     except Exception as exc:
         consecutive_failures += 1
@@ -267,6 +288,7 @@ def run_forever():
     # call in position_processor.py; child_supervision.py makes the pod restart if it dies): an unhandled exception here would kill
     # schedule-aware scaling for the rest of this pod's life - which can be
     # days - with nothing else noticing, so retry instead of propagating.
+    started = time.monotonic()
     apps_api = None
     redis_connection = None
     cache_redis_connection = None
@@ -288,6 +310,11 @@ def run_forever():
     consecutive_failures = 0
     while True:
         consecutive_failures = _run_iteration(
-            apps_api, redis_connection, cache_redis_connection, scaler_config, consecutive_failures
+            apps_api,
+            redis_connection,
+            cache_redis_connection,
+            scaler_config,
+            consecutive_failures,
+            shrink_allowed=time.monotonic() - started >= STARTUP_SHRINK_GRACE_SECONDS,
         )
         time.sleep(poll_seconds)
