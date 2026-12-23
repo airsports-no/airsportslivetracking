@@ -478,7 +478,7 @@ class HiddenRouteDataEndpointsTest(TestCase):
     def test_the_score_data_url_carries_format_4(self):
         from display.viewsets import score_data_version
 
-        self.assertTrue(score_data_version(self.contestant).endswith("-f4s0"))
+        self.assertTrue(score_data_version(self.contestant).endswith("-f5s0"))
 
     def test_the_gate_times_page_is_complete_only_for_the_organisers(self):
         url = f"{self.contestant_url}gate_times/"

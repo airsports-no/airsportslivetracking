@@ -320,16 +320,17 @@ export interface PhotoObservation {
   scored: boolean;
   // "ok", "out_of_track", "map_scale_unknown" or "no_route"
   status: string;
-  error_m: number | null;
-  error_mm: number | null;
   score_fraction: number;
   // Change to the contestant's score caused by this observation
   points: number;
-  metres_per_mm: number | null;
-  projected_latitude: number | null;
-  projected_longitude: number | null;
-  photo_projected_latitude: number | null;
-  photo_projected_longitude: number | null;
+  // Left out of the public data while the task hides secrets (they give the photo's position away)
+  error_m?: number | null;
+  error_mm?: number | null;
+  metres_per_mm?: number | null;
+  projected_latitude?: number | null;
+  projected_longitude?: number | null;
+  photo_projected_latitude?: number | null;
+  photo_projected_longitude?: number | null;
 }
 
 export interface ScoreLogEntry {

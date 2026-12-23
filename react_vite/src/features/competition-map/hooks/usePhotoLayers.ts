@@ -30,14 +30,23 @@ export function observationColour(observation: PhotoObservation): string {
     return '#dc2626';
 }
 
+const finiteOrNull = (value: number | null | undefined): number | null =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+
 export function describeObservation(observation: PhotoObservation): string {
     const time = new Date(observation.time).toLocaleTimeString();
     if (!observation.scored) {
         return `Observation of <b>${escapeHtml(observation.photo_name)}</b> at ${time}<br/>Not scored (${escapeHtml(observation.status)})`;
     }
-    const error = observation.error_mm !== null ? `${observation.error_mm.toFixed(1)} mm (${Math.round(observation.error_m ?? 0)} m) along track` : '';
-    const reason = observation.status === 'out_of_track' ? '<br/>Out of track' : '';
-    return `Observation of <b>${escapeHtml(observation.photo_name)}</b> at ${time}<br/>${error}${reason}<br/>Score fraction: ${observation.score_fraction}${observation.points ? `<br/>Points: ${observation.points.toFixed(1)}` : ''}`;
+    // The error is left out of the public data while the task hides secrets: then nothing is said about it
+    const errorMm = finiteOrNull(observation.error_mm);
+    const errorM = finiteOrNull(observation.error_m);
+    const lines = [`Observation of <b>${escapeHtml(observation.photo_name)}</b> at ${time}`];
+    if (errorMm !== null) lines.push(`${errorMm.toFixed(1)} mm${errorM !== null ? ` (${Math.round(errorM)} m)` : ''} along track`);
+    if (observation.status === 'out_of_track') lines.push('Out of track');
+    lines.push(`Score fraction: ${observation.score_fraction}`);
+    if (observation.points) lines.push(`Points: ${observation.points.toFixed(1)}`);
+    return lines.join('<br/>');
 }
 
 const targetIcon = (name: string) =>

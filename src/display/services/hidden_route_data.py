@@ -12,12 +12,15 @@ Organisers get everything from the same endpoints with ``?organiser_view=true``,
 change the contest (see ``organiser_view_requested``); those answers are private and never cached by the CDN.
 
 The observation photos of a compiled route follow the photo rule instead (``photo_management.get_public_photo_names``),
-as the route's own photos already did.
+as the route's own photos already did. The judging of the crews' photo observations follows the secrets switch: while the
+task hides secrets everybody gets whether and how much an observation scored, but nothing from which the true position of
+the photo can be worked out (see ``public_photo_observation`` and ``public_observation_log_items``).
 """
 
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any, Iterable, Optional
 
 from display.services.gate_results import HIDDEN_GATES
@@ -421,3 +424,75 @@ def public_track_fields(track: Optional[dict], navigation_task) -> Optional[dict
         if key in track:
             track[key] = None
     return track
+
+
+# What of a crew's photo observation everybody may see while the task hides secrets: which photo was marked, when and
+# where (the crew's own mark, where its public track was at that time), and how it scored. Not the photo's true position
+# projected onto the track (photo_projected_*), the error along the track (error_m, error_mm: with the mark it places the
+# photo), the mark projected onto the track (projected_*: it lies on the route, hidden legs too, and on the photo when
+# the mark is on target) or the map scale.
+PUBLIC_PHOTO_OBSERVATION_FIELDS = (
+    "id",
+    "contestant",
+    "photo",
+    "photo_name",
+    "time",
+    "latitude",
+    "longitude",
+    "scored",
+    "status",
+    "score_fraction",
+    "points",
+)
+# The error in the text of an observation's score log entry and track annotation
+# (photo_observations._describe and finalize_photo_observations): "Observation A: 1.2 mm from the target (score 1)"
+_OBSERVATION_ERROR_TEXT = re.compile(r"-?\d+(?:\.\d+)? mm from the target")
+_OBSERVATION_TEXT_FIELDS = ("message", "string")
+
+
+def public_photo_observation(observation: dict, navigation_task) -> dict:
+    """A serialised photo observation as everybody may see it: without the answer while the task hides secrets."""
+    if not hides_secrets(navigation_task) or not isinstance(observation, dict):
+        return observation
+    return {key: value for key, value in observation.items() if key in PUBLIC_PHOTO_OBSERVATION_FIELDS}
+
+
+def public_photo_observations(observations: Iterable[dict], navigation_task) -> list:
+    return [public_photo_observation(observation, navigation_task) for observation in observations or []]
+
+
+def public_observation_text(gate: Optional[str], text: Optional[str], navigation_task) -> Optional[str]:
+    """The text of a score log entry or track annotation without an observation's error while the task hides secrets."""
+    if not isinstance(text, str) or not hides_secrets(navigation_task):
+        return text
+    from display.services.photo_observations import OBSERVATION_GATE_PREFIX
+
+    if not str(gate or "").startswith(OBSERVATION_GATE_PREFIX):
+        return text
+    return _OBSERVATION_ERROR_TEXT.sub("marked", text)
+
+
+def public_observation_log_items(items: Optional[list], navigation_task) -> Optional[list]:
+    """
+    Serialised score log entries or track annotations (dicts with "gate" and "message") as everybody may see them while
+    the task hides secrets: an observation's error along the track is left out of its text ("Observation A: marked
+    (score 1)"), and the annotation of a photo that was not marked, which sits on the photo itself, is left out (its
+    score log entry says that it was missed). Everything else is returned as it is.
+    """
+    if not items or not hides_secrets(navigation_task):
+        return items
+    from display.services.photo_observations import NOT_MARKED, OBSERVATION_GATE_PREFIX
+
+    result = []
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("gate") or "").startswith(OBSERVATION_GATE_PREFIX):
+            result.append(item)
+            continue
+        if "latitude" in item and NOT_MARKED in str(item.get("message") or ""):
+            continue
+        item = dict(item)
+        for key in _OBSERVATION_TEXT_FIELDS:
+            if key in item:
+                item[key] = public_observation_text(item["gate"], item[key], navigation_task)
+        result.append(item)
+    return result

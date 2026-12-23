@@ -43,6 +43,10 @@ MODE_LEGACY = "legacy"
 MODE_CIMA = "cima"
 # The score type of the observation score log entries (see ScoreLogEntry.score_type).
 OBSERVATION_SCORE_TYPE = "observation_photo"
+# The gate name of an observation's score log entry and track annotation is this and the photo's name (_gate_name).
+OBSERVATION_GATE_PREFIX = "OBS "
+# In the text of a missed observation, whose track annotation is placed on the photo (hidden_route_data leaves it out)
+NOT_MARKED = "not marked"
 
 
 # A phone clock that runs ahead by up to this much is not an error.
@@ -291,7 +295,7 @@ def calculate_score_change(contestant: Contestant, score_fraction: float) -> flo
 
 
 def _gate_name(photo: Photo) -> str:
-    return f"OBS {photo.name}"[:30]
+    return f"{OBSERVATION_GATE_PREFIX}{photo.name}"[:30]
 
 
 def _remove_existing_score(contestant: Contestant, photo: Photo) -> None:
@@ -524,7 +528,7 @@ def finalize_photo_observations(contestant: Contestant) -> int:
             contestant,
             photo,
             calculate_score_change(contestant, 0.0),
-            f"Observation {photo.name}: not marked",
+            f"Observation {photo.name}: {NOT_MARKED}",
             contestant.finished_by_time,
             latitude,
             longitude,

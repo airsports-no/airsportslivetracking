@@ -96,7 +96,7 @@ export async function fetchContestantPaginatedTrack(contestId: number, navigatio
  * The shape of the score data, part of its versioned URL like the server's SCORE_DATA_FORMAT (display/viewsets.py) that
  * it must equal: a finished flight's copy cached for a year before a field was added is then not asked for again.
  */
-export const SCORE_DATA_FORMAT = 4;
+export const SCORE_DATA_FORMAT = 5;
 
 export async function fetchContestantScoreData(contestId: number, navigationTaskId: number, contestantId: number, trackVersion?: number, scoreVersion?: number, displaySecrets?: boolean): Promise<ContestantScoreData> {
   // When the caller already knows the contestant's current track/score version (it's part of
