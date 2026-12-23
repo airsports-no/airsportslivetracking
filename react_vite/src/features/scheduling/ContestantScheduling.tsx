@@ -152,7 +152,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
     useEffect(() => {
         if (!contestId || !navigationTaskId) return;
         let active = true;
-        Promise.all([fetchContestTeams(Number(contestId)), fetchNavigationTask(Number(contestId), Number(navigationTaskId))])
+        Promise.all([fetchContestTeams(Number(contestId)), fetchNavigationTask(Number(contestId), Number(navigationTaskId), true)])
             .then(([teams, task]) => {
                 if (active) applyLoaded(teams, task);
             })
@@ -173,7 +173,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
         try {
             const [teams, task] = await Promise.all([
                 fetchContestTeams(Number(contestId)),
-                fetchNavigationTask(Number(contestId), Number(navigationTaskId)),
+                fetchNavigationTask(Number(contestId), Number(navigationTaskId), true),
             ]);
             applyLoaded(teams, task);
         } catch (error: any) {
@@ -352,7 +352,7 @@ const SchedulingPage: React.FC<{ contestId?: string; navigationTaskId?: string }
             // Revert to server data for this contestant only
             if (contestId && navigationTaskId) {
                 try {
-                    replaceContestant(await fetchContestant(Number(contestId), Number(navigationTaskId), contestantId));
+                    replaceContestant(await fetchContestant(Number(contestId), Number(navigationTaskId), contestantId, true));
                 } catch (fetchError: any) {
                     console.error('Failed to revert contestant data:', fetchError);
                     reload(); // Fallback to full reload if single fetch fails

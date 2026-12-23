@@ -232,7 +232,9 @@ class TestAdministrativePenalties(TestCase):
         payload = score_response.json()["compiled_effective_route_payload"]
         self.assertEqual(payload["observation_judging_mode"], "external_manual")
         self.assertEqual(payload["manual_adjudication_categories"], ["observation", "map"])
-        self.assertEqual(payload["observation_photos"][0]["evidence_category"], "observation")
+        # The score data is public: the observation photos' positions are the answer, left out (the task does not use
+        # observation registration); organisers get them from the compiled evidence
+        self.assertEqual(payload["observation_photos"], [])
         self.assertEqual(mock_score_push.call_count, 0)
         self.assertEqual(mock_annotation_push.call_count, 0)
 

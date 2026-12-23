@@ -41,7 +41,7 @@ const NavigationTaskDetailPage: React.FC = () => {
     const isLatest = latestLoad.current.start();
     try {
       if (silent !== true) setLoading(true);
-      const data = await fetchNavigationTask(Number(contestId), Number(navigationTaskId));
+      const data = await fetchNavigationTask(Number(contestId), Number(navigationTaskId), { organiserView: true });
       if (!isLatest()) return false;
       setTask(data as unknown as NavigationTaskDetail);
       setError(null);

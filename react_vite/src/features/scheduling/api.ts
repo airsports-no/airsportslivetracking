@@ -174,8 +174,12 @@ export const fetchContestTeams = async (contestPk: number) => {
     return response.json();
 };
 
-export const fetchNavigationTask = async (contestPk: number, navigationTaskPk: number) => {
-    const url = reverse("navigationtasks-detail", contestPk, navigationTaskPk);
+// organiserView: the organiser's own view, with hidden gates and tracker device ids (see competition-map/api.ts); the
+// server gives anybody else the public view.
+const withOrganiserView = (url: string, organiserView: boolean) => (organiserView ? `${url}?organiser_view=true` : url);
+
+export const fetchNavigationTask = async (contestPk: number, navigationTaskPk: number, organiserView = false) => {
+    const url = withOrganiserView(reverse("navigationtasks-detail", contestPk, navigationTaskPk), organiserView);
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) {
         throw new ApiAccessError(response.status, "Failed to fetch navigation task");
@@ -183,8 +187,8 @@ export const fetchNavigationTask = async (contestPk: number, navigationTaskPk: n
     return response.json();
 };
 
-export const fetchContestant = async (contestId: number, navigationTaskId: number, contestantId: number) => {
-    const url = reverse("contestants-detail", contestId, navigationTaskId, contestantId);
+export const fetchContestant = async (contestId: number, navigationTaskId: number, contestantId: number, organiserView = false) => {
+    const url = withOrganiserView(reverse("contestants-detail", contestId, navigationTaskId, contestantId), organiserView);
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) {
         throw new Error(`Failed to fetch contestant ${contestantId}`);
