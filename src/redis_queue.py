@@ -9,12 +9,18 @@ from live_tracking_map.settings import REDIS_HOST, REDIS_PORT, REDIS_PASSWORD
 logger = logging.getLogger(__name__)
 
 
+# The namespace of the per-contestant position queues. The live queue of a contestant is "<namespace>:<pk>", a
+# recalculation's "<namespace>:override_<pk>". These lists have no TTL, so that the volatile-lru eviction policy can
+# never drop a queued position: what leaves them behind removes them (see display/services/position_queue_cleanup.py).
+DEFAULT_NAMESPACE = "contestant_processor_queue"
+
+
 class RedisEmpty(Exception):
     pass
 
 
 class RedisQueue:
-    def __init__(self, queue_name: str, namespace: str = "contestant_processor_queue", subscribe: Dict = None):
+    def __init__(self, queue_name: str, namespace: str = DEFAULT_NAMESPACE, subscribe: Dict = None):
         self.queue_name = f"{namespace}:{queue_name}"
         try:
             logger.debug("Attempting to connect to {}:{}".format(REDIS_HOST, REDIS_PORT))
@@ -40,6 +46,11 @@ class RedisQueue:
     def push(self, item: Any):
         if self.redis_handle:
             self.redis_handle.lpush(self.queue_name, pickle.dumps(item))
+
+    def clear(self):
+        """Deletes the whole queue."""
+        if self.redis_handle:
+            self.redis_handle.delete(self.queue_name)
 
     @property
     def size(self) -> int:

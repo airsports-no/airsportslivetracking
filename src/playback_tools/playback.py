@@ -134,12 +134,11 @@ def recalculate_live_contestant(contestant: "Contestant"):
         logger.debug(f"Loaded {len(track)} positions")
         cancel_termination_request(contestant.pk)
         contestant_processor = ContestantProcessor(contestant, live_processing=False, queue_name_override=queue_name, recalculate=True)
-        contestant_processor.run()
-        while not q.empty():
-            try:
-                q.pop()
-            except RedisEmpty:
-                break
+        try:
+            contestant_processor.run()
+        finally:
+            # Also when the run fails: the queue has no TTL and would otherwise keep the whole track in Redis.
+            q.clear()
     else:
         logger.warning("Empty track for contestant, ignoring")
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
@@ -182,13 +181,11 @@ def recalculate_from_existing_positions_sync(contestant: "Contestant"):
         # Actually, let's be safe and evaluate the list.
         
         contestant_processor = ContestantProcessor(contestant, live_processing=False, queue_name_override=queue_name, recalculate=True)
-        contestant_processor.run()
-        
-        while not q.empty():
-            try:
-                q.pop()
-            except RedisEmpty:
-                break
+        try:
+            contestant_processor.run()
+        finally:
+            # Also when the run fails: the queue has no TTL and would otherwise keep the whole track in Redis.
+            q.clear()
     else:
         logger.warning(f"No existing positions found for contestant {contestant}")
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
@@ -473,10 +470,9 @@ def insert_gpx_file(contestant_object: "Contestant", file):
     q.append(None)
     cancel_termination_request(contestant_object.pk)
     contestant_processor = ContestantProcessor(contestant_object, live_processing=False, queue_name_override=queue_name, recalculate=True)
-    contestant_processor.run()
-    while not q.empty():
-        try:
-            q.pop()
-        except RedisEmpty:
-            break
+    try:
+        contestant_processor.run()
+    finally:
+        # Also when the run fails: the queue has no TTL and would otherwise keep the whole track in Redis.
+        q.clear()
     Contestant.objects.filter(pk=contestant_object.pk).update(track_version=F("track_version") + 1)
