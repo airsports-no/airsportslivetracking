@@ -58,24 +58,64 @@ from display.utilities.tracking_definitions import TrackingService
 logger = logging.getLogger(__name__)
 
 
-def invalidate_contest_list_cache(sender, **kwargs):
-    try:
-        # Use a timestamp-based base to ensure that after a cache clear or redeploy,
-        # the version doesn't restart at 1. This prevents ETags from matching
-        # old stale data cached in CDNs or browsers.
-        version = cache.get("contest_list_version")
-        if version is None:
-            # Initialize with current timestamp (e.g., 1713960000)
-            new_version = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-        else:
-            new_version = int(version) + 1
+CONTEST_LIST_VERSION_KEY = "contest_list_version"
 
-        cache.set("contest_list_version", new_version, timeout=None)
-        logger.debug(f"Updated contest_list_version to {new_version} due to change in {sender}")
+# Contestant fields that neither the contest list nor the contest detail (ContestSerialiser, with its
+# NavigationTasksLightSerialiser and ContestantTickerSerialiser) shows or filters on. A save(update_fields=...) that
+# touches only these does not change any list, so it does not bump contest_list_version: the position processor and
+# the live calculators write some of them during a contest, and every bump makes every browser and the CDN fetch the
+# lists again. Deliberately short: a field missing here only costs a needless bump, a field wrongly here leaves a
+# list stale for 24 hours. finished_by_time is not here (the ticker of active contestants shows it).
+CONTESTANT_FIELDS_NOT_IN_CONTEST_LISTS = frozenset(
+    {
+        "has_been_tracked_by_simulator",
+        "blocked_positions_at",
+        "mock_positions_at",
+        "predefined_gate_times",
+        "annotation_index",
+        "track_version",
+        "score_version",
+    }
+)
+
+
+def _fresh_contest_list_version() -> int:
+    # Timestamp-based so that a missing key (a cleared cache) never starts again at a number an ETag in a CDN or a
+    # browser was already made from.
+    return int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+
+
+def bump_contest_list_version():
+    """
+    Atomically increments contest_list_version (Redis INCR). When the key is missing it is created with a fresh
+    timestamp (add, so a concurrent bump is not overwritten); it is never set back to a lower number. Kept in the
+    default cache with no timeout: Redis evicts only keys with a TTL (volatile-lru), and nothing flushes that cache in
+    production any more (see settings.CACHES).
+    """
+    try:
+        try:
+            new_version = cache.incr(CONTEST_LIST_VERSION_KEY)
+        except ValueError:
+            # Missing key. If another process creates it first, add() fails and the increment is retried.
+            new_version = _fresh_contest_list_version()
+            if not cache.add(CONTEST_LIST_VERSION_KEY, new_version, timeout=None):
+                new_version = cache.incr(CONTEST_LIST_VERSION_KEY)
+        logger.debug(f"Updated contest_list_version to {new_version}")
     except Exception as e:
+        # Redis is down: nothing can be written. get_contest_list_version() then serves a fresh timestamp per request.
         logger.error(f"Failed to update contest_list_version: {e}")
-        # Fallback to current timestamp if increment fails
-        cache.set("contest_list_version", int(datetime.datetime.now(datetime.timezone.utc).timestamp()), timeout=None)
+
+
+def invalidate_contest_list_cache(sender, **kwargs):
+    """
+    Bumps contest_list_version once the change is committed, not in post_save: a list request between the save and
+    the commit would otherwise read the old rows and cache them for 24 hours under the new version (#742 was the same
+    for gate_scorecard_version). Outside a transaction on_commit runs at once; on a rollback it never runs.
+    """
+    update_fields = kwargs.get("update_fields")
+    if sender is Contestant and update_fields and set(update_fields) <= CONTESTANT_FIELDS_NOT_IN_CONTEST_LISTS:
+        return
+    transaction.on_commit(bump_contest_list_version)
 
 
 @receiver(post_save, sender=Contest)

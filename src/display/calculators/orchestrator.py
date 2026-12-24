@@ -42,6 +42,19 @@ DANGER_LEVEL_REPORT_INTERVAL = 5
 # scaling with how long a tracker happens to stay on.
 TRACK_HISTORY_LENGTH = 300
 
+# When the flight is over (see Orchestrator.update_flight_ended): after the aircraft was seen flying, it passed a
+# landing gate (or a landing was inferred from its speed), or it stood still for a minute. Only measured positions count,
+# not those interpolated over a gap (they carry the speed of the fix after the gap): at 1 Hz a count of positions is a
+# number of seconds, with a slower tracker it takes longer.
+# Below this speed the aircraft is standing (GPS noise of a parked receiver stays well below it).
+LANDED_SPEED_THRESHOLD_KT = 6
+LANDED_SAMPLE_COUNT = 60
+# Airborne evidence: this fast for this many consecutive positions after the first gate event. Faster than any taxiing,
+# and longer than the part of a take-off run (or an aborted take-off) above it, so a take-off gate crossed on the
+# runway, followed by a hold, a run-up or an aborted take-off, does not count as having flown.
+AIRBORNE_SPEED_THRESHOLD_KT = 30
+AIRBORNE_SAMPLE_COUNT = 20
+
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +89,19 @@ class Orchestrator:
         self.has_any_gate_passed = False
         self.has_all_gates_passed = False
         self.has_landed = False
+
+        # The flight is over (see update_flight_ended): decided from the positions alone, the same live and in a
+        # recalculation, so both stop scoring at the same position.
+        self.consecutive_airborne_positions = 0
+        self.has_been_airborne = False
+        self.consecutive_landed_positions = 0
+        # A landing gate passed (or a landing inferred) after the aircraft was seen flying: the flight ends there. One
+        # before that (a landing inferred during a hold behind the take-off gate) does not end it.
+        self.landed_after_flying = False
+        self.flight_ended = False
+        # The flight ended at a landing (not at the minute at rest): a live calculator brings the finished-by time
+        # forward (CalculatorOutput.flight_ended_at_landing).
+        self.flight_ended_at_landing = False
 
         self.position_update_lock = threading.Lock()
 
@@ -133,10 +159,6 @@ class Orchestrator:
             estimated_next_timed_gate=self.estimated_next_timed_gate,
             estimated_crossing_time=self.estimated_crossing_time,
         )
-
-    def has_the_contestant_passed_a_gate_and_landed(self) -> bool:
-        """Should return true if the contestant has started a route and then landed, signifying that it has been completed"""
-        return self.has_any_gate_passed and self.has_landed
 
     def update_score(self, update_score_message: UpdateScoreMessage) -> None:
         self.score_processing_queue.put_nowait(update_score_message)
@@ -309,6 +331,8 @@ class Orchestrator:
         elif isinstance(event, LandingPassedEvent):
             self.has_any_gate_passed = True
             self.has_landed = True
+            if self.has_been_airborne and event.ends_flight:
+                self.landed_after_flying = True
             if not event.gate.waypoint.on_curved_segment:
                 self.last_gate = event.gate
             self.contestant.record_actual_gate_time(event.gate.name, event.intersection_time)
@@ -380,9 +404,52 @@ class Orchestrator:
         if self.last_gate and self.last_gate.type == "fp":
             self.passed_finishpoint()
 
+        self.update_flight_ended(position)
+
         if self.live_processing and self.last_danger_level_report + DANGER_LEVEL_REPORT_INTERVAL < time.time():
             self.last_danger_level_report = time.time()
             self.report_calculator_danger_level()
+
+    def update_flight_ended(self, position: ContestantReceivedPosition):
+        """
+        Decides from the positions whether the flight is over: after the first gate event (a take-off gate, the
+        starting point, or a missed gate), the aircraft has been seen flying (AIRBORNE_SAMPLE_COUNT consecutive
+        measured positions faster than AIRBORNE_SPEED_THRESHOLD_KT), and then passes a landing gate (or a landing is
+        inferred from its speed), or stands still for LANDED_SAMPLE_COUNT consecutive measured positions. A gate event
+        alone (crossing the take-off gate on the runway, or a gate missed while still on the ground) is not enough: a
+        hold, a run-up or an aborted take-off after it does not end the flight, nor does a landing inferred during
+        such a hold.
+        Positions interpolated over a gap are not counted (they copy the speed of the fix after the gap). Once over,
+        the processor stops scoring (ContestantProcessor.score_position), live and in a recalculation alike.
+        """
+        if self.flight_ended or not self.has_any_gate_passed:
+            return
+        if self.landed_after_flying:
+            self.flight_ended = True
+            self.flight_ended_at_landing = True
+            logger.info(f"{self.contestant}: flight over at {position.time}: landed after flying")
+            return
+        if getattr(position, "interpolated", False):
+            return
+        speed = position.speed if position.speed is not None else 0
+        if not self.has_been_airborne:
+            if speed > AIRBORNE_SPEED_THRESHOLD_KT:
+                self.consecutive_airborne_positions += 1
+                if self.consecutive_airborne_positions >= AIRBORNE_SAMPLE_COUNT:
+                    self.has_been_airborne = True
+            else:
+                self.consecutive_airborne_positions = 0
+            return
+        if speed < LANDED_SPEED_THRESHOLD_KT:
+            self.consecutive_landed_positions += 1
+        else:
+            self.consecutive_landed_positions = 0
+        if self.consecutive_landed_positions >= LANDED_SAMPLE_COUNT:
+            self.flight_ended = True
+            logger.info(
+                f"{self.contestant}: flight over at {position.time}: standing still for "
+                f"{self.consecutive_landed_positions} positions after flying"
+            )
 
     def finished_processing(self):
         """

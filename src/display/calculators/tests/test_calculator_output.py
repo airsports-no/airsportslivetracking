@@ -147,7 +147,7 @@ PROCESSOR_PATCHES = (
     patch("display.calculators.contestant_processor.calculator_is_terminated"),
     patch("display.calculators.contestant_processor.get_traccar_instance"),
     patch("display.calculators.contestant_processor.RedisQueue"),
-    patch("display.calculators.contestant_processor.calculator_factory", return_value=MagicMock()),
+    patch("display.calculators.contestant_processor.calculator_factory", return_value=MagicMock(flight_ended=False)),
     patch("display.calculators.contestant_processor.post_slack_competition_message"),
     patch("threading.Thread"),
 )
@@ -501,7 +501,7 @@ class RecalculationEndTest(ContestantFixture, TransactionTestCase):
             self.termination_state = self.state(contestant)
 
         messages = iter(flight())
-        orchestrator = MagicMock()
+        orchestrator = MagicMock(flight_ended=False)
         replaced = ("Thread", "calculator_factory", "RedisQueue", "calculator_is_alive", "calculator_is_terminated")
         patches = [patcher for patcher in PROCESSOR_PATCHES if patcher.attribute not in replaced]
         queue = MagicMock()

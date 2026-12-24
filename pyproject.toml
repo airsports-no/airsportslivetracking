@@ -50,6 +50,9 @@ exclude = [
     "site-packages",
     "venv",
     "fly_master_data_test.py",
+    # Python 2 sources (print statements); not importable under Python 3.
+    "src/gdl90/decoder.py",
+    "src/gdl90/messagesuat.py",
 ]
 
 # Same as Black.

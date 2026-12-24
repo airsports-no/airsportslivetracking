@@ -8,6 +8,7 @@
     "build": "vite build",
     "watch": "vite build --watch",
     "lint": "eslint .",
+    "typecheck": "node scripts/check-tsc-baseline.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

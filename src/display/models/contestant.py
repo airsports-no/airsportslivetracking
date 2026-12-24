@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models, IntegrityError
+from django.db import models, IntegrityError, transaction
 from django.db.models import F, Q, QuerySet
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -1541,18 +1541,36 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         """
         Reset all scoring and the track to start again
         """
-        from display.models import PlayingCard
+        from display.models import ContestantTrack, PlayingCard
+        from websocket_channels import sends_deferred_until_commit
 
-        PlayingCard.clear_cards(self)
-        self.scorelogentry_set.all().delete()
-        self.trackannotation_set.all().delete()
-        self.gatecumulativescore_set.all().delete()
-        self.actualgatetime_set.all().delete()
-        self.contestantreceivedposition_set.all().delete()
-        self.contestanttrack.reset()
-        type(self).objects.filter(pk=self.pk).update(
-            score_version=F("score_version") + 1, track_version=F("track_version") + 1
-        )
+        # All or nothing: a failure part way used to leave, for instance, the log deleted but the track and the
+        # positions kept. The websocket messages the steps send are built and sent after the commit (and dropped on a
+        # rollback).
+        with sends_deferred_until_commit(), transaction.atomic():
+            # The task's tracks first, in primary key order, as display.services.task_scoring._recompute locks them:
+            # the reset below writes this track and then recomputes the task, and taking this track's lock before the
+            # others would deadlock with a recomputation running at the same time. (Without a join, like there: a
+            # locking read over a join would lock the contestant rows as well.)
+            task_contestant_ids = list(
+                type(self).objects.filter(navigation_task_id=self.navigation_task_id).values_list("pk", flat=True)
+            )
+            list(
+                ContestantTrack.objects.select_for_update()
+                .filter(contestant_id__in=task_contestant_ids)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            PlayingCard.clear_cards(self)
+            self.scorelogentry_set.all().delete()
+            self.trackannotation_set.all().delete()
+            self.gatecumulativescore_set.all().delete()
+            self.actualgatetime_set.all().delete()
+            self.contestantreceivedposition_set.all().delete()
+            self.contestanttrack.reset()
+            type(self).objects.filter(pk=self.pk).update(
+                score_version=F("score_version") + 1, track_version=F("track_version") + 1
+            )
         self.refresh_from_db(fields=["score_version", "track_version"])
 
     def generate_processing_statistics(self) -> bytes:

@@ -1,10 +1,11 @@
 import datetime
 from unittest.mock import MagicMock, patch
+
 from django.test import TestCase
+
 from display.calculators.contestant_processor import ContestantProcessor
-from display.models import Contestant, NavigationTask, Contest, Scorecard, Route, Team, Crew, Aeroplane, Person
+from display.models import Aeroplane, Contest, Contestant, Crew, NavigationTask, Person, Route, Scorecard, Team
 from display.models.contestant_track import ContestantTrack
-from display.models.contestant_utility_models import ContestantReceivedPosition
 from utilities.mock_utilities import TraccarMock
 
 
@@ -62,178 +63,64 @@ class TestContestantProcessorAutoTerminate(TestCase):
             "deviceId": "test_device",
         }
 
-    @patch("websocket_channels.WebsocketFacade")
-    @patch("display.calculators.contestant_processor.calculator_is_alive")
-    @patch("display.calculators.contestant_processor.WebsocketFacade")
-    @patch("display.calculators.contestant_processor.get_traccar_instance")
-    @patch("display.calculators.contestant_processor.RedisQueue")
-    @patch("display.calculators.contestant_processor.calculator_factory")
-    @patch("display.calculators.contestant_processor.post_slack_competition_message")
-    def test_proactive_termination_on_low_speed(
-        self,
-        mock_slack,
-        mock_calc_factory,
-        mock_redis_queue,
-        mock_traccar_factory,
-        mock_ws,
-        mock_alive,
-        mock_ws_channels,
-        *args,
-    ):
-        mock_orchestrator = MagicMock()
-        mock_orchestrator.has_any_gate_passed = True
-        mock_orchestrator.has_the_contestant_passed_a_gate_and_landed.return_value = False
-        mock_calc_factory.return_value = mock_orchestrator
+    def processor(self, orchestrator, live: bool) -> ContestantProcessor:
+        patches = [
+            patch("websocket_channels.WebsocketFacade"),
+            patch("display.calculators.contestant_processor.calculator_is_alive"),
+            patch("display.calculators.contestant_processor.WebsocketFacade"),
+            patch("display.calculators.contestant_processor.get_traccar_instance"),
+            patch("display.calculators.contestant_processor.RedisQueue"),
+            patch("display.calculators.contestant_processor.calculator_factory", return_value=orchestrator),
+            patch("display.calculators.contestant_processor.post_slack_competition_message"),
+            patch("threading.Thread"),  # no threads, to avoid hangs
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if live:
+            return ContestantProcessor(self.contestant, live_processing=True)
+        return ContestantProcessor(self.contestant, live_processing=False, recalculate=True)
 
-        mock_queue_instance = mock_redis_queue.return_value
-        mock_queue_instance.pop.return_value = None
-        mock_queue_instance.size = 0
+    def score(self, processor: ContestantProcessor, count: int) -> int:
+        """Scores `count` positions as run() does, stopping where score_position says so; the number scored."""
+        start_time = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        to_save = []
+        for i in range(count):
+            data = self.create_mock_position_data(start_time + datetime.timedelta(seconds=i), 5.0)
+            position = self.contestant.generate_position_block_for_contestant(data, data["device_time"])
+            if processor.score_position(position, to_save):
+                return i + 1
+        return count
 
-        # Prevent threads from starting to avoid hangs
-        with patch("threading.Thread"):
-            processor = ContestantProcessor(self.contestant, live_processing=True)
+    def test_scoring_stops_where_the_orchestrator_says_the_flight_is_over(self, *args):
+        """The processor follows the orchestrator's decision (Orchestrator.update_flight_ended), live and in a
+        recalculation alike; what run() then does (end, or store the rest unscored) is tested in
+        test_flight_over_after_landing.RunStopsWhenTheFlightIsOverTest."""
+        for live in (True, False):
+            with self.subTest(live=live):
+                orchestrator = MagicMock()
+                orchestrator.flight_ended = False
+                orchestrator.flight_ended_at_landing = False
 
-            start_time = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+                def calculate_score(position, orchestrator=orchestrator, calls=[0]):
+                    calls[0] += 1
+                    if calls[0] == 42:
+                        orchestrator.flight_ended = True
 
-            # Manually simulate the loop in run()
-            for i in range(65):
-                position_data = self.create_mock_position_data(start_time + datetime.timedelta(seconds=i), 5.0)
-                p = self.contestant.generate_position_block_for_contestant(position_data, position_data["device_time"])
+                orchestrator.calculate_score.side_effect = calculate_score
+                processor = self.processor(orchestrator, live)
+                self.assertEqual(self.score(processor, 65), 42)
+                self.assertEqual(orchestrator.calculate_score.call_count, 42)
 
-                # Logic from run():
-                all_positions = [p]  # Simplified for test
-                for position in all_positions:
-                    processor.orchestrator.calculate_score(position)
-                    if (
-                        processor.live_processing
-                        and processor.orchestrator.has_any_gate_passed
-                        and not processor.track_terminated
-                    ):
-                        if position.speed < 10:
-                            processor.consecutive_low_speed_positions += 1
-                        else:
-                            processor.consecutive_low_speed_positions = 0
-                        if processor.consecutive_low_speed_positions >= 60:
-                            processor.notify_termination("Inferred landing")
-                            break
-                if processor.track_terminated:
-                    break
-
-            self.assertTrue(processor.track_terminated)
-            self.assertEqual(processor.consecutive_low_speed_positions, 60)
-            self.assertEqual(mock_orchestrator.calculate_score.call_count, 60)
-
-    @patch("websocket_channels.WebsocketFacade")
-    @patch("display.calculators.contestant_processor.calculator_is_alive")
-    @patch("display.calculators.contestant_processor.WebsocketFacade")
-    @patch("display.calculators.contestant_processor.get_traccar_instance")
-    @patch("display.calculators.contestant_processor.RedisQueue")
-    @patch("display.calculators.contestant_processor.calculator_factory")
-    @patch("display.calculators.contestant_processor.post_slack_competition_message")
-    def test_no_termination_if_no_gates_passed(
-        self,
-        mock_slack,
-        mock_calc_factory,
-        mock_redis_queue,
-        mock_traccar_factory,
-        mock_ws,
-        mock_alive,
-        mock_ws_channels,
-        *args,
-    ):
-        mock_orchestrator = MagicMock()
-        mock_orchestrator.has_any_gate_passed = False
-        mock_orchestrator.has_the_contestant_passed_a_gate_and_landed.return_value = False
-        mock_calc_factory.return_value = mock_orchestrator
-
-        mock_queue_instance = mock_redis_queue.return_value
-        mock_queue_instance.pop.return_value = None
-        mock_queue_instance.size = 0
-
-        with patch("threading.Thread"):
-            processor = ContestantProcessor(self.contestant, live_processing=True)
-            start_time = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
-
-            for i in range(65):
-                position_data = self.create_mock_position_data(start_time + datetime.timedelta(seconds=i), 5.0)
-                p = self.contestant.generate_position_block_for_contestant(position_data, position_data["device_time"])
-
-                all_positions = [p]
-                for position in all_positions:
-                    processor.orchestrator.calculate_score(position)
-                    if (
-                        processor.live_processing
-                        and processor.orchestrator.has_any_gate_passed
-                        and not processor.track_terminated
-                    ):
-                        if position.speed < 10:
-                            processor.consecutive_low_speed_positions += 1
-                        else:
-                            processor.consecutive_low_speed_positions = 0
-                        if processor.consecutive_low_speed_positions >= 60:
-                            processor.notify_termination("Inferred landing")
-                            break
-                if processor.track_terminated:
-                    break
-
-            self.assertFalse(processor.track_terminated)
-            self.assertEqual(processor.consecutive_low_speed_positions, 0)
-            self.assertEqual(mock_orchestrator.calculate_score.call_count, 65)
-
-    @patch("websocket_channels.WebsocketFacade")
-    @patch("display.calculators.contestant_processor.calculator_is_alive")
-    @patch("display.calculators.contestant_processor.WebsocketFacade")
-    @patch("display.calculators.contestant_processor.get_traccar_instance")
-    @patch("display.calculators.contestant_processor.RedisQueue")
-    @patch("display.calculators.contestant_processor.calculator_factory")
-    @patch("display.calculators.contestant_processor.post_slack_competition_message")
-    def test_reset_counter_on_high_speed(
-        self,
-        mock_slack,
-        mock_calc_factory,
-        mock_redis_queue,
-        mock_traccar_factory,
-        mock_ws,
-        mock_alive,
-        mock_ws_channels,
-        *args,
-    ):
-        mock_orchestrator = MagicMock()
-        mock_orchestrator.has_any_gate_passed = True
-        mock_orchestrator.has_the_contestant_passed_a_gate_and_landed.return_value = False
-        mock_calc_factory.return_value = mock_orchestrator
-
-        mock_queue_instance = mock_redis_queue.return_value
-        mock_queue_instance.pop.return_value = None
-        mock_queue_instance.size = 0
-
-        with patch("threading.Thread"):
-            processor = ContestantProcessor(self.contestant, live_processing=True)
-            start_time = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
-
-            for i in range(65):
-                speed = 20.0 if i == 30 else 5.0
-                position_data = self.create_mock_position_data(start_time + datetime.timedelta(seconds=i), speed)
-                p = self.contestant.generate_position_block_for_contestant(position_data, position_data["device_time"])
-
-                all_positions = [p]
-                for position in all_positions:
-                    processor.orchestrator.calculate_score(position)
-                    if (
-                        processor.live_processing
-                        and processor.orchestrator.has_any_gate_passed
-                        and not processor.track_terminated
-                    ):
-                        if position.speed < 10:
-                            processor.consecutive_low_speed_positions += 1
-                        else:
-                            processor.consecutive_low_speed_positions = 0
-                        if processor.consecutive_low_speed_positions >= 60:
-                            processor.notify_termination("Inferred landing")
-                            break
-                if processor.track_terminated:
-                    break
-
-            self.assertFalse(processor.track_terminated)
-            self.assertEqual(processor.consecutive_low_speed_positions, 34)
-            self.assertEqual(mock_orchestrator.calculate_score.call_count, 65)
+    def test_scoring_goes_on_while_the_flight_is_not_over(self, *args):
+        """Slow positions alone (after any gate event) do not stop the calculator: only the orchestrator's
+        flight_ended does."""
+        for live in (True, False):
+            with self.subTest(live=live):
+                orchestrator = MagicMock()
+                orchestrator.has_any_gate_passed = True
+                orchestrator.flight_ended = False
+                processor = self.processor(orchestrator, live)
+                self.assertEqual(self.score(processor, 200), 200)
+                self.assertFalse(processor.track_terminated)
+                self.assertEqual(orchestrator.calculate_score.call_count, 200)

@@ -38,6 +38,7 @@ def make_position(projector, lat, lon, time, *, altitude=0.0, speed=0.0, course=
     pos.altitude = altitude
     pos.speed = speed
     pos.course = course
+    pos.interpolated = False  # a measured position (the "flight over" rule counts only those)
     proj = projector.project_point(pos.latitude, pos.longitude)
     pos.projected_x = proj.projected_x
     pos.projected_y = proj.projected_y

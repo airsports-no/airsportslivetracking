@@ -96,11 +96,12 @@ def _scheduled_contestant_pks(lead_minutes: int) -> list[int]:
 
 
 def _queued_count(redis_connection: redis.Redis) -> int:
-    try:
-        return redis_connection.llen(LIVE_CALCULATOR_QUEUE_KEY)
-    except redis.exceptions.RedisError:
-        logger.exception("calculator_pool_scaler: failed reading queue depth, assuming 0")
-        return 0
+    """
+    Raises on a Redis error, like count_all_running() does: _reconcile_once() then aborts and _run_iteration() counts
+    a failed poll. It used to return 0, which the no-shrink guard read as "nothing queued", so a broker hiccup while
+    the heartbeats read 0 could shrink the pool under calculators about to start.
+    """
+    return redis_connection.llen(LIVE_CALCULATOR_QUEUE_KEY)
 
 
 def _current_replicas(apps_api, deployment: str, namespace: str) -> int:

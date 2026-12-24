@@ -8,6 +8,14 @@ from display.models import Contest
 from display.services.contest_visibility import can_view_contest, can_view_navigation_task, is_contest_audience
 
 
+def _without_contest_in_url(request) -> bool:
+    """
+    has_permission of the classes below for a URL without contests/<contest_pk>/: reads go on to the object
+    permissions, which look at the object's own contest; a write is refused, there is no contest to check it against.
+    """
+    return request.method in SAFE_METHODS
+
+
 class IsSuperUser(permissions.BasePermission):
     """
     Allows access only to super users.
@@ -145,7 +153,7 @@ class TeamContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         return request.user.has_perm("display.change_contest", contest)
 
@@ -176,7 +184,7 @@ class TaskContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         if request.method in SAFE_METHODS:
             return is_contest_audience(request.user, contest)
@@ -198,7 +206,7 @@ class TaskTestContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         if request.method in SAFE_METHODS:
             return is_contest_audience(request.user, contest)
@@ -220,7 +228,7 @@ class ContestTeamContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         return request.user.has_perm("display.change_contest", contest)
 
@@ -241,7 +249,7 @@ class NavigationTaskContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         if request.method in SAFE_METHODS:
             return is_contest_audience(request.user, contest)
@@ -265,7 +273,7 @@ class NavigationTaskManagerPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         return request.user.has_perm("display.change_contest", contest)
 
@@ -281,7 +289,7 @@ class NavigationTaskChangeContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            return _without_contest_in_url(request)
         contest = get_object_or_404(Contest, pk=pk)
         return request.user.has_perm("display.change_contest", contest)
 
@@ -308,7 +316,10 @@ class ContestantNavigationTaskContestPermissions(permissions.BasePermission):
     def has_permission(self, request, view):
         pk = view.kwargs.get("contest_pk")
         if not pk:
-            return True
+            # The top-level contestant/ route: an action on one contestant (detail=True) is checked against the
+            # contestant's own contest, in has_object_permission or by the action itself (the crew registering a photo
+            # observation). A write to the collection (create, create_with_team) has no contest to check against.
+            return request.method in SAFE_METHODS or bool(getattr(view, "detail", False))
         contest = get_object_or_404(Contest, pk=pk)
         if request.method in SAFE_METHODS:
             return is_contest_audience(request.user, contest)
