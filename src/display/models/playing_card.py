@@ -186,12 +186,19 @@ class PlayingCard(models.Model):
         `if not created: return poker_card` and skip them forever, since the card row already
         exists on the next attempt.
         """
-        from display.models import ScoreLogEntry, ANOMALY, TrackAnnotation
+        from display.models import ContestantTrack, ScoreLogEntry, ANOMALY, TrackAnnotation
         from django.db import transaction
 
         previous_hand_score, _ = cls.get_relative_score(contestant)
 
         with transaction.atomic():
+            # The contestant's track first, before the card row: Contestant.reset_track_and_score() takes the track
+            # locks before it deletes the cards, and the opposite order here could deadlock with it.
+            list(
+                ContestantTrack.objects.select_for_update()
+                .filter(contestant_id=contestant.pk)
+                .values_list("pk", flat=True)
+            )
             poker_card, created = cls.objects.get_or_create(
                 contestant=contestant,
                 waypoint_name=waypoint,

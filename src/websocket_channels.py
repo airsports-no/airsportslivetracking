@@ -1,5 +1,8 @@
 import asyncio
 import concurrent.futures
+import contextlib
+import contextvars
+import functools
 import datetime
 import json
 import logging
@@ -422,6 +425,82 @@ def _handed_to_coalescer(contestant: "Contestant", kind: str) -> bool:
     return True
 
 
+class _DeferredSends:
+    def __init__(self):
+        # (method name, contestant pk, args, kwargs): the contestant messages to build and send after the commit
+        self.calls: list = []
+        # Ready messages of other kinds, sent as they were
+        self.messages: list = []
+
+
+# While sends_deferred_until_commit() is active, the contestant messages and _safe_group_send are collected here.
+_deferred_sends: contextvars.ContextVar[Optional[_DeferredSends]] = contextvars.ContextVar(
+    "deferred_websocket_sends", default=None
+)
+
+
+def _built_after_commit_when_deferred(method):
+    """
+    Inside sends_deferred_until_commit() a contestant message is not built at all, only noted (once per contestant
+    and kind): it is built after the commit from the contestant as the database then has it, so it carries the final
+    state and versions rather than a snapshot from part way through the transaction.
+    """
+
+    @functools.wraps(method)
+    def wrapper(self, contestant, *args, **kwargs):
+        deferred = _deferred_sends.get()
+        if deferred is None:
+            return method(self, contestant, *args, **kwargs)
+        call = (method.__name__, contestant.pk, args, tuple(sorted(kwargs.items())))
+        if call not in deferred.calls:
+            deferred.calls.append(call)
+
+    return wrapper
+
+
+@contextlib.contextmanager
+def sends_deferred_until_commit():
+    """
+    Holds back the websocket messages sent inside the block until its database transaction commits, and drops them
+    when the block raises: a browser must not be told about a change that is rolled back. Contestant messages are
+    built after the commit (see _built_after_commit_when_deferred); any other message goes out as it was built.
+    Outside a transaction they go out when the block ends. Nested blocks send with the outermost one.
+    """
+    from django.db import transaction
+
+    if _deferred_sends.get() is not None:
+        yield
+        return
+    deferred = _DeferredSends()
+    token = _deferred_sends.set(deferred)
+    try:
+        yield
+    finally:
+        _deferred_sends.reset(token)
+
+    def send():
+        # Best effort: this runs after the commit, inside the caller's code (a GPX import, a calculator restart, ...),
+        # and a failed publication must not stop what the caller does next.
+        try:
+            from display.models import Contestant
+
+            facade = WebsocketFacade()
+            for group_key, data in deferred.messages:
+                facade._safe_group_send(group_key, data)
+            contestants = Contestant.objects.in_bulk({pk for _, pk, _, _ in deferred.calls})
+            for name, pk, args, kwargs in deferred.calls:
+                if pk in contestants:
+                    try:
+                        getattr(facade, name)(contestants[pk], *args, **dict(kwargs))
+                    except Exception:
+                        logger.exception(f"Failed sending {name} for contestant {pk} after the commit")
+        except Exception:
+            logger.exception("Failed publishing the websocket messages held back until the commit")
+
+    if deferred.calls or deferred.messages:
+        transaction.on_commit(send)
+
+
 class WebsocketFacade:
     def __init__(self):
         self.channel_layer = get_channel_layer()
@@ -474,6 +553,10 @@ class WebsocketFacade:
         Helper to send to a channel group while catching transient Redis errors (like ReadOnlyError during restarts).
         If sending fails, the message is buffered for later retry.
         """
+        deferred = _deferred_sends.get()
+        if deferred is not None:
+            deferred.messages.append((group_key, data))
+            return
         # Always try to flush existing buffer before sending new data
         buffered = bool(self._buffer)
         self._flush_buffer()
@@ -491,6 +574,7 @@ class WebsocketFacade:
         except Exception as e:
             logger.error(f"Unexpected error in _safe_group_send for {group_key}: {e}")
 
+    @_built_after_commit_when_deferred
     def transmit_annotations(self, contestant: "Contestant", immediate: bool = False):
         if not immediate and _handed_to_coalescer(contestant, "annotations"):
             return
@@ -505,6 +589,7 @@ class WebsocketFacade:
             },
         )
 
+    @_built_after_commit_when_deferred
     def transmit_photo_observations(self, contestant: "Contestant"):
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         from display.services.hidden_route_data import public_photo_observations
@@ -523,6 +608,7 @@ class WebsocketFacade:
             },
         )
 
+    @_built_after_commit_when_deferred
     def transmit_score_log_entry(self, contestant: "Contestant", immediate: bool = False):
         if not immediate and _handed_to_coalescer(contestant, "score_log"):
             return
@@ -546,6 +632,7 @@ class WebsocketFacade:
             },
         )
 
+    @_built_after_commit_when_deferred
     def transmit_gate_score_entry(self, contestant: "Contestant"):
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         gate_scores = [serialize_gate_cumulative_score(gs) for gs in contestant.gatecumulativescore_set.all()]
@@ -558,6 +645,7 @@ class WebsocketFacade:
             },
         )
 
+    @_built_after_commit_when_deferred
     def transmit_playing_cards(self, contestant: "Contestant"):
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         playing_cards = [serialize_playing_card(pc) for pc in contestant.playingcard_set.all()]
@@ -570,6 +658,7 @@ class WebsocketFacade:
             },
         )
 
+    @_built_after_commit_when_deferred
     def transmit_basic_information(self, contestant: "Contestant", immediate: bool = False):
         from display.models import ContestantTrack
 
@@ -590,6 +679,7 @@ class WebsocketFacade:
             },
         )
 
+    @_built_after_commit_when_deferred
     def transmit_contestant(self, contestant: "Contestant"):
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         channel_data = serialize_contestant(contestant)

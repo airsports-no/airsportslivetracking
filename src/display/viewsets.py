@@ -1268,8 +1268,11 @@ def get_contest_list_version():
     try:
         version = cache.get("contest_list_version")
         if version is None:
-            version = int(timezone.now().timestamp())
-            cache.set("contest_list_version", version, timeout=None)
+            # add, not set: a bump (display.signals.bump_contest_list_version) that created the key in the meantime
+            # must not be overwritten with a possibly lower number.
+            fresh = int(timezone.now().timestamp())
+            cache.add("contest_list_version", fresh, timeout=None)
+            version = cache.get("contest_list_version") or fresh
         return version
     except redis.exceptions.RedisError:
         logger.warning("Redis unavailable while fetching contest_list_version, falling back to a fresh version")
@@ -1348,8 +1351,14 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         instance = self.get_object()
         version = get_contest_list_version()
 
-        # ETag based on global version and object ID
-        etag = f'"{version}-contest-{instance.pk}"'
+        # ETag from the global version, the contest and who is asking. ContestSerialiser has fields that depend on the
+        # viewer (is_editor, can_delete, registered, access_status, available_token_grants, ...): with one ETag for
+        # everyone, a browser that fetched the contest signed out and then signed in got a 304 and kept the anonymous
+        # body, and a CDN revalidating its public copy for a signed-in request could serve it the anonymous one. The
+        # anonymous body is the same for every anonymous viewer, so it alone may be shared ("public"); a signed-in
+        # body has its own ETag and stays private.
+        viewer = f"u{request.user.id}" if request.user.is_authenticated else "anon"
+        etag = f'"{version}-contest-{instance.pk}-{viewer}"'
         if request.META.get("HTTP_IF_NONE_MATCH") == etag:
             return Response(status=status.HTTP_304_NOT_MODIFIED)
 
