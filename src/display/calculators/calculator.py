@@ -61,11 +61,15 @@ class TakeoffPassedEvent(OrchestratorEvent):
         position: ContestantReceivedPosition,
         intersection_time: datetime.datetime,
         previous_gate: Optional["Gate"] = None,
+        ends_flight: bool = True,
     ):
         super().__init__(position)
         self.gate = gate
         self.intersection_time = intersection_time
         self.previous_gate = previous_gate
+        # A landing that ends the flight (after airborne evidence, see Orchestrator.update_flight_ended). False for a
+        # crossing of the landing line of a landing task, flown several times in one flight (touch-and-go rounds).
+        self.ends_flight = ends_flight
 
 
 class LandingPassedEvent(OrchestratorEvent):
@@ -75,11 +79,15 @@ class LandingPassedEvent(OrchestratorEvent):
         position: ContestantReceivedPosition,
         intersection_time: datetime.datetime,
         previous_gate: Optional["Gate"] = None,
+        ends_flight: bool = True,
     ):
         super().__init__(position)
         self.gate = gate
         self.intersection_time = intersection_time
         self.previous_gate = previous_gate
+        # A landing that ends the flight (after airborne evidence, see Orchestrator.update_flight_ended). False for a
+        # crossing of the landing line of a landing task, flown several times in one flight (touch-and-go rounds).
+        self.ends_flight = ends_flight
 
 
 class GatePassedEvent(OrchestratorEvent):
@@ -89,11 +97,15 @@ class GatePassedEvent(OrchestratorEvent):
         position: ContestantReceivedPosition,
         intersection_time: datetime.datetime,
         previous_gate: Optional["Gate"] = None,
+        ends_flight: bool = True,
     ):
         super().__init__(position)
         self.gate = gate
         self.intersection_time = intersection_time
         self.previous_gate = previous_gate
+        # A landing that ends the flight (after airborne evidence, see Orchestrator.update_flight_ended). False for a
+        # crossing of the landing line of a landing task, flown several times in one flight (touch-and-go rounds).
+        self.ends_flight = ends_flight
 
 
 class StartingLinePassedEvent(GatePassedEvent):

@@ -113,7 +113,8 @@ class LandingPatternCalculator(Calculator):
                     seconds=30
                 ):
                     self.last_intersection = intersection_time
-                    events.append(LandingPassedEvent(gate, track[-1], intersection_time))
+                    # One round of several: the flight ends at rest (Orchestrator.update_flight_ended), not here.
+                    events.append(LandingPassedEvent(gate, track[-1], intersection_time, ends_flight=False))
         return events
 
     def passed_finishpoint(self, event: FinishLinePassedEvent):

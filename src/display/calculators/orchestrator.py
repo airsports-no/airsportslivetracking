@@ -331,7 +331,7 @@ class Orchestrator:
         elif isinstance(event, LandingPassedEvent):
             self.has_any_gate_passed = True
             self.has_landed = True
-            if self.has_been_airborne:
+            if self.has_been_airborne and event.ends_flight:
                 self.landed_after_flying = True
             if not event.gate.waypoint.on_curved_segment:
                 self.last_gate = event.gate

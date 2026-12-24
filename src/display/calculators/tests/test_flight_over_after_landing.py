@@ -83,11 +83,11 @@ class FlightOverRuleTest(TestCase):
         position = self.position()
         self.orchestrator.handle_event(TakeoffPassedEvent(gate, position, position.time))
 
-    def landing_gate_passed(self):
+    def landing_gate_passed(self, ends_flight: bool = True):
         gate = MagicMock()
         gate.waypoint.on_curved_segment = False
         position = self.position()
-        self.orchestrator.handle_event(LandingPassedEvent(gate, position, position.time))
+        self.orchestrator.handle_event(LandingPassedEvent(gate, position, position.time, ends_flight=ends_flight))
 
     def gate_missed(self):
         gate = MagicMock()
@@ -158,6 +158,17 @@ class FlightOverRuleTest(TestCase):
         self.fly(1, 40, interpolated=True)  # the crossing itself may be on an interpolated position
         self.assertTrue(self.orchestrator.flight_ended)
         self.assertTrue(self.orchestrator.flight_ended_at_landing)
+
+    def test_a_round_of_a_landing_task_does_not_end_the_flight(self):
+        """The landing line of a landing task is crossed once per touch-and-go round; the flight ends at rest."""
+        self.takeoff_gate_passed()
+        self.fly(AIRBORNE_SAMPLE_COUNT, 80)
+        self.landing_gate_passed(ends_flight=False)
+        self.fly(AIRBORNE_SAMPLE_COUNT, 60)
+        self.assertFalse(self.orchestrator.flight_ended)
+        self.fly(LANDED_SAMPLE_COUNT, 0)
+        self.assertTrue(self.orchestrator.flight_ended)
+        self.assertFalse(self.orchestrator.flight_ended_at_landing)
 
     def test_a_minute_at_rest_is_not_a_landing(self):
         self.takeoff_gate_passed()
@@ -439,10 +450,15 @@ class LiveAndRecalculationAgreeAtALandingGateTest(AgreementCase, TestCase):
     make_task = staticmethod(landing_gate_task)
 
     def test_a_landing_gate_after_flying(self):
-        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        later = now + datetime.timedelta(hours=1)
         for contestant in self.contestants:
+            # A tracking window around now (at most 24 hours long), so that the finished-by time can be moved to now.
+            contestant.tracker_start_time = now - datetime.timedelta(hours=1)
             contestant.finished_by_time = later
-            contestant.save(update_fields=["finished_by_time"])
+            Contestant.objects.filter(pk=contestant.pk).update(
+                tracker_start_time=contestant.tracker_start_time, finished_by_time=later
+            )
         landed, crossing = landing_gate_flight(self.task)
         self.assertEqual(self.assert_agree(landed), crossing + 1)
         live, batch = (Contestant.objects.get(pk=contestant.pk) for contestant in self.contestants)
