@@ -371,6 +371,10 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.TokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
+    # Deny by default: a view that does not name its permission classes needs a signed-in user. The public endpoints
+    # (contests, tasks, results, tracking, sign-up, newsletter, ...) name theirs; display/tests/test_api_deny_by_default.py
+    # checks that every API view is covered one way or the other.
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "EXCEPTION_HANDLER": "live_tracking_map.django_exception_handler.exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # Only applies to views that opt in with a throttle class (see display.throttles)
