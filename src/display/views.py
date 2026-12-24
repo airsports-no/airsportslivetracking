@@ -431,7 +431,6 @@ def get_contestant_map(request, pk):
                 "include_contestant_declarations": configuration.map_include_contestant_declarations,
                 "plot_track_between_waypoints": configuration.map_plot_track_between_waypoints,
                 "include_meridians_and_parallels_lines": configuration.map_include_meridians_and_parallels_lines,
-                "include_openaip_overlay": configuration.map_include_openaip_overlay,
                 "line_width": configuration.map_line_width,
                 "minute_mark_line_width": configuration.map_minute_mark_line_width,
                 "colour": configuration.map_line_colour,
