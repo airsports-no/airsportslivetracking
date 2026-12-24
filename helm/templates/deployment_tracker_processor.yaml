@@ -15,7 +15,9 @@ spec:
     metadata:
       labels:
         service: tracker-processor
-        date: "{{ now | unixEpoch }}"
+      annotations:
+        # Rolls the pods when the image or their configuration changes, not on every helm upgrade.
+        {{- include "live_tracking.configChecksums" . | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: 25
       # Required for permissions to scale the live-calculator Deployment

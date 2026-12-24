@@ -45,7 +45,10 @@ traccarUsername: frankose@ifi.uio.no
 
 pushNotificationsEnabled: true
 
-secretKey: secret
+# Django SECRET_KEY (rendered into the pw-secrets Secret). Required: set it in the private values file (or
+# --set secretKey=... for a local render). The chart refuses to render when it is empty or the public development
+# default "secret", and settings.py refuses to start in production with either.
+secretKey: ""
 
 # Sentry DSNs (backend Python project, frontend JS project - normally two separate Sentry
 # projects, see live_tracking_map.settings.py). Not secret (Sentry DSNs are meant to be public

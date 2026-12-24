@@ -22,6 +22,7 @@ from django.core.cache import cache, caches
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 from pytz import UTC
 
+from live_tracking_map.settings_checks import DEVELOPMENT_SECRET_KEY, check_production_secret_key
 from log_configuration import LOG_CONFIGURATION
 
 BASE_DIR = Path(__file__).resolve(strict=True).parent.parent
@@ -32,7 +33,9 @@ with open(BASE_DIR.parent / "react_vite/src/routes.json") as f:
 ADMINS = [("admin", "test@test.com")]
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get("SECRET_KEY", "secret")
+# The default is for development only; check_production_secret_key below refuses to start production without a key of
+# its own.
+SECRET_KEY = os.environ.get("SECRET_KEY", DEVELOPMENT_SECRET_KEY)
 
 SERVER_ROOT = "https://airsports.no"
 CSRF_TRUSTED_ORIGINS = ["https://*.airsports.no", "http://*.airsports.no", "http://*.127.0.0.1"]
@@ -240,6 +243,7 @@ LOCATION_FIELD = {
     "provider.openstreetmap.max_zoom": 18,
 }
 PRODUCTION = os.environ.get("MODE") != "dev"
+check_production_secret_key(SECRET_KEY, PRODUCTION)
 # Whether add_positions_to_calculator (position_processor_process.py) dispatches
 # live calculators as a Celery task on the live_calculator queue (matching
 # production) or forks a local process in-container. Defaults to PRODUCTION so
