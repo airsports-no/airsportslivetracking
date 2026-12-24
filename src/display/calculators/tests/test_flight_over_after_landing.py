@@ -573,18 +573,22 @@ class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
 
     def test_a_live_calculator_brings_the_finished_by_time_forward_at_a_landing(self):
         contestant = self.contestants[0]
-        Contestant.objects.filter(pk=contestant.pk).update(tracker_start_time=START - datetime.timedelta(minutes=30))
+        Contestant.objects.filter(pk=contestant.pk).update(
+            tracker_start_time=START - datetime.timedelta(minutes=30), takeoff_time=START
+        )
         events, stored = self.run_processor(contestant, live=True, at_landing=True)
         self.assert_stop(events, stored, self.END_AT)
         landing = [event[1] for event in events if event[0] == "scored"][-1]
         self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, landing)
 
-    def test_the_finished_by_time_is_never_before_the_tracker_start_time(self):
+    def test_the_finished_by_time_is_never_before_the_takeoff_time(self):
         contestant = self.contestants[0]
-        start = START + datetime.timedelta(minutes=10)  # after the positions of the run
-        Contestant.objects.filter(pk=contestant.pk).update(tracker_start_time=start)
+        takeoff = START + datetime.timedelta(minutes=10)  # after the positions of the run
+        Contestant.objects.filter(pk=contestant.pk).update(
+            tracker_start_time=START - datetime.timedelta(minutes=30), takeoff_time=takeoff
+        )
         self.run_processor(contestant, live=True, at_landing=True)
-        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, start)
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, takeoff)
 
     def test_a_recalculation_leaves_the_finished_by_time_at_a_landing(self):
         contestant = self.contestants[0]

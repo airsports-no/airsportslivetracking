@@ -100,6 +100,7 @@ class TestContestantProcessorAutoTerminate(TestCase):
             with self.subTest(live=live):
                 orchestrator = MagicMock()
                 orchestrator.flight_ended = False
+                orchestrator.flight_ended_at_landing = False
 
                 def calculate_score(position, orchestrator=orchestrator, calls=[0]):
                     calls[0] += 1

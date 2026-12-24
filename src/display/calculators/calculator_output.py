@@ -154,10 +154,11 @@ class CalculatorOutput:
         """The flight ended at a landing gate (Orchestrator.flight_ended_at_landing) at `landing_time`. A live
         calculator brings the contestant's finished-by time forward to it, so organisers and the rest of the
         application see the flight finished; a replay leaves it (it is not scoring, and a replay runs long after the
-        flight). Only ever brought forward, and never before the tracker start time."""
+        flight). Only ever brought forward, and never before the tracker start or the take-off time (a contestant's
+        times stay in order)."""
         if not self.live:
             return
-        finished_by_time = max(landing_time, self.contestant.tracker_start_time)
+        finished_by_time = max(landing_time, self.contestant.tracker_start_time, self.contestant.takeoff_time)
         if finished_by_time < self.contestant.finished_by_time:
             self.contestant.finished_by_time = finished_by_time
             self.contestant.save(update_fields=["finished_by_time"])
