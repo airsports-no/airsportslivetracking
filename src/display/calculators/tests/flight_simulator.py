@@ -663,6 +663,8 @@ class ScoringResult:
     missed_gates: list[str] = field(default_factory=list)
     contestant: object = None
     quality_task: bool = False
+    # How many of the positions were scored before the flight was over (all of them when it did not end).
+    positions_scored: int = 0
     _snapshot: Optional[tuple[float, float, float]] = field(default=None, repr=False)
 
     def _track(self):
@@ -743,8 +745,9 @@ def _start_quality_flight(contestant):
 def run_flight(contestant, positions: Sequence[SimPosition], projector: Optional[Projector] = None) -> ScoringResult:
     """Feed `positions` through the contestant's calculators and apply every score message.
 
-    Mirrors ContestantProcessor.run: calculate_score per position, finished_processing at the end (only when there
-    were positions), with each emitted UpdateScoreMessage applied by update_score_from_thread in emission order.
+    Mirrors ContestantProcessor.run: calculate_score per position until the flight is over (the orchestrator's
+    flight_ended, see ContestantProcessor.score_position), finished_processing at the end (only when there were
+    positions), with each emitted UpdateScoreMessage applied by update_score_from_thread in emission order.
     """
     from display.services.task_scoring import is_quality_task
 
@@ -763,9 +766,13 @@ def run_flight(contestant, positions: Sequence[SimPosition], projector: Optional
             processor.update_score_from_thread(message)
             messages.append(message)
 
+    positions_scored = 0
     for position in positions:
         orchestrator.calculate_score(position.to_received_position(contestant))
+        positions_scored += 1
         apply_queued_messages()
+        if orchestrator.flight_ended:
+            break
     if positions:
         orchestrator.finished_processing()
         apply_queued_messages()
@@ -793,6 +800,7 @@ def run_flight(contestant, positions: Sequence[SimPosition], projector: Optional
         missed_gates=missed,
         contestant=contestant,
         quality_task=quality,
+        positions_scored=positions_scored,
     )
     if quality:
         from display.models import ContestantTrack

@@ -29,6 +29,7 @@ The actual gate times (ActualGateTime, at most one row per gate, written by the 
 both modes, so they are in the database whenever a score message is built from it.
 """
 
+import datetime
 import logging
 import threading
 import time
@@ -95,6 +96,9 @@ class CalculatorOutput:
         # A live calculator sends its positions at once and its full-state messages after a short interval; a replay
         # in batches, and after a longer interval.
         self.live = live_sends
+        # When the flight is over (Orchestrator.flight_ended) a live calculator ends, and a replay stores the rest of
+        # its positions unscored: some recalculations delete the stored positions and rebuild the track from them.
+        self.keeps_track_after_flight_end = not live_sends
         self._contestant_track = contestant_track
         # Called (never with a lock of this output held) when a write finds the contestant deleted.
         self.on_contestant_deleted = on_contestant_deleted or (lambda: None)
@@ -145,6 +149,24 @@ class CalculatorOutput:
     def send_positions(self, positions: List[ContestantReceivedPosition]):
         """The positions of one input position, scored."""
         self.position_sends.add(positions)
+
+    def flight_ended_at_landing(self, delay: datetime.timedelta):
+        """The flight ended at a landing gate (Orchestrator.flight_ended_at_landing). A live calculator brings the
+        contestant's finished-by time forward to now, as it always did, so organisers and the rest of the application
+        see the flight finished; a replay leaves it (it is not scoring, and a replay runs long after the flight). The
+        current value is read first, so that a newer, earlier deadline an organiser set is kept. A failure is logged and
+        ignored: the calculator always finishes its shutdown."""
+        if not self.live:
+            return
+        try:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            self.contestant.refresh_from_db(fields=["finished_by_time"])
+            if self.contestant.finished_by_time + delay > now:
+                self.contestant.finished_by_time = now
+                self.contestant.save(update_fields=["finished_by_time"])
+                logger.info(f"{self.contestant}: landed, finished-by time brought forward to {now}")
+        except Exception:
+            logger.exception("%s: could not bring the finished-by time forward after the landing", self.contestant)
 
     def ensure_gate_score(self, gate_name: str) -> bool:
         """The gate has a score message: it gets a cumulative score (0 at first). False if the contestant is gone."""

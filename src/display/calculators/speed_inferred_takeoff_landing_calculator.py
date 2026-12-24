@@ -15,8 +15,9 @@ from display.utilities.route_building_utilities import build_waypoint, calculate
 
 logger = logging.getLogger(__name__)
 
-# Matches the proactive-termination heuristic in contestant_processor.py, which
-# infers landing from the same near-zero-speed/consecutive-sample pattern.
+# The same speed and count as the standstill of the "flight over" rule (Orchestrator.update_flight_ended). Whether a
+# landing inferred here ends the flight is the orchestrator's decision, which needs airborne evidence: one inferred
+# during a hold behind the take-off gate (where `airborne` is set by the gate alone) does not end the flight.
 NEAR_ZERO_SPEED_THRESHOLD_KT = 6
 SUSTAINED_SAMPLE_COUNT = 60
 SYNTHETIC_GATE_WIDTH_M = 200
@@ -29,9 +30,9 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
     Takeoff is detected as soon as speed rises above threshold after a sustained
     near-zero hold (so the recorded time tracks the actual liftoff moment). Landing
     is detected once low speed has been sustained for a full window while airborne
-    (so a brief slowdown mid-flight doesn't get mistaken for touchdown) - the same
-    "reaches a sustained streak" trigger used by the proactive termination
-    heuristic in contestant_processor.py.
+    (so a brief slowdown mid-flight doesn't get mistaken for touchdown). Whether
+    the inferred landing ends the flight is decided by
+    Orchestrator.update_flight_ended, which also requires airborne evidence.
 
     Each side is only active when that side's gates are genuinely absent from the
     route, so routes that do author takeoff/landing gates are entirely unaffected -
@@ -51,6 +52,10 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
         self.scored_takeoff = False
         self.scored_landing = False
         self.consecutive_low_speed = 0
+        # The current stretch of low speed includes positions interpolated over a gap (they copy the speed of the fix
+        # after it): the landing inferred from it is scored as before, but is no measured evidence that the flight is
+        # over (LandingPassedEvent.ends_flight).
+        self.low_speed_includes_interpolated = False
         # The first position of the current stretch of low speed: where and when the aircraft came to rest.
         self.low_speed_start: Optional[ContestantReceivedPosition] = None
 
@@ -104,19 +109,23 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
 
         # Takeoff is edge-detected (the first fast sample right after a sustained
         # hold) so the recorded time tracks the actual liftoff moment. Landing
-        # uses the same "reaches a sustained streak" trigger as the proactive
-        # termination heuristic in contestant_processor.py rather than edge
-        # detection, so a momentary slowdown mid-flight can't be mistaken for
-        # touchdown - only a full sustained window of near-zero speed counts.
+        # uses a "reaches a sustained streak" trigger rather than edge detection,
+        # so a momentary slowdown mid-flight can't be mistaken for touchdown - only
+        # a full sustained window of near-zero speed counts. Whether it ends the
+        # flight is Orchestrator.update_flight_ended's decision.
         was_sustained_low = self.consecutive_low_speed >= SUSTAINED_SAMPLE_COUNT
 
         if speed < NEAR_ZERO_SPEED_THRESHOLD_KT:
             if self.consecutive_low_speed == 0:
                 self.low_speed_start = position
+                self.low_speed_includes_interpolated = False
             self.consecutive_low_speed += 1
+            if getattr(position, "interpolated", False):
+                self.low_speed_includes_interpolated = True
         else:
             self.consecutive_low_speed = 0
             self.low_speed_start = None
+            self.low_speed_includes_interpolated = False
 
         previous_position: Optional[ContestantReceivedPosition] = track[-2] if len(track) >= 2 else None
 
@@ -144,7 +153,11 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
             touchdown = self.low_speed_start or position
             gate = self._build_synthetic_gate(touchdown, previous_position, "ldg", "Inferred landing")
             logger.info(f"{self.contestant}: Inferring landing from speed profile at {touchdown.time}")
-            events.append(LandingPassedEvent(gate, touchdown, touchdown.time))
+            events.append(
+                LandingPassedEvent(
+                    gate, touchdown, touchdown.time, ends_flight=not self.low_speed_includes_interpolated
+                )
+            )
 
         return events
 
