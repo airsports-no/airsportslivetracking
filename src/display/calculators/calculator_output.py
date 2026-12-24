@@ -150,17 +150,18 @@ class CalculatorOutput:
         """The positions of one input position, scored."""
         self.position_sends.add(positions)
 
-    def flight_ended_at_landing(self):
-        """The flight ended at a landing gate (Orchestrator.flight_ended_at_landing). A live calculator brings the
-        contestant's finished-by time forward to now, so organisers and the rest of the application see the flight
-        finished; a replay leaves it (it is not scoring, and a replay runs long after the flight)."""
+    def flight_ended_at_landing(self, landing_time: datetime.datetime):
+        """The flight ended at a landing gate (Orchestrator.flight_ended_at_landing) at `landing_time`. A live
+        calculator brings the contestant's finished-by time forward to it, so organisers and the rest of the
+        application see the flight finished; a replay leaves it (it is not scoring, and a replay runs long after the
+        flight). Only ever brought forward, and never before the tracker start time."""
         if not self.live:
             return
-        now = datetime.datetime.now(datetime.timezone.utc)
-        if self.contestant.finished_by_time > now:
-            self.contestant.finished_by_time = now
+        finished_by_time = max(landing_time, self.contestant.tracker_start_time)
+        if finished_by_time < self.contestant.finished_by_time:
+            self.contestant.finished_by_time = finished_by_time
             self.contestant.save(update_fields=["finished_by_time"])
-            logger.info(f"{self.contestant}: landed, finished-by time brought forward to {now}")
+            logger.info(f"{self.contestant}: landed, finished-by time brought forward to {finished_by_time}")
 
     def ensure_gate_score(self, gate_name: str) -> bool:
         """The gate has a score message: it gets a cumulative score (0 at first). False if the contestant is gone."""

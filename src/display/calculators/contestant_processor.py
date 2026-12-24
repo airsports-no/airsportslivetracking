@@ -669,7 +669,7 @@ class ContestantProcessor:
             return False
         if self.orchestrator.flight_ended_at_landing:
             # Not scoring: a live calculator brings the finished-by time forward, a replay does not (the output decides).
-            self.output.flight_ended_at_landing()
+            self.output.flight_ended_at_landing(position.time)
         return True
 
     def should_i_terminate(self):

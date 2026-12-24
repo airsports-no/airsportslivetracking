@@ -42,8 +42,9 @@ from display.calculators.tests.test_calculator_output import (
 )
 from display.models import Contestant, ContestantReceivedPosition
 from display.models.contestant_track import ContestantTrack
+from display.services.synthetic_flight_choices import synthetic_flight_for
 from display.utilities.coordinate_utilities import Projector
-from display.utilities.task_types import DURATION
+from display.utilities.task_types import DURATION, LANDING
 from redis_queue import RedisEmpty
 
 T0 = datetime.datetime(2026, 1, 1, 10, 0, tzinfo=datetime.timezone.utc)
@@ -450,20 +451,34 @@ class LiveAndRecalculationAgreeAtALandingGateTest(AgreementCase, TestCase):
     make_task = staticmethod(landing_gate_task)
 
     def test_a_landing_gate_after_flying(self):
-        now = datetime.datetime.now(datetime.timezone.utc)
-        later = now + datetime.timedelta(hours=1)
-        for contestant in self.contestants:
-            # A tracking window around now (at most 24 hours long), so that the finished-by time can be moved to now.
-            contestant.tracker_start_time = now - datetime.timedelta(hours=1)
-            contestant.finished_by_time = later
-            Contestant.objects.filter(pk=contestant.pk).update(
-                tracker_start_time=contestant.tracker_start_time, finished_by_time=later
-            )
+        before = self.contestants[1].finished_by_time
         landed, crossing = landing_gate_flight(self.task)
+        self.assertLess(landed[crossing].time, before)
         self.assertEqual(self.assert_agree(landed), crossing + 1)
         live, batch = (Contestant.objects.get(pk=contestant.pk) for contestant in self.contestants)
-        self.assertLess(live.finished_by_time, later - datetime.timedelta(minutes=30))
-        self.assertEqual(batch.finished_by_time, later)
+        self.assertEqual(live.finished_by_time, landed[crossing].time)  # brought forward to the landing
+        self.assertEqual(batch.finished_by_time, before)
+
+
+class LiveAndRecalculationAgreeOnALandingTaskTest(AgreementCase, TestCase):
+    """A landing task crosses its landing line once per approach: every approach is scored, in both modes."""
+
+    @staticmethod
+    def make_task():
+        return build_task(
+            {"type": "FeatureCollection", "features": [runway_gate_feature("landing", SP, 2000.0, 150.0, "LDG")]},
+            task_type=LANDING,
+            scorecard_shortcut="Landing",
+            name="Flight over landing task",
+        )
+
+    def test_three_approaches(self):
+        flight = synthetic_flight_for(self.task.contestant, rounds=3)
+        self.contestants = [Contestant.objects.get(pk=contestant.pk) for contestant in self.contestants]
+        self.assert_agree(flight.positions)
+        for contestant in self.contestants:
+            entries = self.state(contestant)["score_log"]
+            self.assertEqual(len([entry for entry in entries if entry["score_type"] == "landing_line"]), 3)
 
 
 class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
@@ -475,6 +490,7 @@ class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
     END_AT = 3
 
     def run_processor(self, contestant, live: bool, at_landing: bool = False):
+        contestant = Contestant.objects.get(pk=contestant.pk)
         events = []
 
         def stored():
@@ -557,10 +573,18 @@ class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
 
     def test_a_live_calculator_brings_the_finished_by_time_forward_at_a_landing(self):
         contestant = self.contestants[0]
-        before = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        Contestant.objects.filter(pk=contestant.pk).update(tracker_start_time=START - datetime.timedelta(minutes=30))
         events, stored = self.run_processor(contestant, live=True, at_landing=True)
         self.assert_stop(events, stored, self.END_AT)
-        self.assertLess(Contestant.objects.get(pk=contestant.pk).finished_by_time, before)
+        landing = [event[1] for event in events if event[0] == "scored"][-1]
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, landing)
+
+    def test_the_finished_by_time_is_never_before_the_tracker_start_time(self):
+        contestant = self.contestants[0]
+        start = START + datetime.timedelta(minutes=10)  # after the positions of the run
+        Contestant.objects.filter(pk=contestant.pk).update(tracker_start_time=start)
+        self.run_processor(contestant, live=True, at_landing=True)
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, start)
 
     def test_a_recalculation_leaves_the_finished_by_time_at_a_landing(self):
         contestant = self.contestants[0]
