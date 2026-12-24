@@ -123,7 +123,7 @@ jobs:
         run: pip install ruff==0.16.4
 
       # Pyflakes only (unused imports/variables, undefined names, ...).
-      # Pre-existing findings are listed per file in pyproject.toml's
-      # [tool.ruff.lint.per-file-ignores].
+      # Fails on findings not in ruff-baseline.txt (counted per file, code
+      # and message); see the script.
       - name: Ruff (pyflakes)
-        run: ruff check --select F --output-format github .
+        run: python3 scripts/check_ruff_baseline.py

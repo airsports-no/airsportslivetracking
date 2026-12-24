@@ -1,0 +1,423 @@
+analyse_flymaster_log.py: F401: `datetime` imported but unused
+analyse_flymaster_log.py: F401: `io.StringIO` imported but unused
+analyse_flymaster_log.py: F401: `matplotlib.pyplot` imported but unused
+analyse_flymaster_log.py: F401: `pandas` imported but unused
+filter_recalc_report.py: F401: `sys` imported but unused
+react_vite/src/convert_route.py: F401: `os` imported but unused
+react_vite/src/convert_route.py: F401: `sys` imported but unused
+src/display/admin.py: F401: `solo.admin.SingletonModelAdmin` imported but unused
+src/display/apps.py: F401: `.signals` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `datetime` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `display.models.INFORMATION` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `display.utilities.coordinate_utilities.bearing_difference` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `display.utilities.coordinate_utilities.euclidean_point_to_line_distance` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `display.utilities.gate_definitions.TURNPOINT` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `display.utilities.gate_definitions.TURNPOINT` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F401: `display.utilities.gate_definitions.TURNPOINT` imported but unused
+src/display/calculators/backtracking_and_procedure_turns.py: F811: Redefinition of unused `bearing_difference` from line N: `bearing_difference` redefined here
+src/display/calculators/calculator_utilities.py: F401: `display.utilities.coordinate_utilities.to_rad` imported but unused
+src/display/calculators/calculator_utilities.py: F401: `typing.Dict` imported but unused
+src/display/calculators/calculator_utilities.py: F401: `typing.List` imported but unused
+src/display/calculators/calculator_utilities.py: F541: f-string without any placeholders
+src/display/calculators/calculator_utilities.py: F541: f-string without any placeholders
+src/display/calculators/calculator_utilities.py: F541: f-string without any placeholders
+src/display/calculators/contestant_processor.py: F401: `display.utilities.coordinate_utilities.Projector` imported but unused
+src/display/calculators/contestant_processor.py: F401: `django.db.models.F` imported but unused
+src/display/calculators/duration_calculator.py: F401: `datetime` imported but unused
+src/display/calculators/gate_calculator.py: F401: `display.calculators.calculator.LandingPassedEvent` imported but unused
+src/display/calculators/gate_calculator.py: F401: `display.calculators.calculator.TakeoffPassedEvent` imported but unused
+src/display/calculators/gate_calculator.py: F401: `display.calculators.positions_and_gates.round_seconds` imported but unused
+src/display/calculators/gate_calculator.py: F401: `queue.Queue` imported but unused
+src/display/calculators/gate_calculator.py: F841: Local variable `declared_sequence` is assigned to but never used
+src/display/calculators/landing_pattern_calculator.py: F401: `display.calculators.calculator.GatePassedEvent` imported but unused
+src/display/calculators/landing_pattern_calculator.py: F401: `queue.Queue` imported but unused
+src/display/calculators/landing_pattern_calculator.py: F401: `typing.Optional` imported but unused
+src/display/calculators/penalty_zone_calculator.py: F401: `datetime` imported but unused
+src/display/calculators/positions_and_gates.py: F401: `display.utilities.coordinate_utilities.point_to_line_distance` imported but unused
+src/display/calculators/prohibited_zone_calculator.py: F401: `datetime` imported but unused
+src/display/calculators/takeoff_and_landing_gate_calculator.py: F401: `multiprocessing.Queue` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.backtracking_and_procedure_turns.BacktrackingAndProcedureTurnsCalculator` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.calculator.FinishLinePassedEvent` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.calculator.OrchestratorState` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.gate_calculator.GateCalculator` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.orchestrator.Orchestrator` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.penalty_zone_calculator.PenaltyZoneCalculator` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.calculators.prohibited_zone_calculator.ProhibitedZoneCalculator` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.models.ScoreLogEntry` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F401: `display.models.contestant_utility_models.ContestantReceivedPosition` imported but unused
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `FinishLinePassedEvent` from line N: `FinishLinePassedEvent` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `OrchestratorState` from line N: `OrchestratorState` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `OrchestratorState` from line N: `OrchestratorState` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `OrchestratorState` from line N: `OrchestratorState` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `OrchestratorState` from line N: `OrchestratorState` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `OrchestratorState` from line N: `OrchestratorState` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F811: Redefinition of unused `OrchestratorState` from line N: `OrchestratorState` redefined here
+src/display/calculators/tests/test_anr_corridor_calculator.py: F841: Local variable `contestant_track` is assigned to but never used
+src/display/calculators/tests/test_anr_corridor_calculator.py: F841: Local variable `gate` is assigned to but never used
+src/display/calculators/tests/test_anr_corridor_calculator.py: F841: Local variable `gate` is assigned to but never used
+src/display/calculators/tests/test_backtracking_synthetic.py: F401: `display.calculators.calculator.GatePassedEvent` imported but unused
+src/display/calculators/tests/test_backtracking_synthetic.py: F401: `unittest.skip` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F401: `display.calculators.calculator.LandingPassedEvent` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F401: `display.calculators.calculator.StartingLinePassedEvent` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F401: `display.calculators.calculator.TakeoffPassedEvent` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F401: `numpy` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F401: `unittest.mock.call` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F401: `unittest.skip` imported but unused
+src/display/calculators/tests/test_calculators_unit.py: F811: Redefinition of unused `StartingLinePassedEvent` from line N: `StartingLinePassedEvent` redefined here
+src/display/calculators/tests/test_calculators_unit.py: F841: Local variable `events` is assigned to but never used
+src/display/calculators/tests/test_circle_calculator.py: F841: Local variable `state` is assigned to but never used
+src/display/calculators/tests/test_contestant_processor_auto_terminate.py: F401: `display.models.contestant_utility_models.ContestantReceivedPosition` imported but unused
+src/display/calculators/tests/test_idempotent_restart.py: F401: `unittest.mock.Mock` imported but unused
+src/display/calculators/tests/test_orchestrator.py: F401: `unittest.skip` imported but unused
+src/display/calculators/tests/test_orchestrator_unit.py: F401: `display.calculators.calculator.OrchestratorState` imported but unused
+src/display/calculators/tests/test_orchestrator_unit.py: F401: `unittest.mock.Mock` imported but unused
+src/display/calculators/tests/test_poker_calculator.py: F401: `display.models.ContestantTrack` imported but unused
+src/display/calculators/tests/test_poker_calculator.py: F401: `unittest.mock.MagicMock` imported but unused
+src/display/calculators/tests/test_takeoff_and_landing_gate_calculator.py: F401: `display.calculators.calculator.GateMissedEvent` imported but unused
+src/display/calculators/tests/test_turnpoint_hunt_timing_model.py: F841: Local variable `compiled` is assigned to but never used
+src/display/calculators/tests/test_turnpoint_hunt_timing_model.py: F841: Local variable `compiled` is assigned to but never used
+src/display/calculators/tests/test_turnpoint_hunt_timing_model.py: F841: Local variable `compiled` is assigned to but never used
+src/display/consumers.py: F401: `threading` imported but unused
+src/display/convert_route.py: F401: `os` imported but unused
+src/display/convert_route.py: F401: `sys` imported but unused
+src/display/flight_order_and_maps/generate_flight_orders.py: F401: `matplotlib.pyplot` imported but unused
+src/display/flight_order_and_maps/map_plotter.py: F401: `cartopy.io.img_tiles.OSM` imported but unused
+src/display/flight_order_and_maps/map_plotter.py: F401: `display.utilities.coordinate_utilities.get_heading_difference` imported but unused
+src/display/flight_order_and_maps/map_plotter.py: F401: `display.utilities.wind_utilities.calculate_wind_correction_angle` imported but unused
+src/display/flight_order_and_maps/map_plotter.py: F401: `django.db.models` imported but unused
+src/display/flight_order_and_maps/map_plotter.py: F841: Local variable `next_waypoint` is assigned to but never used
+src/display/flight_order_and_maps/map_plotter_shared_utilities.py: F841: Local variable `path` is assigned to but never used
+src/display/flight_order_and_maps/user_uploaded_mbtiles_publish.py: F401: `requests` imported but unused
+src/display/flymaster_position_builder.py: F821: Undefined name `Contestant`
+src/display/forms.py: F401: `.models.ContestantTrack` imported but unused
+src/display/forms.py: F401: `display.flight_order_and_maps.map_plotter_shared_utilities.get_available_map_source_choices_for_navigation_task` imported but unused
+src/display/forms.py: F401: `display.flight_order_and_maps.map_plotter_shared_utilities.get_available_map_source_definitions_for_navigation_task` imported but unused
+src/display/forms.py: F401: `display.flight_order_and_maps.mbtiles_facade.get_map_details` imported but unused
+src/display/forms.py: F401: `display.models.Team` imported but unused
+src/display/forms.py: F401: `display.models.TokenType` imported but unused
+src/display/forms.py: F401: `display.models.my_user.MyUser` imported but unused
+src/display/forms.py: F401: `display.models.user_uploaded_map.validate_file_size` imported but unused
+src/display/forms.py: F401: `django.db.models.QuerySet` imported but unused
+src/display/forms.py: F401: `django.utils.translation.gettext_lazy` imported but unused
+src/display/forms.py: F811: Redefinition of unused `ButtonHolder` from line N: `ButtonHolder` redefined here
+src/display/forms.py: F811: Redefinition of unused `Fieldset` from line N: `Fieldset` redefined here
+src/display/forms.py: F811: Redefinition of unused `FormHelper` from line N: `FormHelper` redefined here
+src/display/forms.py: F811: Redefinition of unused `HTML` from line N: `HTML` redefined here
+src/display/forms.py: F811: Redefinition of unused `Layout` from line N: `Layout` redefined here
+src/display/forms.py: F811: Redefinition of unused `MyUser` from line N: `MyUser` redefined here
+src/display/forms.py: F811: Redefinition of unused `Submit` from line N: `Submit` redefined here
+src/display/management/commands/find_swapped_routes.py: F541: f-string without any placeholders
+src/display/management/commands/find_swapped_routes.py: F841: Local variable `has_invalid_lat` is assigned to but never used
+src/display/management/commands/migration_status.py: F401: `django.db.models.Count` imported but unused
+src/display/management/commands/reconcile_uploaded_map_storage.py: F401: `pathlib.Path` imported but unused
+src/display/management/commands/review_unmapped_uploaded_services.py: F841: Local variable `mapped_service_keys` is assigned to but never used
+src/display/migrations/0018_auto_20210406_1544.py: F401: `datetime` imported but unused
+src/display/migrations/0063_auto_20220122_1324.py: F821: Undefined name `Scorecard`
+src/display/migrations/0103_auto_20230718_1225.py: F841: Local variable `db_alias` is assigned to but never used
+src/display/migrations/0169_dedupe_playingcard_and_idempotency_constraint.py: F401: `django.db.models` imported but unused
+src/display/models/__init__.py: F401: `.team_structure.Aeroplane` imported but unused; consider removing, adding to `__all__`, or using a redundant alias
+src/display/models/__init__.py: F401: `.team_structure.Club` imported but unused; consider removing, adding to `__all__`, or using a redundant alias
+src/display/models/__init__.py: F401: `.team_structure.Crew` imported but unused; consider removing, adding to `__all__`, or using a redundant alias
+src/display/models/__init__.py: F401: `.team_structure.Person` imported but unused; consider removing, adding to `__all__`, or using a redundant alias
+src/display/models/__init__.py: F401: `.team_structure.Team` imported but unused; consider removing, adding to `__all__`, or using a redundant alias
+src/display/models/__init__.py: F403: `from .access_control import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .announcement import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .compiled_navigation_task import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .contest import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .contestant import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .contestant_task_configuration import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .contestant_track import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .contestant_utility_models import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .editable_route import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .email_map_link import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .flight_order_configuration import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .flight_summary import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .flymaster_data import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .mobile_app_activity import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .mobile_device import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .my_user import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .navigation_task import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .newsletter import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .photo_observation import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .playing_card import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .route import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .scorecard_and_gate_score import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .scoring_models import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .scoring_table_models import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .series import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .simulator_quickstart import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .squadron import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .usage_accounting import *` used; unable to detect undefined names
+src/display/models/__init__.py: F403: `from .user_uploaded_map import *` used; unable to detect undefined names
+src/display/models/contest.py: F401: `display.utilities.country_code_utilities.CountryNotFoundException` imported but unused
+src/display/models/contest.py: F401: `display.utilities.country_code_utilities.get_country_code_from_location` imported but unused
+src/display/models/contest.py: F821: Undefined name `MyUser`
+src/display/models/contestant.py: F401: `display.utilities.task_types.AIRSPORTS` imported but unused
+src/display/models/contestant.py: F401: `display.utilities.task_types.AIRSPORT_CHALLENGE` imported but unused
+src/display/models/contestant.py: F401: `display.utilities.task_types.ANR_CORRIDOR` imported but unused
+src/display/models/contestant.py: F401: `display.utilities.task_types.PRECISION` imported but unused
+src/display/models/contestant.py: F401: `django.core.exceptions.ObjectDoesNotExist` imported but unused
+src/display/models/contestant.py: F401: `django.db.IntegrityError` imported but unused
+src/display/models/navigation_task.py: F401: `django.db.IntegrityError` imported but unused
+src/display/models/navigation_task.py: F401: `django.urls.reverse` imported but unused
+src/display/models/navigation_task.py: F821: Undefined name `Projector`
+src/display/models/route.py: F401: `django.core.exceptions.ValidationError` imported but unused
+src/display/models/team_structure.py: F401: `phonenumbers.PhoneNumber` imported but unused
+src/display/permissions.py: F401: `guardian.mixins.PermissionRequiredMixin` imported but unused
+src/display/serialisers.py: F401: `dateutil` imported but unused
+src/display/serialisers.py: F401: `display.utilities.coordinate_utilities.calculate_distance_lat_lon` imported but unused
+src/display/serialisers.py: F401: `guardian.shortcuts.get_objects_for_user` imported but unused
+src/display/serialisers.py: F401: `guardian.shortcuts.get_perms` imported but unused
+src/display/serialisers.py: F401: `guardian.shortcuts.get_user_perms` imported but unused
+src/display/serialisers.py: F401: `rest_framework.fields.MultipleChoiceField` imported but unused
+src/display/serialisers.py: F841: Local variable `member1_email` is assigned to but never used
+src/display/serialisers.py: F841: Local variable `member2_email` is assigned to but never used
+src/display/serialisers.py: F841: Local variable `registration` is assigned to but never used
+src/display/services/announcements.py: F401: `django.conf.settings` imported but unused
+src/display/services/contestant_task_compiler.py: F401: `display.utilities.gate_definitions.DUMMY` imported but unused
+src/display/services/contestant_task_compiler.py: F401: `display.utilities.gate_definitions.STARTINGPOINT` imported but unused
+src/display/services/contestant_task_compiler.py: F401: `display.utilities.gate_definitions.UNKNOWN_LEG` imported but unused
+src/display/services/push_notifications.py: F401: `typing.Iterable` imported but unused
+src/display/tasks.py: F841: Local variable `user` is assigned to but never used
+src/display/tests/test_access_control_admin.py: F401: `display.services.token_assignment.revert_token_assignment_for_support` imported but unused
+src/display/tests/test_access_control_admin.py: F401: `django.test.RequestFactory` imported but unused
+src/display/tests/test_announcements_and_scores.py: F401: `django.test.TransactionTestCase` imported but unused
+src/display/tests/test_audit_field_autofill_models.py: F401: `display.models.UserTokenGrant` imported but unused
+src/display/tests/test_capacity_viewset_integration.py: F401: `rest_framework.exceptions.ValidationError` imported but unused
+src/display/tests/test_contest_create_atomicity.py: F841: Local variable `response` is assigned to but never used
+src/display/tests/test_contest_detail_caching.py: F401: `display.models.ContestTokenAssignment` imported but unused
+src/display/tests/test_contest_detail_caching.py: F401: `unittest.mock.patch` imported but unused
+src/display/tests/test_contestant_creation_capacity_race.py: F401: `display.models.Aeroplane` imported but unused
+src/display/tests/test_contestant_creation_capacity_race.py: F401: `display.models.ContestTeam` imported but unused
+src/display/tests/test_contestant_creation_capacity_race.py: F401: `display.models.Crew` imported but unused
+src/display/tests/test_contestant_creation_capacity_race.py: F401: `display.models.EditableRoute` imported but unused
+src/display/tests/test_contestant_creation_capacity_race.py: F401: `display.models.Team` imported but unused
+src/display/tests/test_contestant_team_capacity_bypass.py: F401: `display.models.Aeroplane` imported but unused
+src/display/tests/test_contestant_team_capacity_bypass.py: F401: `display.models.Crew` imported but unused
+src/display/tests/test_contestant_team_capacity_bypass.py: F401: `display.models.Team` imported but unused
+src/display/tests/test_contract_navigation_missing_mp_validation.py: F401: `display.models.Route` imported but unused
+src/display/tests/test_cross_contest_team_reuse.py: F401: `django.contrib.auth.get_user_model` imported but unused
+src/display/tests/test_cross_contest_team_reuse.py: F401: `guardian.shortcuts.assign_perm` imported but unused
+src/display/tests/test_flight_order_configuration_form.py: F401: `unittest.mock.MagicMock` imported but unused
+src/display/tests/test_flushredis_confirmation.py: F401: `unittest.mock.MagicMock` imported but unused
+src/display/tests/test_forms.py: F401: `datetime` imported but unused
+src/display/tests/test_forms.py: F401: `display.default_scorecards.default_scorecard_fai_precision_2020.get_default_scorecard` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.Aeroplane` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.Contest` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.Crew` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.NavigationTask` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.Person` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.Route` imported but unused
+src/display/tests/test_forms.py: F401: `display.models.Team` imported but unused
+src/display/tests/test_forms.py: F401: `django.contrib.auth.models.User` imported but unused
+src/display/tests/test_forms.py: F401: `django.test.TestCase` imported but unused
+src/display/tests/test_forms.py: F401: `django.urls.reverse` imported but unused
+src/display/tests/test_forms.py: F401: `rest_framework.status` imported but unused
+src/display/tests/test_map_fallback.py: F401: `types.SimpleNamespace` imported but unused
+src/display/tests/test_map_fallback.py: F401: `unittest` imported but unused
+src/display/tests/test_map_source_definitions.py: F401: `django.core.files.uploadedfile.SimpleUploadedFile` imported but unused
+src/display/tests/test_notify_flight_order_missing_mail_link.py: F841: Local variable `mail_link` is assigned to but never used
+src/display/tests/test_push_test_command_and_admin.py: F401: `datetime` imported but unused
+src/display/tests/test_quick_register_authorization.py: F401: `display.models.Crew` imported but unused
+src/display/tests/test_quick_register_authorization.py: F401: `display.models.Team` imported but unused
+src/display/tests/test_quick_register_authorization.py: F401: `django.contrib.auth.models.Permission` imported but unused
+src/display/tests/test_rest_api_security_fixes.py: F401: `display.models.Route` imported but unused
+src/display/tests/test_rest_api_security_fixes.py: F401: `django.contrib.auth.models.Permission` imported but unused
+src/display/tests/test_results_realtime_updates.py: F401: `django.contrib.auth.models.Permission` imported but unused
+src/display/tests/test_self_management_api.py: F841: Local variable `another_navigation_task` is assigned to but never used
+src/display/tests/test_table_display_xss.py: F401: `django.test.SimpleTestCase` imported but unused
+src/display/tests/test_task_cross_contest_writes.py: F401: `django.test.TestCase` imported but unused
+src/display/tests/test_task_limit_wiring.py: F401: `unittest.mock.patch` imported but unused
+src/display/tests/test_task_scoring.py: F841: Local variable `c` is assigned to but never used
+src/display/tests/test_task_summary_cross_contest_write.py: F401: `django.test.TestCase` imported but unused
+src/display/tests/test_task_type_visibility.py: F401: `datetime` imported but unused
+src/display/tests/test_tracking_free_access.py: F841: Local variable `g` is assigned to but never used
+src/display/tests/test_turnpoint_hunt_contestant_api.py: F401: `display.models.Contestant` imported but unused
+src/display/tests/test_user_uploaded_map.py: F401: `os` imported but unused
+src/display/tests/test_websocket_consumer_authorization.py: F401: `display.models.Scorecard` imported but unused
+src/display/urls_api.py: F401: `display.views_api.get_contestant_schedule` imported but unused
+src/display/urls_api.py: F401: `django.views.decorators.cache.cache_page` imported but unused
+src/display/utilities/coordinate_utilities.py: F401: `functools.partial` imported but unused
+src/display/utilities/coordinate_utilities.py: F401: `geopy.distance.great_circle` imported but unused
+src/display/utilities/coordinate_utilities.py: F401: `pyproj` imported but unused
+src/display/utilities/coordinate_utilities.py: F401: `shapely.geometry.Point` imported but unused
+src/display/utilities/coordinate_utilities.py: F401: `shapely.ops.transform` imported but unused
+src/display/utilities/coordinate_utilities.py: F841: Local variable `dis23` is assigned to but never used
+src/display/utilities/mbtiles_stitch.py: F401: `pymbtiles.Tile` imported but unused
+src/display/utilities/route_building_utilities.py: F841: Local variable `previous_left_point` is assigned to but never used
+src/display/utilities/route_building_utilities.py: F841: Local variable `previous_right_point` is assigned to but never used
+src/display/utilities/route_building_utilities.py: F841: Local variable `projector` is assigned to but never used
+src/display/utilities/tests/test_calculator_running_utilities.py: F401: `display.utilities.calculator_running_utilities.KEY_BASE` imported but unused
+src/display/utilities/tests/test_mbtiles_stitch.py: F401: `types.SimpleNamespace` imported but unused
+src/display/utilities/welcome_emails.py: F821: Undefined name `Person`
+src/display/utilities/welcome_emails.py: F821: Undefined name `Person`
+src/display/views.py: F401: `collections.defaultdict` imported but unused
+src/display/views.py: F401: `display.contestant_scheduling.schedule_contestants.schedule_and_create_contestants` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.generate_flight_orders.embed_map_in_pdf` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_constants.A4` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter.A3_HEIGHT` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter.A3_WIDTH` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter.A4_HEIGHT` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter.A4_WIDTH` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter.MemoryEstimationExceededError` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter.plot_route` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter_shared_utilities.get_available_map_source_choices_for_navigation_task` imported but unused
+src/display/views.py: F401: `display.flight_order_and_maps.map_plotter_shared_utilities.get_map_zoom_levels` imported but unused
+src/display/views.py: F401: `display.models.ActualGateTime` imported but unused
+src/display/views.py: F401: `display.models.GateCumulativeScore` imported but unused
+src/display/views.py: F401: `display.models.TrackAnnotation` imported but unused
+src/display/views.py: F401: `display.services.capacity_enforcement.assert_can_self_register_contestant` imported but unused
+src/display/views.py: F401: `display.utilities.calculate_gate_times.calculate_and_get_relative_gate_times` imported but unused
+src/display/views.py: F401: `display.utilities.gate_definitions.FINISHPOINT` imported but unused
+src/display/views.py: F401: `display.utilities.gate_definitions.INTERMEDIARY_FINISHPOINT` imported but unused
+src/display/views.py: F401: `display.utilities.gate_definitions.INTERMEDIARY_STARTINGPOINT` imported but unused
+src/display/views.py: F401: `display.utilities.gate_definitions.STARTINGPOINT` imported but unused
+src/display/views.py: F401: `display.utilities.task_types.AIRSPORTS` imported but unused
+src/display/views.py: F401: `display.utilities.task_types.AIRSPORT_CHALLENGE` imported but unused
+src/display/views.py: F401: `display.utilities.task_types.ANR_CORRIDOR` imported but unused
+src/display/views.py: F401: `display.utilities.task_types.POKER` imported but unused
+src/display/views.py: F401: `display.utilities.task_types.PRECISION` imported but unused
+src/display/views.py: F401: `display.waypoint.Waypoint` imported but unused
+src/display/views.py: F401: `django.core.files.base.ContentFile` imported but unused
+src/display/views.py: F401: `django.db.models.Q` imported but unused
+src/display/views.py: F811: Redefinition of unused `UserTokenGrant` from line N: `UserTokenGrant` redefined here
+src/display/views.py: F811: Redefinition of unused `View` from line N: `View` redefined here
+src/display/views.py: F811: Redefinition of unused `settings` from line N: `settings` redefined here
+src/display/viewsets.py: F401: `display.permissions.OrganiserPermission` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.ContestantTickerSerialiser` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.ContestantTrackSerialiser` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.GateCumulativeScoreSerialiser` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.NavigationTaskNestedTeamRouteSerialiserNestedContest` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.PersonSerialiser` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.PositionSerialiser` imported but unused
+src/display/viewsets.py: F401: `display.serialisers.TrackAnnotationSerialiser` imported but unused
+src/display/viewsets.py: F401: `display.services.capacity_enforcement.assert_can_register_team` imported but unused
+src/display/viewsets.py: F401: `django.core.files.base.ContentFile` imported but unused
+src/display/viewsets.py: F401: `live_tracking_map.settings` imported but unused
+src/firebase/admin.py: F401: `django.contrib.admin` imported but unused
+src/firebase/models.py: F401: `django.db.models` imported but unused
+src/firebase/tests.py: F401: `django.test.TestCase` imported but unused
+src/firebase/views.py: F401: `django.shortcuts.render` imported but unused
+src/gdl90/fcs.py: F841: Local variable `i` is assigned to but never used
+src/live_tracking_map/middleware.py: F401: `django.http.HttpResponseNotFound` imported but unused
+src/live_tracking_map/urls.py: F401: `django.views.decorators.cache.cache_page` imported but unused
+src/live_tracking_map/urls.py: F401: `django.views.generic.TemplateView` imported but unused
+src/live_tracking_map/urls.py: F401: `rest_framework.permissions` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `datetime` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.default_scorecards.default_scorecard_fai_precision_2020.get_default_scorecard` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Aeroplane` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.ContestSummary` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Crew` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.NavigationTask` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Person` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Route` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Scorecard` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.TaskSummary` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.TaskTest` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Task` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.TeamTestScore` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `display.models.Team` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `glob` imported but unused
+src/one_shot_scripts/add_teams_to_contest.py: F401: `traccar_facade.Traccar` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `display.models.ContestTeam` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `display.models.ContestantTrack` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `display.models.Prohibited` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `display.models.ScoreLogEntry` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `django.core.cache.cache` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `django.db.models` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `django.db.transaction` imported but unused
+src/one_shot_scripts/benchmark_contestant.py: F401: `json` imported but unused
+src/one_shot_scripts/check_cahing.py: F401: `json` imported but unused
+src/one_shot_scripts/check_cahing.py: F401: `logging` imported but unused
+src/one_shot_scripts/check_cahing.py: F401: `typing.List` imported but unused
+src/one_shot_scripts/check_cahing.py: F401: `typing.TYPE_CHECKING` imported but unused
+src/one_shot_scripts/check_cahing_2.py: F401: `json` imported but unused
+src/one_shot_scripts/check_cahing_2.py: F401: `logging` imported but unused
+src/one_shot_scripts/check_cahing_2.py: F401: `typing.List` imported but unused
+src/one_shot_scripts/check_cahing_2.py: F401: `typing.TYPE_CHECKING` imported but unused
+src/one_shot_scripts/create_contest_NM.py: F401: `display.models.Scorecard` imported but unused
+src/one_shot_scripts/delete_persons.py: F401: `datetime.datetime` imported but unused
+src/one_shot_scripts/delete_persons.py: F401: `datetime.timezone` imported but unused
+src/one_shot_scripts/delete_persons.py: F401: `display.models.Contest` imported but unused
+src/one_shot_scripts/delete_persons.py: F401: `display.models.Crew` imported but unused
+src/one_shot_scripts/delete_persons.py: F401: `display.models.Person` imported but unused
+src/one_shot_scripts/delete_persons.py: F401: `display.models.Team` imported but unused
+src/one_shot_scripts/generate_corridor_widths.py: F401: `json` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `datetime` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `display.default_scorecards.default_scorecard_fai_precision_2020.get_default_scorecard` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `display.models.Contestant` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `display.models.NavigationTask` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `display.models.Route` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `display.models.Scorecard` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `glob` imported but unused
+src/one_shot_scripts/insert_scores_NM.py: F401: `traccar_facade.Traccar` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.Aeroplane` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.ContestTeam` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.ContestantTrack` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.Crew` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.Person` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.Prohibited` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.ScoreLogEntry` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `display.models.Team` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `django.core.cache.cache` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `django.db.transaction` imported but unused
+src/one_shot_scripts/profile_recalculation.py: F401: `json` imported but unused
+src/one_shot_scripts/rewrite_files.py: F401: `django.core.exceptions.ValidationError` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.Aeroplane` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.ContestantTrack` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.Crew` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.Person` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.Prohibited` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.ScoreLogEntry` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `display.models.Team` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `django.core.cache.cache` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `django.db.models` imported but unused
+src/one_shot_scripts/scoring_engine_test.py: F401: `django.db.transaction` imported but unused
+src/playback_tools/play_2020_NM.py: F401: `display.models.ContestantTrack` imported but unused
+src/playback_tools/play_2020_NM.py: F401: `display.models.Route` imported but unused
+src/playback_tools/recalculate_all_contestants.py: F401: `datetime` imported but unused
+src/playback_tools/recalculate_all_contestants.py: F401: `display.models.ContestantReceivedPosition` imported but unused
+src/playback_tools/scale_test_navigation_task.py: F401: `display.models.ContestantReceivedPosition` imported but unused
+src/playback_tools/scale_test_poker_run.py: F401: `display.models.ContestTeam` imported but unused
+src/playback_tools/scale_test_poker_run.py: F401: `display.models.Contest` imported but unused
+src/playback_tools/scale_test_poker_run.py: F401: `display.models.ContestantTrack` imported but unused
+src/playback_tools/scale_test_poker_run.py: F401: `display.models.Route` imported but unused
+src/playback_tools/scale_test_poker_run.py: F401: `display.models.TRACCAR` imported but unused
+src/playback_tools/scale_test_poker_run.py: F401: `display.models.TRACKING_DEVICE` imported but unused
+src/position_processor_process.py: F401: `typing.Optional` imported but unused
+src/probes/__init__.py: F403: `from .probes import *` used; unable to detect undefined names
+src/redis_queue.py: F401: `typing.List` imported but unused
+src/redis_queue.py: F401: `typing.Tuple` imported but unused
+src/tests/test_position_processor.py: F401: `pytest` imported but unused
+src/traccar_gpx/check_traccar_position_order.py: F401: `dateutil.parser` imported but unused
+src/traccar_gpx/check_traccar_position_order.py: F401: `gpxpy` imported but unused
+src/traccar_gpx/check_traccar_position_order.py: F401: `numpy` imported but unused
+src/traccar_gpx/kalman_check.py: F821: Undefined name `previous_state_covariance`
+src/traccar_gpx/kalman_check.py: F841: Local variable `B` is assigned to but never used
+src/traccar_gpx/kalman_check.py: F841: Local variable `P` is assigned to but never used
+src/traccar_gpx/kalman_check.py: F841: Local variable `single_measurements` is assigned to but never used
+src/traccar_gpx/kalman_check.py: F841: Local variable `transition_covariance` is assigned to but never used
+src/traccar_gpx/kalman_check.py: F841: Local variable `transition_matrix` is assigned to but never used
+src/websocket_channels.py: F821: Undefined name `Aeroplane`
+src/websocket_channels.py: F821: Undefined name `Club`
+src/websocket_channels.py: F821: Undefined name `Crew`
+src/websocket_channels.py: F821: Undefined name `Person`
+src/websocket_channels.py: F821: Undefined name `PlayingCard`
+src/websocket_channels.py: F821: Undefined name `Team`
+track_analyser/compare_thomlevold.py: F401: `datetime.timedelta` imported but unused
+track_analyser/compare_thomlevold.py: F401: `track_analyser.compare_tracks.compare_everything` imported but unused
+track_analyser/compare_thomlevold.py: F401: `track_analyser.compare_tracks.compare_maximum_confidences` imported but unused
+track_analyser/compare_thomlevold.py: F401: `track_analyser.compare_tracks.plot_difference_compared_to_single` imported but unused
+track_analyser/compare_thomlevold_no_bad_phones.py: F401: `datetime.timedelta` imported but unused
+track_analyser/compare_thomlevold_no_bad_phones.py: F401: `track_analyser.compare_tracks.compare_everything` imported but unused
+track_analyser/compare_thomlevold_no_bad_phones.py: F401: `track_analyser.compare_tracks.compare_mean_with_confidences` imported but unused
+track_analyser/compare_tracks.py: F821: Undefined name `scores`
+track_analyser/compare_tracks.py: F821: Undefined name `scores`
+track_analyser/compare_tracks.py: F821: Undefined name `scores`
+track_analyser/compare_tracks.py: F821: Undefined name `scores`
+track_analyser/compare_tracks_first_test.py: F401: `cartopy.io.img_tiles.OSM` imported but unused
+track_analyser/compare_tracks_first_test.py: F401: `matplotlib.pyplot` imported but unused
+track_analyser/compare_tracks_first_test.py: F401: `numpy` imported but unused
+track_analyser/compare_tracks_first_test.py: F401: `track_analyser.track_comparator.get_track_differences` imported but unused
+track_analyser/compare_tracks_first_test.py: F401: `typing.List` imported but unused
+track_analyser/compare_trening_14.06.22.py: F401: `datetime.timedelta` imported but unused
