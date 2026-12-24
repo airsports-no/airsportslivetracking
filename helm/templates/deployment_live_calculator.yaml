@@ -17,15 +17,28 @@ spec:
     metadata:
       labels:
         service: live-calculator
-        date: "{{ now | unixEpoch }}"
+      annotations:
+        # Roll the pods only when the image or the configuration they read actually changes, not on every helm
+        # upgrade (a timestamp label used to restart every running calculator on each upgrade).
+        {{- include "live_tracking.configChecksums" . | nindent 8 }}
+        # A pod here runs contestants' calculators for hours: the cluster autoscaler must not evict it to
+        # consolidate nodes; scaling this pool belongs to src/calculator_pool_scaler.py alone.
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
     spec:
       # A rolling deploy or Spot preemption WILL interrupt in-flight contestants.
-      # This is safe: CELERY_TASK_ACKS_LATE/CELERY_TASK_REJECT_ON_WORKER_LOST
-      # (settings.py) requeue the task onto another worker, and
-      # ContestantProcessor's idempotent-restart handling (see
-      # ScoreLogEntry's idempotency constraint) makes the resume produce no
-      # duplicate scoring. There is no grace period that makes a true
-      # graceful drain practical for a task that can run for hours, so no
+      # Recovery does not come from Celery: when the whole pod is killed, the
+      # worker's main process dies with its children, so
+      # CELERY_TASK_REJECT_ON_WORKER_LOST never fires and the unacked message
+      # would only be redelivered after the 25h visibility timeout below.
+      # Instead the contestant's CALCULATOR_RUNNING heartbeat (30-60 s TTL,
+      # display/utilities/calculator_running_utilities.py) expires, and
+      # add_positions_to_calculator (position_processor_process.py) dispatches
+      # the calculator again on the contestant's next incoming position.
+      # ContestantProcessor's idempotent-restart handling (see ScoreLogEntry's
+      # idempotency constraint) makes the resume produce no duplicate scoring,
+      # and run_live_contestant_calculator ignores a late redelivery while the
+      # calculator is already running. There is no grace period that makes a
+      # true graceful drain practical for a task that can run for hours, so no
       # attempt is made to engineer around the interruption.
       terminationGracePeriodSeconds: 25
       securityContext:

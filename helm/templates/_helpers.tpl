@@ -91,3 +91,14 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Pod-template annotations holding a hash of the configuration the application pods read (envs-production-other,
+pw-secrets, firebase-secrets). A pod rolls when one of them, or the image, changes - and not on a helm upgrade that
+changes neither. Use under template.metadata.annotations.
+*/}}
+{{- define "live_tracking.configChecksums" -}}
+checksum/config-other: {{ include (print $.Template.BasePath "/configmap_other.yaml") . | sha256sum }}
+checksum/pw-secrets: {{ include (print $.Template.BasePath "/secret_passwords.yml") . | sha256sum }}
+checksum/firebase-secrets: {{ include (print $.Template.BasePath "/firebase-secret.yaml") . | sha256sum }}
+{{- end }}
