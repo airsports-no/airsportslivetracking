@@ -71,3 +71,59 @@ jobs:
       - name: Stop dependencies
         if: always()
         run: docker compose down
+
+  # Runs in parallel with the backend tests. ESLint and tsc only fail on
+  # problems that are new relative to the committed baselines
+  # (react_vite/eslint-suppressions.json and react_vite/tsc-baseline.txt).
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: react_vite
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same major version as the Dockerfile's frontend_builder stage.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: react_vite/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests (vitest)
+        run: npx vitest run
+
+      # Errors already present are listed in eslint-suppressions.json (ESLint
+      # bulk suppressions). After fixing some, run
+      # `npx eslint . --prune-suppressions` and commit the file.
+      - name: Lint (eslint)
+        if: ${{ !cancelled() }}
+        run: npm run lint
+
+      # Compares `tsc --noEmit -p .` with tsc-baseline.txt; see the script.
+      - name: Type check (tsc)
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+  ruff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff==0.16.4
+
+      # Pyflakes only (unused imports/variables, undefined names, ...).
+      # Fails on findings not in ruff-baseline.txt (counted per file, code
+      # and message); see the script.
+      - name: Ruff (pyflakes)
+        run: python3 scripts/check_ruff_baseline.py
