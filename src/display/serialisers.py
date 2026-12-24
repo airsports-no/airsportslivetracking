@@ -105,6 +105,7 @@ from display.services.hidden_route_data import (
     public_compiled_payload,
     public_declaration_payload,
     public_gate_times,
+    public_photos,
     public_route_data,
     public_track_fields,
     task_hidden_names,
@@ -767,7 +768,9 @@ class RouteSerialiser(serializers.ModelSerializer):
         from display.services.photo_management import get_public_photo_names
 
         public_names = get_public_photo_names(navigation_task)
-        data["photo_set"] = [item for item in data["photo_set"] if item["name"] in public_names]
+        data["photo_set"] = public_photos(
+            [item for item in data["photo_set"] if item["name"] in public_names], navigation_task
+        )
         data["number_of_photos"] = len(data["photo_set"])
         return public_route_data(data, instance, task_hidden_names(navigation_task), navigation_task.scorecard)
 

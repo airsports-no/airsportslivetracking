@@ -12,7 +12,9 @@ Organisers get everything from the same endpoints with ``?organiser_view=true``,
 change the contest (see ``organiser_view_requested``); those answers are private and never cached by the CDN.
 
 The observation photos of a compiled route follow the photo rule instead (``photo_management.get_public_photo_names``),
-as the route's own photos already did. The judging of the crews' photo observations follows the secrets switch: while the
+as the route's own photos already did. Where they are public (the crews need the pictures) they follow the secrets switch
+too: while the task hides secrets everybody gets the picture and its name, but not where it was taken (see
+``public_photos``). The judging of the crews' photo observations follows the secrets switch: while the
 task hides secrets everybody gets whether and how much an observation scored, but nothing from which the true position of
 the photo can be worked out (see ``public_photo_observation`` and ``public_observation_log_items``).
 """
@@ -390,7 +392,7 @@ def public_compiled_payload(payload: Optional[dict], hidden: set[str], navigatio
     """
     A contestant's compiled route payload as everybody may see it: while the task hides secrets without its hidden gates
     (by name or type, wherever they appear) and the parts that only describe them; and with only the observation photos
-    that are public (the others are the answer).
+    that are public (the others are the answer), without their positions while the task hides secrets.
     """
     if not isinstance(payload, dict):
         return payload or {}
@@ -402,7 +404,53 @@ def public_compiled_payload(payload: Optional[dict], hidden: set[str], navigatio
         result["observation_photos"] = [
             item for item in result["observation_photos"] if isinstance(item, dict) and item.get("name") in public_names
         ]
+    if hides_secrets(navigation_task):
+        # Every compiled observation photo is an observation photo: none with its position
+        if isinstance(result.get("observation_photos"), list):
+            result["observation_photos"] = [
+                without_photo_location(item) if isinstance(item, dict) else item
+                for item in result["observation_photos"]
+            ]
+        # A turnpoint-hunt target's evidence photos (their names tell the crew what to look for there)
+        if isinstance(result.get("free_targets"), list):
+            result["free_targets"] = [
+                {**target, "evidence": [without_photo_location(item) for item in target["evidence"]]}
+                if isinstance(target, dict) and isinstance(target.get("evidence"), list)
+                else target
+                for target in result["free_targets"]
+            ]
     return result
+
+
+# What of an observation photo tells where it was taken, the answer the crews look for: its position (the photo's own,
+# or the one compiled for a contestant) and the route leg it is next to. The picture, its name and its id (what the crews
+# register with) stay.
+PHOTO_LOCATION_FIELDS = ("latitude", "longitude", "compiled_coordinates", "coordinates", "_leg", "leg")
+
+
+def without_photo_location(item: Any) -> Any:
+    if not isinstance(item, dict):
+        return item
+    return {key: value for key, value in item.items() if key not in PHOTO_LOCATION_FIELDS}
+
+
+def public_photos(items: Iterable[dict], navigation_task, observation_names: Optional[set[str]] = None) -> list:
+    """
+    Serialised photos (dicts with "name") as everybody may see them: while the task hides secrets the observation photos
+    (those named in observation_names, by default the task's) without where they were taken. The other photos (of the
+    route's visible points and the catalogue turnpoints) are where everybody sees those points anyway.
+    """
+    items = list(items or [])
+    if not hides_secrets(navigation_task):
+        return items
+    if observation_names is None:
+        from display.services.photo_management import get_observation_photo_names
+
+        observation_names = get_observation_photo_names(navigation_task)
+    return [
+        without_photo_location(item) if isinstance(item, dict) and item.get("name") in observation_names else item
+        for item in items
+    ]
 
 
 def public_declaration_payload(payload: Optional[dict], hidden: set[str]) -> Optional[dict]:

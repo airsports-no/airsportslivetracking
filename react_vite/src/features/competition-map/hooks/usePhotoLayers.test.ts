@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describeObservation, observationColour } from './usePhotoLayers';
+import { describeObservation, observationColour, photoPosition } from './usePhotoLayers';
 import type { PhotoObservation } from '../types';
 
 // What everybody gets while the task hides secrets: no error and no projections (the server leaves them out)
@@ -44,5 +44,25 @@ describe('describeObservation', () => {
 
   it('colours by the score fraction, which stays public', () => {
     expect(observationColour(publicObservation)).toBe('#16a34a');
+  });
+});
+
+describe('photoPosition', () => {
+  const picture = { id: 1, name: 'A', file: '/media/photos/a.png' };
+
+  it('places nothing when the public data has no position (the task hides secrets)', () => {
+    expect(photoPosition(picture)).toBeNull();
+    expect(photoPosition({ ...picture, latitude: null, longitude: null, compiled_coordinates: null })).toBeNull();
+    expect(photoPosition({ ...picture, compiled_coordinates: [] as unknown as [number, number] })).toBeNull();
+  });
+
+  it('never places a photo at 0,0 for a half position', () => {
+    expect(photoPosition({ ...picture, latitude: 60 })).toBeNull();
+    expect(photoPosition({ ...picture, latitude: Number.NaN, longitude: 11 })).toBeNull();
+  });
+
+  it('uses the photo position, or the compiled one before it, when they are there', () => {
+    expect(photoPosition({ ...picture, latitude: 60, longitude: 11 })).toEqual([60, 11]);
+    expect(photoPosition({ ...picture, latitude: 60, longitude: 11, compiled_coordinates: [12, 61] })).toEqual([61, 12]);
   });
 });

@@ -283,7 +283,7 @@ class PhotoObservationApiTest(TestCase):
         self.assertEqual(names(self.stranger, kind="observation"), set())
         self.assertNotIn("A", names(None))
         self.assertIn("TP1", names(None), "the route waypoint photos are not observations")
-        self.assertIn("A", names(self.manager, kind="observation"), "the organizers keep their photos")
+        self.assertIn("A", names(self.manager, kind="observation", organiser_view="true"), "the organizers keep their photos")
 
     def test_may_register_follows_the_tracking_window_and_grace_period(self):
         self.client.force_login(self.pilot)

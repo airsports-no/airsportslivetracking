@@ -223,6 +223,45 @@ def _replace_satellite_picture(photo: Photo) -> None:
         photo.file.delete(save=True)
 
 
+# Where a picture keeps what the camera recorded, its position too (EXIF GPS, XMP)
+_PICTURE_METADATA_KEYS = ("exif", "xmp", "XML:com.adobe.xmp", "comment")
+
+
+def picture_without_metadata(uploaded):
+    """
+    An uploaded picture without what the camera recorded with it: a phone's picture has where it was taken in it, and
+    the pictures are served as they are stored, to the crews too. Turned upright first (the orientation is part of what
+    is left out). A picture without such data, or one that cannot be read, is returned as it is.
+    """
+    from io import BytesIO
+
+    from django.core.files.base import ContentFile
+    from PIL import Image, ImageOps
+
+    try:
+        uploaded.seek(0)
+        image = Image.open(uploaded)
+        image.load()
+    except Exception:
+        uploaded.seek(0)
+        return uploaded
+    image_format = image.format
+    if not image_format or not (len(image.getexif()) or any(key in image.info for key in _PICTURE_METADATA_KEYS)):
+        uploaded.seek(0)
+        return uploaded
+    upright = ImageOps.exif_transpose(image)
+    options = {}
+    if image_format == "JPEG":
+        options["quality"] = 95
+        if upright.mode not in ("RGB", "L", "CMYK"):
+            upright = upright.convert("RGB")
+    # Some writers take comments or XMP from what was read: only the colour profile and resolution are kept
+    upright.info = {key: value for key, value in upright.info.items() if key in ("icc_profile", "dpi")}
+    output = BytesIO()
+    upright.save(output, format=image_format, **options)
+    return ContentFile(output.getvalue(), name=uploaded.name)
+
+
 def revert_photo_to_satellite(photo: Photo) -> Photo:
     if photo.file:
         photo.file.delete(save=False)
