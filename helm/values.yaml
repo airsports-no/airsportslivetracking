@@ -45,6 +45,8 @@ traccarUsername: frankose@ifi.uio.no
 
 pushNotificationsEnabled: true
 
+# Django SECRET_KEY (rendered into the pw-secrets Secret). "secret" is a public placeholder for local renders only:
+# production must set its own value; settings.py refuses to start in production with it.
 secretKey: secret
 
 # Sentry DSNs (backend Python project, frontend JS project - normally two separate Sentry

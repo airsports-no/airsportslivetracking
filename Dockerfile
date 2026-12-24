@@ -134,4 +134,6 @@ USER django
 RUN python -c "import matplotlib"
 # Remove Tailwind source files that cause ManifestStaticFilesStorage to fail
 RUN rm -f /src/static/css/tailwindcss /src/static/css/input.css
-RUN COLLECT_LOCAL=1 python3 manage.py collectstatic --noinput
+# collectstatic loads the production settings, which refuse to start without a SECRET_KEY of their own. Nothing is
+# signed here, so a throwaway key scoped to this one command (not an ENV of the image) is enough.
+RUN COLLECT_LOCAL=1 SECRET_KEY=collectstatic-build-only python3 manage.py collectstatic --noinput

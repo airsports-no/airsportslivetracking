@@ -35,8 +35,6 @@ data:
   TRACCAR_USERNAME: {{ .Values.traccarUsername }}
   OPEN_SKY_USERNAME: {{ .Values.openskyUsername }}
 
-  SECRET_KEY: {{ .Values.secretKey }}
-
   BUILD_ID: {{ .Values.image.tag | quote }}
   MBTILES_SERVER_URL: {{ .Values.mbtiles.serverUrl }}
   MBTILES_PUBLIC_URL: {{ .Values.mbtiles.publicUrl }}
