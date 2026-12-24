@@ -10,6 +10,7 @@ Four small consistency fixes:
 """
 
 import datetime
+import re
 from unittest.mock import MagicMock, patch
 
 import redis
@@ -211,16 +212,49 @@ class ResetTrackAndScoreTests(ContestantFixtureMixin, TestCase):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
+        now = datetime.datetime.now(datetime.timezone.utc)
+        other_team = Team.objects.create(
+            crew=Crew.objects.create(
+                member1=Person.objects.create(first_name="C", last_name="D", email="consistency-other@b.test")
+            ),
+            aeroplane=Aeroplane.objects.create(registration="LN-COO"),
+        )
+        other = Contestant.objects.create(
+            team=other_team,
+            navigation_task=self.navigation_task,
+            takeoff_time=now - datetime.timedelta(hours=1),
+            contestant_number=2,
+            tracker_start_time=now - datetime.timedelta(hours=1),
+            finished_by_time=now + datetime.timedelta(hours=1),
+        )
         with CaptureQueriesContext(connection) as captured:
-            self.contestant.reset_track_and_score()
+            other.reset_track_and_score()
         statements = [query["sql"].upper() for query in captured.captured_queries]
         first_write = next(
             index for index, sql in enumerate(statements) if sql.startswith(("DELETE", "UPDATE", "INSERT"))
         )
         first_lock = next(index for index, sql in enumerate(statements) if "FOR UPDATE" in sql)
         self.assertLess(first_lock, first_write)
-        self.assertIn("CONTESTANTTRACK", statements[first_lock])
-        self.assertIn("ORDER BY", statements[first_lock])
+        lock = statements[first_lock]
+        self.assertIn("CONTESTANTTRACK", lock)
+        # Both tracks of the task, the other contestant's too, in ascending primary key order
+        in_list = re.search(r"CONTESTANT_ID[`\"]? IN \(([^)]*)\)", lock)
+        self.assertIsNotNone(in_list, lock)
+        self.assertEqual({self.contestant.pk, other.pk}, {int(pk) for pk in in_list.group(1).split(",")})
+        self.assertRegex(lock, r"ORDER BY [`\"]?DISPLAY_CONTESTANTTRACK[`\"]?\.[`\"]?ID[`\"]? ASC")
+
+    def test_a_failing_publication_after_the_commit_does_not_stop_the_caller(self):
+        with (
+            patch("websocket_channels._group_send"),
+            patch.object(Contestant.objects, "in_bulk", side_effect=RuntimeError("database gone")),
+        ):
+            with self.assertLogs("websocket_channels", level="ERROR"):
+                # The callbacks run (and would raise) when this block ends
+                with self.captureOnCommitCallbacks(execute=True):
+                    self.contestant.reset_track_and_score()
+                the_caller_went_on = True
+        self.assertTrue(the_caller_went_on)
+        self.assertFalse(ScoreLogEntry.objects.filter(contestant=self.contestant).exists())
 
 
 class ScalerQueuedCountRedisErrorTests(TestCase):

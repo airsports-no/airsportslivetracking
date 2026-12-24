@@ -479,18 +479,23 @@ def sends_deferred_until_commit():
         _deferred_sends.reset(token)
 
     def send():
-        from display.models import Contestant
+        # Best effort: this runs after the commit, inside the caller's code (a GPX import, a calculator restart, ...),
+        # and a failed publication must not stop what the caller does next.
+        try:
+            from display.models import Contestant
 
-        facade = WebsocketFacade()
-        for group_key, data in deferred.messages:
-            facade._safe_group_send(group_key, data)
-        contestants = Contestant.objects.in_bulk({pk for _, pk, _, _ in deferred.calls})
-        for name, pk, args, kwargs in deferred.calls:
-            if pk in contestants:
-                try:
-                    getattr(facade, name)(contestants[pk], *args, **dict(kwargs))
-                except Exception:
-                    logger.exception(f"Failed sending {name} for contestant {pk} after the commit")
+            facade = WebsocketFacade()
+            for group_key, data in deferred.messages:
+                facade._safe_group_send(group_key, data)
+            contestants = Contestant.objects.in_bulk({pk for _, pk, _, _ in deferred.calls})
+            for name, pk, args, kwargs in deferred.calls:
+                if pk in contestants:
+                    try:
+                        getattr(facade, name)(contestants[pk], *args, **dict(kwargs))
+                    except Exception:
+                        logger.exception(f"Failed sending {name} for contestant {pk} after the commit")
+        except Exception:
+            logger.exception("Failed publishing the websocket messages held back until the commit")
 
     if deferred.calls or deferred.messages:
         transaction.on_commit(send)
