@@ -6,8 +6,9 @@ export interface TargetPhoto {
     id: number | null;
     name: string;
     file: string | null;
-    latitude: number;
-    longitude: number;
+    // Left out of the public data while the task hides secrets: the position is the answer
+    latitude?: number | null;
+    longitude?: number | null;
     // Contestant-specific coordinates as [longitude, latitude]
     compiled_coordinates?: [number, number] | null;
 }
@@ -49,6 +50,19 @@ export function describeObservation(observation: PhotoObservation): string {
     return lines.join('<br/>');
 }
 
+/**
+ * Where to draw a photo target as [latitude, longitude], or null when the data has no position (the public data while
+ * the task hides secrets): then it is not drawn at all, rather than at 0,0.
+ */
+export function photoPosition(photo: TargetPhoto): [number, number] | null {
+    const compiled = Array.isArray(photo.compiled_coordinates) && photo.compiled_coordinates.length === 2
+        ? photo.compiled_coordinates
+        : null;
+    const lng = finiteOrNull(compiled ? compiled[0] : photo.longitude);
+    const lat = finiteOrNull(compiled ? compiled[1] : photo.latitude);
+    return lat === null || lng === null ? null : [lat, lng];
+}
+
 const targetIcon = (name: string) =>
     L.divIcon({
         className: '',
@@ -83,8 +97,9 @@ export function usePhotoLayers({ mapRef, photos, observations, visible }: PhotoL
         if (!visible) return;
 
         photos.forEach((photo) => {
-            const [lng, lat] = photo.compiled_coordinates ?? [photo.longitude, photo.latitude];
-            if (lat == null || lng == null) return;
+            const position = photoPosition(photo);
+            if (!position) return;
+            const [lat, lng] = position;
             const marker = L.marker([lat, lng], { icon: targetIcon(photo.name), zIndexOffset: 500 });
             const image = photo.file
                 ? `<img src="${escapeHtml(photo.file)}" alt="${escapeHtml(photo.name)}" style="display:block;width:260px;max-width:60vw;border-radius:4px;"/>`

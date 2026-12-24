@@ -333,7 +333,7 @@ class TestKnownCircuitContestantApi(TestCase):
         self.assertEqual(payload.get("observation_photos"), [])
 
         photos_url = reverse("navigationtasks-photos", kwargs={"contest_pk": contest.pk, "pk": navigation_task.pk})
-        photos_response = client.get(f"{photos_url}?contestant={contestant.pk}")
+        photos_response = client.get(f"{photos_url}?contestant={contestant.pk}&organiser_view=true")
         self.assertEqual(200, photos_response.status_code, photos_response.content)
         photo_payload = photos_response.json()
         self.assertEqual(photo_payload[0]["name"], "Photo 1")
@@ -450,7 +450,7 @@ class TestUnknownLegsContestantApi(TestCase):
         self.assertEqual(payload.get("observation_photos"), [])
 
         photos_url = reverse("navigationtasks-photos", kwargs={"contest_pk": contest.pk, "pk": navigation_task.pk})
-        photos_response = client.get(f"{photos_url}?contestant={contestant.pk}")
+        photos_response = client.get(f"{photos_url}?contestant={contestant.pk}&organiser_view=true")
         self.assertEqual(200, photos_response.status_code, photos_response.content)
         photo_payload = photos_response.json()
         self.assertEqual(photo_payload[0]["name"], "Photo 1")

@@ -115,8 +115,9 @@ export interface Photo {
   id: number;
   name: string;
   route: number;
-  latitude: number;
-  longitude: number;
+  // Observation photos have none in the public data while the task hides secrets (the organiser's view has them)
+  latitude?: number;
+  longitude?: number;
   file: string | null;
   compiled_coordinates?: [number, number] | null;
   evidence_category?: string;

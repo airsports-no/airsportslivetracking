@@ -96,7 +96,7 @@ export async function fetchContestantPaginatedTrack(contestId: number, navigatio
  * The shape of the score data, part of its versioned URL like the server's SCORE_DATA_FORMAT (display/viewsets.py) that
  * it must equal: a finished flight's copy cached for a year before a field was added is then not asked for again.
  */
-export const SCORE_DATA_FORMAT = 5;
+export const SCORE_DATA_FORMAT = 6;
 
 export async function fetchContestantScoreData(contestId: number, navigationTaskId: number, contestantId: number, trackVersion?: number, scoreVersion?: number, displaySecrets?: boolean): Promise<ContestantScoreData> {
   // When the caller already knows the contestant's current track/score version (it's part of
@@ -149,13 +149,21 @@ export function makeWebSocket(navigationTaskId: number): WebSocket {
   return new WebSocket(`${wsProtocol}://${host}/ws/tracks/${navigationTaskId}/`);
 }
 
+/**
+ * The task's photos. The public list (the live map's) has no decoys or unknown-leg photos and, while the task hides its
+ * secrets, no positions of the observation photos; the photo management page asks for the organiser's own view.
+ */
 export async function fetchPhotos(
     contestId: number,
     navigationTaskId: number,
     contestantId?: number,
     kind?: 'observation',
+    options?: { organiserView?: boolean },
 ): Promise<any[]> {
     const url = new URL(reverse('navigationtasks-photos', contestId, navigationTaskId), window.location.origin);
+    if (options?.organiserView) {
+        url.searchParams.set(ORGANISER_VIEW_PARAMETER, 'true');
+    }
     if (contestantId !== undefined) {
         url.searchParams.set('contestant', String(contestantId));
     }

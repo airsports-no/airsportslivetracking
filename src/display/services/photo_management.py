@@ -223,6 +223,55 @@ def _replace_satellite_picture(photo: Photo) -> None:
         photo.file.delete(save=True)
 
 
+# What of a picture's own data is kept when it is written again: the colour profile, the resolution and which colour is
+# transparent (a palette PNG's transparent pixels would turn opaque without it). Never EXIF (GPS), XMP or text chunks.
+_KEPT_PICTURE_INFO = ("icc_profile", "dpi", "transparency")
+
+
+class PictureNotReadable(ValueError):
+    """An uploaded picture that cannot be decoded, so not cleaned of what it records either: it is not stored."""
+
+
+def picture_without_metadata(uploaded):
+    """
+    An uploaded picture without what the camera recorded with it: a phone's picture has where it was taken in it, and
+    the pictures are served as they are stored, to the crews too. Always written again (in its own format, turned upright
+    first: the orientation is part of what is left out), so that no kind or spelling of metadata gets through. A picture
+    that cannot be decoded raises PictureNotReadable: storing it as it is could keep its position.
+    """
+    from io import BytesIO
+
+    from django.core.files.base import ContentFile
+    from PIL import Image, ImageOps, JpegImagePlugin
+
+    try:
+        uploaded.seek(0)
+        image = Image.open(uploaded)
+        image.load()
+        image_format = image.format
+        if not image_format:
+            raise PictureNotReadable("The picture's format is not known.")
+        options = {}
+        if image_format == "JPEG":
+            options["quality"] = 95
+            # The original's chroma subsampling, so that colours are not blurred more than they were
+            sampling = JpegImagePlugin.get_sampling(image)
+            if sampling != -1:
+                options["subsampling"] = sampling
+        upright = ImageOps.exif_transpose(image)
+        if image_format == "JPEG" and upright.mode not in ("RGB", "L", "CMYK"):
+            upright = upright.convert("RGB")
+        # Some writers take comments, text chunks or XMP from what was read
+        upright.info = {key: value for key, value in upright.info.items() if key in _KEPT_PICTURE_INFO}
+        output = BytesIO()
+        upright.save(output, format=image_format, **options)
+    except PictureNotReadable:
+        raise
+    except Exception as error:
+        raise PictureNotReadable("The picture could not be read. Upload a complete JPEG or PNG picture.") from error
+    return ContentFile(output.getvalue(), name=uploaded.name)
+
+
 def revert_photo_to_satellite(photo: Photo) -> Photo:
     if photo.file:
         photo.file.delete(save=False)

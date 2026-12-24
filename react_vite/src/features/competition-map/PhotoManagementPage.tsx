@@ -73,7 +73,7 @@ export default function PhotoManagementPage() {
             setLoading(true);
             Promise.all([
                 fetchNavigationTask(Number(contestId), Number(navigationTaskId), { organiserView: true }),
-                fetchPhotos(Number(contestId), Number(navigationTaskId))
+                fetchPhotos(Number(contestId), Number(navigationTaskId), undefined, undefined, { organiserView: true })
             ]).then(([task, photosData]) => {
                 setNavTask(task);
                 setPhotos(photosData);
@@ -95,7 +95,11 @@ export default function PhotoManagementPage() {
         photoMarkersRef.current = {};
 
         photos.forEach((photo, index) => {
-            const marker = L.marker([photo.latitude, photo.longitude], {
+            // Always there in the organiser's view; nothing to place without them
+            const { latitude, longitude } = photo;
+            if (typeof latitude !== 'number' || typeof longitude !== 'number') return;
+            if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+            const marker = L.marker([latitude, longitude], {
                 interactive: false,
                 icon: L.divIcon({
                     className: 'photo-marker',

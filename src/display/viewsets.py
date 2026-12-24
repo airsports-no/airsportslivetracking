@@ -193,6 +193,7 @@ from display.services.hidden_route_data import (
     public_observation_text,
     public_photo_observation,
     public_photo_observations,
+    public_photos,
     visible_route_waypoints,
 )
 from display.services.map_access import can_view_task_map, map_path_for
@@ -245,12 +246,14 @@ from display.services.photo_observations import (
     register_photo_observation,
 )
 from display.services.photo_management import (
+    PictureNotReadable,
     get_navigation_task_photo_targets,
     get_observation_photo_names,
     get_public_photo_names,
     get_unknown_leg_photo_names,
     ordered_observation_photos,
     photos_visible_to,
+    picture_without_metadata,
     revert_photo_to_satellite,
     sync_navigation_task_photo_targets,
 )
@@ -2690,7 +2693,9 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
     def photos(self, request, pk=None, contest_pk=None):
         navigation_task = self.get_object()
         photos = sync_navigation_task_photo_targets(navigation_task)
-        is_organiser = navigation_task.user_has_change_permissions(request.user)
+        # The organisers' own list (every photo, with its position) only in their view, ?organiser_view=true; everybody
+        # else, organisers in the ordinary view, gets the public photos (display.services.hidden_route_data)
+        is_organiser = organiser_view_requested(request, navigation_task.contest)
         if not is_organiser:
             # No unknown-leg photos, and no observation photos unless the task uses observation registration
             public_names = get_public_photo_names(navigation_task)
@@ -2728,21 +2733,27 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
                 if filtered:
                     photos = filtered
                 else:
-                    return Response(
-                        [
-                            {
-                                "id": None,
-                                "name": item.get("name"),
-                                "file": None,
-                                "compiled_coordinates": item.get("coordinates"),
-                                "latitude": item.get("coordinates", [None, None])[1],
-                                "longitude": item.get("coordinates", [None, None])[0],
-                                "evidence_category": "observation",
-                                "target_kind": "observation",
-                            }
-                            for item in observation_photos
-                        ]
-                    )
+                    data = [
+                        {
+                            "id": None,
+                            "name": item.get("name"),
+                            "file": None,
+                            "compiled_coordinates": item.get("coordinates"),
+                            "latitude": item.get("coordinates", [None, None])[1],
+                            "longitude": item.get("coordinates", [None, None])[0],
+                            "evidence_category": "observation",
+                            "target_kind": "observation",
+                        }
+                        for item in observation_photos
+                    ]
+                    if not is_organiser:
+                        # Only the public ones (without observation registration they are the answer key), and while
+                        # the task hides secrets not where they are
+                        public_names = get_public_photo_names(navigation_task)
+                        data = public_photos(
+                            [item for item in data if item["name"] in public_names], navigation_task, observation_names
+                        )
+                    return self._photos_response(data, is_organiser)
         if is_organiser and contestant is None:
             # What each photo is (a route waypoint, an unknown-leg waypoint, ...), for the photo management page
             kinds = {
@@ -2751,9 +2762,20 @@ class NavigationTaskViewSet(DeleteWhileCalculatorsRunMixin, ModelViewSet):
             data = PhotoSerialiser(photos, many=True).data
             for item in data:
                 item["target_kind"] = kinds.get(item["name"])
-            return Response(data)
-        serializer = PhotoPublicSerialiser(photos, many=True, context={"contestant": contestant})
-        return Response(serializer.data)
+            return self._photos_response(data, is_organiser)
+        data = PhotoPublicSerialiser(photos, many=True, context={"contestant": contestant}).data
+        if not is_organiser:
+            # The pictures and names of the observation photos, but while the task hides secrets not where they are
+            data = public_photos(data, navigation_task)
+        return self._photos_response(data, is_organiser)
+
+    @staticmethod
+    def _photos_response(data, is_organiser: bool) -> Response:
+        response = Response(data)
+        if is_organiser:
+            # The organiser's own view is never shared through the CDN
+            response["Cache-Control"] = "private, no-cache"
+        return response
 
     @extend_schema(
         parameters=[
@@ -3505,6 +3527,38 @@ class PhotoViewSet(ModelViewSet):
         visible = photos_visible_to(user, queryset.select_related("route__navigationtask__contest"))
         return queryset.filter(pk__in=[photo.pk for photo in visible])
 
+    def list(self, request, *args, **kwargs):
+        photos = list(self.filter_queryset(self.get_queryset()).select_related("route__navigationtask__contest"))
+        return Response(self._public_photo_data(photos, self.get_serializer(photos, many=True).data))
+
+    def retrieve(self, request, *args, **kwargs):
+        photo = self.get_object()
+        return Response(self._public_photo_data([photo], [self.get_serializer(photo).data])[0])
+
+    def _public_photo_data(self, photos, data) -> list:
+        """
+        Where the observation photos are only in the organiser's own view (?organiser_view=true) while their task hides
+        secrets, as on the task's photos endpoint (display.services.hidden_route_data). Writes are the organisers' own.
+        """
+        organiser_by_task = {}
+        observation_names_by_task = {}
+        result = []
+        for photo, item in zip(photos, data):
+            navigation_task = getattr(photo.route, "navigationtask", None)
+            if navigation_task is None:
+                # A route not yet in a task has nothing to give away
+                result.append(item)
+                continue
+            if navigation_task.pk not in organiser_by_task:
+                organiser_by_task[navigation_task.pk] = organiser_view_requested(self.request, navigation_task.contest)
+            if organiser_by_task[navigation_task.pk]:
+                result.append(item)
+                continue
+            if navigation_task.pk not in observation_names_by_task:
+                observation_names_by_task[navigation_task.pk] = get_observation_photo_names(navigation_task)
+            result.extend(public_photos([item], navigation_task, observation_names_by_task[navigation_task.pk]))
+        return result
+
     @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated & PhotoPermissions])
     def revert(self, request, pk=None):
         photo = self.get_object()
@@ -3527,18 +3581,27 @@ class PhotoViewSet(ModelViewSet):
         if not can_write:
             raise drf_exceptions.PermissionDenied("You do not have permission to add photos to this route")
         # A picture sent with the photo is the organiser's own; otherwise one is generated
-        if serializer.validated_data.get("file"):
-            serializer.save(uploaded=True)
+        if picture := serializer.validated_data.get("file"):
+            serializer.save(uploaded=True, file=self._cleaned_picture(picture))
             return
         photo = serializer.save()
         photo.generate_image()
 
     def perform_update(self, serializer):
-        # A new picture is the organiser's own: the flight order uses it instead of generating one
-        if serializer.validated_data.get("file"):
-            serializer.save(uploaded=True)
+        # A new picture is the organiser's own: the flight order uses it instead of generating one. Without where the
+        # camera was: the picture is served to the crews as it is stored
+        if picture := serializer.validated_data.get("file"):
+            serializer.save(uploaded=True, file=self._cleaned_picture(picture))
         else:
             serializer.save()
+
+    @staticmethod
+    def _cleaned_picture(picture):
+        """The uploaded picture without its metadata; one that cannot be cleaned is refused, never stored as it is."""
+        try:
+            return picture_without_metadata(picture)
+        except PictureNotReadable as error:
+            raise ValidationError({"file": [str(error)]})
 
     def perform_destroy(self, instance):
         if instance.file:
@@ -3689,10 +3752,11 @@ class ContestantTeamIdViewSet(NavigationTaskInContestMixin, ModelViewSet):
 # The shape of the score data the map is served: part of its cache keys (the versioned URL and the ETag), so that
 # changing it (2: gate_results; 3: administrative penalties no longer say who applied them; 4: no hidden gates in the
 # compiled route or the track's last gate, no private observation photos; 5: no photo observation errors, nor the misses
-# placed on the photos, while the task hides secrets) is not hidden behind a finished flight's copy
+# placed on the photos, while the task hides secrets; 6: no positions of the observation photos while the task hides
+# secrets) is not hidden behind a finished flight's copy
 # cached before, which the browser and the CDN keep for a year. Raise it whenever the score data gains or changes
 # fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 5
+SCORE_DATA_FORMAT = 6
 
 
 def score_data_version(contestant) -> str:

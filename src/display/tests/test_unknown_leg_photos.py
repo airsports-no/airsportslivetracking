@@ -144,7 +144,10 @@ class TestUnknownLegPhotos(TestCase):
         self.assertNotIn("Unknown leg 1", {item["name"] for item in response.json()}, "they give the unknown legs away")
 
         self.client.force_login(self.manager)
+        # In the ordinary (public) view the organisers get what everybody gets
         response = self.client.get(self.photos_url)
+        self.assertNotIn("Unknown leg 1", {item["name"] for item in response.json()})
+        response = self.client.get(self.photos_url, {"organiser_view": "true"})
         self.assertEqual(response.status_code, 200, response.content)
         by_name = {item["name"]: item for item in response.json()}
         self.assertEqual(by_name["Unknown leg 1"]["target_kind"], "unknown_leg")
