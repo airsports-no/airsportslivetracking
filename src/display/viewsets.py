@@ -2336,6 +2336,9 @@ class ContestTeamViewSet(ModelViewSet):
 class GetScorecardsViewSet(ReadOnlyModelViewSet):
     queryset = Scorecard.get_originals()
     serializer_class = ScorecardNestedSerialiser
+    # The built-in scorecards (display/default_scorecards) are the published scoring rules, readable without signing in
+    # as before the API denied by default. explanation needs a user (its own permission_classes).
+    permission_classes = [permissions.AllowAny]
 
     @action(detail=False, methods=["get"], url_path="choices")
     def choices(self, request, *args, **kwargs):

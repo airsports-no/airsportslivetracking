@@ -1,3 +1,5 @@
+from rest_framework import permissions
+from rest_framework.routers import APIRootView
 from rest_framework_nested import routers
 
 from django.urls import path, include
@@ -33,7 +35,15 @@ from display.viewsets import (
     HighlightedContestViewSet,
 )
 
+
+class PublicAPIRootView(APIRootView):
+    """The browsable index of /api/v1/: only the names of the routes, open as before the API denied by default."""
+
+    permission_classes = [permissions.AllowAny]
+
+
 router = routers.DefaultRouter()
+router.APIRootView = PublicAPIRootView
 router.register(r"contests", ContestViewSet, basename="contests")
 router.register(r"highlighted_contests", HighlightedContestViewSet, basename="highlighted_contests")
 router.register(r"contestant", ContestantViewSet, basename="all-contestants")

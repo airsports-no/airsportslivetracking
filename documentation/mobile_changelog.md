@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-24
+#### Backend
+- **The API needs a signed-in user unless an endpoint is public on purpose (no app release needed; nothing the app calls changes):** a REST endpoint that does not name its own permissions now answers 401/403 to an anonymous caller instead of being open; the public contest, task, results, tracking and score endpoints, the scorecards and the newsletter sign-up stay open as before. `POST /api/v1/contestant/` and `/api/v1/contestant/create_with_team/` (no task in the URL) answer 403; contestants are created through `contests/<id>/navigationtasks/<id>/contestants/`. The actions on one contestant at `/api/v1/contestant/<id>/...` (the app's `photo_observations` and `observation_photos`) are unchanged.
+
 ### 2026-12-23
 #### Backend
 - **Clear contestants keeps flown flights; a saved flight gets a new finish (no app release needed):** `navigationtasks/<id>/remove_contestants/` (website only) deletes only flights that have not flown and answers `{"deleted": n, "kept": [{"id", "label", "reason"}]}`; `{"include_flown": true}` deletes every flight as before. Saving a flight with `PUT`/`PATCH` `contestants/<id>/` works out `finished_by_time` again when `air_speed`, `wind_speed`, `wind_direction` or `minutes_to_starting_point` change and no finish was typed in the same request (the stored finish, or the one the form derives from a moved take-off, counts as not typed) (not for a flight that has started or has a track or a score), answers 400 on `wind_speed` when the wind leaves no ground speed, and keeps the seconds of an unchanged time sent back without them (minute only); the finish is worked out under the contest lock, so it follows a take-off a scheduling run moved meanwhile.
