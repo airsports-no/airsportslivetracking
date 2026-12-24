@@ -246,6 +246,7 @@ from display.services.photo_observations import (
     register_photo_observation,
 )
 from display.services.photo_management import (
+    PictureNotReadable,
     get_navigation_task_photo_targets,
     get_observation_photo_names,
     get_public_photo_names,
@@ -3581,7 +3582,7 @@ class PhotoViewSet(ModelViewSet):
             raise drf_exceptions.PermissionDenied("You do not have permission to add photos to this route")
         # A picture sent with the photo is the organiser's own; otherwise one is generated
         if picture := serializer.validated_data.get("file"):
-            serializer.save(uploaded=True, file=picture_without_metadata(picture))
+            serializer.save(uploaded=True, file=self._cleaned_picture(picture))
             return
         photo = serializer.save()
         photo.generate_image()
@@ -3590,9 +3591,17 @@ class PhotoViewSet(ModelViewSet):
         # A new picture is the organiser's own: the flight order uses it instead of generating one. Without where the
         # camera was: the picture is served to the crews as it is stored
         if picture := serializer.validated_data.get("file"):
-            serializer.save(uploaded=True, file=picture_without_metadata(picture))
+            serializer.save(uploaded=True, file=self._cleaned_picture(picture))
         else:
             serializer.save()
+
+    @staticmethod
+    def _cleaned_picture(picture):
+        """The uploaded picture without its metadata; one that cannot be cleaned is refused, never stored as it is."""
+        try:
+            return picture_without_metadata(picture)
+        except PictureNotReadable as error:
+            raise ValidationError({"file": [str(error)]})
 
     def perform_destroy(self, instance):
         if instance.file:

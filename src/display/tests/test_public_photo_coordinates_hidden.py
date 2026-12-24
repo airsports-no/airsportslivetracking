@@ -12,7 +12,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
-from PIL import ExifTags, Image
+from PIL import ExifTags, Image, PngImagePlugin
 
 from display.models import Contest, NavigationTask, Photo
 from display.services.hidden_route_data import (
@@ -20,7 +20,7 @@ from display.services.hidden_route_data import (
     public_compiled_payload,
     public_photos,
 )
-from display.services.photo_management import picture_without_metadata
+from display.services.photo_management import PictureNotReadable, picture_without_metadata
 from display.tests import test_photo_observation_api as base
 from display.utilities.task_types import KNOWN_CIRCUIT
 
@@ -260,6 +260,20 @@ def _jpeg_with_position() -> bytes:
     return output.getvalue()
 
 
+def _truncated_jpeg_with_position() -> bytes:
+    """A JPEG with its position whose picture data is cut off: its header reads, its picture does not decode."""
+    image = Image.effect_noise((200, 100), 64).convert("RGB")
+    exif = Image.Exif()
+    gps = exif.get_ifd(ExifTags.IFD.GPSInfo)
+    gps[ExifTags.GPS.GPSLatitudeRef] = "N"
+    gps[ExifTags.GPS.GPSLatitude] = (60.0, 1.0, 30.0)
+    output = BytesIO()
+    image.save(output, "JPEG", exif=exif)
+    data = output.getvalue()
+    start_of_scan = data.index(b"\xff\xda")
+    return data[: start_of_scan + 200]
+
+
 @patch("display.models.Photo.generate_image", return_value=True)
 class UploadedPictureMetadataTest(TestCase):
     """The pictures are served as they are stored, to the crews too: an uploaded one keeps nothing of where it was taken."""
@@ -279,11 +293,50 @@ class UploadedPictureMetadataTest(TestCase):
         self.assert_without_metadata(cleaned.read())
         self.assertEqual(cleaned.name, "church.jpg")
 
-    def test_helper_keeps_a_picture_without_metadata(self, _generate_image):
+    def test_helper_leaves_out_png_text_chunks_whatever_their_name(self, _generate_image):
+        info = PngImagePlugin.PngInfo()
+        info.add_text("Comment", "taken at the church")
+        info.add_text("GPS", "60.025,11.037")
         output = BytesIO()
-        Image.new("RGB", (4, 4)).save(output, "PNG")
-        uploaded = SimpleUploadedFile("plain.png", output.getvalue())
-        self.assertIs(picture_without_metadata(uploaded), uploaded)
+        Image.new("RGB", (4, 4)).save(output, "PNG", pnginfo=info)
+        cleaned = picture_without_metadata(SimpleUploadedFile("plain.png", output.getvalue()))
+        cleaned.seek(0)
+        image = Image.open(BytesIO(cleaned.read()))
+        self.assertEqual(image.format, "PNG")
+        self.assertFalse({"Comment", "GPS"} & set(image.info), image.info)
+
+    def test_helper_keeps_the_transparency_of_a_palette_png(self, _generate_image):
+        image = Image.new("P", (2, 1))
+        image.putpalette([255, 0, 0, 0, 0, 255] + [0] * 762)
+        image.putpixel((0, 0), 0)
+        image.putpixel((1, 0), 1)
+        output = BytesIO()
+        image.save(output, "PNG", transparency=0)
+        cleaned = picture_without_metadata(SimpleUploadedFile("logo.png", output.getvalue()))
+        cleaned.seek(0)
+        rgba = Image.open(BytesIO(cleaned.read())).convert("RGBA")
+        self.assertEqual(rgba.getpixel((0, 0))[3], 0, "the transparent pixel stays transparent")
+        self.assertEqual(rgba.getpixel((1, 0))[3], 255)
+
+    def test_helper_refuses_a_picture_it_cannot_decode(self, _generate_image):
+        with self.assertRaises(PictureNotReadable):
+            picture_without_metadata(SimpleUploadedFile("church.jpg", _truncated_jpeg_with_position()))
+
+    def test_an_unreadable_picture_is_refused_and_not_stored(self, _generate_image):
+        self.client.force_login(self.manager)
+        response = self.client.patch(
+            f"/api/v1/photos/{self.photo.pk}/",
+            encode_multipart(
+                BOUNDARY,
+                {"file": SimpleUploadedFile("church.jpg", _truncated_jpeg_with_position(), content_type="image/jpeg")},
+            ),
+            content_type=MULTIPART_CONTENT,
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("file", response.json())
+        photo = Photo.objects.get(pk=self.photo.pk)
+        self.assertFalse(photo.uploaded)
+        self.assertFalse(photo.file)
 
     def test_an_uploaded_picture_is_stored_without_its_position(self, _generate_image):
         self.client.force_login(self.manager)
