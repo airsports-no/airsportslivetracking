@@ -12,6 +12,7 @@ import functools
 from queue import Empty
 from unittest.mock import MagicMock, patch
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase, TransactionTestCase
 
 from display.calculators.calculator import GateMissedEvent, LandingPassedEvent, TakeoffPassedEvent
@@ -451,13 +452,59 @@ class LiveAndRecalculationAgreeAtALandingGateTest(AgreementCase, TestCase):
     make_task = staticmethod(landing_gate_task)
 
     def test_a_landing_gate_after_flying(self):
-        before = self.contestants[1].finished_by_time
+        # A tracking window around now, as a live contestant has it.
+        now = datetime.datetime.now(datetime.timezone.utc)
+        later = now + datetime.timedelta(hours=1)
+        for contestant in self.contestants:
+            Contestant.objects.filter(pk=contestant.pk).update(
+                tracker_start_time=now - datetime.timedelta(hours=1),
+                takeoff_time=now - datetime.timedelta(minutes=30),
+                finished_by_time=later,
+            )
+            contestant.refresh_from_db()
         landed, crossing = landing_gate_flight(self.task)
-        self.assertLess(landed[crossing].time, before)
         self.assertEqual(self.assert_agree(landed), crossing + 1)
         live, batch = (Contestant.objects.get(pk=contestant.pk) for contestant in self.contestants)
-        self.assertEqual(live.finished_by_time, landed[crossing].time)  # brought forward to the landing
-        self.assertEqual(batch.finished_by_time, before)
+        self.assertGreaterEqual(live.finished_by_time, now)  # brought forward to the wall-clock time of the landing
+        self.assertLess(live.finished_by_time, later - datetime.timedelta(minutes=30))
+        self.assertEqual(batch.finished_by_time, later)
+
+
+class FlightEndedAtLandingOutputTest(ContestantFixture, TestCase):
+    """CalculatorOutput.flight_ended_at_landing: what a live calculator did when a landing ended the flight."""
+
+    def output(self, live: bool):
+        contestant = self.contestants[0]
+        return calculator_output(contestant, live=live, recalculate=not live), contestant
+
+    def test_a_live_calculator_brings_the_finished_by_time_forward_to_now(self):
+        output, contestant = self.output(live=True)
+        before = datetime.datetime.now(datetime.timezone.utc)
+        output.flight_ended_at_landing(datetime.timedelta(0))
+        finished_by_time = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        self.assertGreaterEqual(finished_by_time, before)
+        self.assertLessEqual(finished_by_time, datetime.datetime.now(datetime.timezone.utc))
+
+    def test_an_earlier_deadline_an_organiser_set_meanwhile_is_kept(self):
+        output, contestant = self.output(live=True)
+        earlier = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
+        Contestant.objects.filter(pk=contestant.pk).update(finished_by_time=earlier)  # the processor's copy is older
+        output.flight_ended_at_landing(datetime.timedelta(0))
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, earlier)
+
+    def test_a_failure_is_logged_and_ignored(self):
+        output, contestant = self.output(live=True)
+        before = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        with patch.object(Contestant, "save", side_effect=ValidationError("invalid")):
+            with self.assertLogs("display.calculators.calculator_output", level="ERROR"):
+                output.flight_ended_at_landing(datetime.timedelta(0))
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, before)
+
+    def test_a_replay_leaves_the_finished_by_time(self):
+        output, contestant = self.output(live=False)
+        before = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        output.flight_ended_at_landing(datetime.timedelta(0))
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, before)
 
 
 class LiveAndRecalculationAgreeOnALandingTaskTest(AgreementCase, TestCase):
@@ -573,22 +620,25 @@ class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
 
     def test_a_live_calculator_brings_the_finished_by_time_forward_at_a_landing(self):
         contestant = self.contestants[0]
-        Contestant.objects.filter(pk=contestant.pk).update(
-            tracker_start_time=START - datetime.timedelta(minutes=30), takeoff_time=START
-        )
+        before = datetime.datetime.now(datetime.timezone.utc)
         events, stored = self.run_processor(contestant, live=True, at_landing=True)
         self.assert_stop(events, stored, self.END_AT)
-        landing = [event[1] for event in events if event[0] == "scored"][-1]
-        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, landing)
+        finished_by_time = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        self.assertGreaterEqual(finished_by_time, before)  # the wall-clock time of the landing
+        self.assertLessEqual(finished_by_time, datetime.datetime.now(datetime.timezone.utc))
 
-    def test_the_finished_by_time_is_never_before_the_takeoff_time(self):
+    def test_a_failure_to_save_the_finished_by_time_does_not_stop_the_shutdown(self):
         contestant = self.contestants[0]
-        takeoff = START + datetime.timedelta(minutes=10)  # after the positions of the run
-        Contestant.objects.filter(pk=contestant.pk).update(
-            tracker_start_time=START - datetime.timedelta(minutes=30), takeoff_time=takeoff
-        )
-        self.run_processor(contestant, live=True, at_landing=True)
-        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, takeoff)
+        save = Contestant.save
+
+        def failing_save(instance, *args, **kwargs):
+            if kwargs.get("update_fields") == ["finished_by_time"]:
+                raise ValidationError("invalid")
+            return save(instance, *args, **kwargs)
+
+        with patch.object(Contestant, "save", autospec=True, side_effect=failing_save):
+            events, stored = self.run_processor(contestant, live=True, at_landing=True)
+        self.assert_stop(events, stored, self.END_AT)
 
     def test_a_recalculation_leaves_the_finished_by_time_at_a_landing(self):
         contestant = self.contestants[0]

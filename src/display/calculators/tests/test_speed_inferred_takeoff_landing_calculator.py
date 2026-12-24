@@ -54,12 +54,35 @@ class TestSpeedInferredTakeoffLandingCalculator(TestCase):
         pos.longitude = 11.0 + index * 0.0001
         pos.time = self.base_time + datetime.timedelta(seconds=index)
         pos.speed = speed
+        pos.interpolated = False
         return pos
 
-    def _feed(self, track, index, speed):
+    def _feed(self, track, index, speed, interpolated=False):
         position = self._position(index, speed)
+        position.interpolated = interpolated
         track.append(position)
         return self.calculator.calculate_enroute(track, self.state)
+
+    def test_a_landing_inferred_over_a_gap_is_scored_but_does_not_end_the_flight(self):
+        """A slow fix after a 61 s gap: the 60 positions interpolated over the gap copy its speed. The landing is
+        inferred as before, but it is no measured evidence that the flight is over."""
+        self.calculator.on_takeoff_passed(MagicMock())
+        track = []
+        events = []
+        for i in range(SUSTAINED_SAMPLE_COUNT):
+            events += self._feed(track, i, 0, interpolated=True)
+        events += self._feed(track, SUSTAINED_SAMPLE_COUNT, 0)
+        (landing,) = [event for event in events if isinstance(event, LandingPassedEvent)]
+        self.assertFalse(landing.ends_flight)
+
+    def test_a_landing_inferred_from_measured_positions_ends_the_flight(self):
+        self.calculator.on_takeoff_passed(MagicMock())
+        track = []
+        events = []
+        for i in range(SUSTAINED_SAMPLE_COUNT):
+            events += self._feed(track, i, 0)
+        (landing,) = [event for event in events if isinstance(event, LandingPassedEvent)]
+        self.assertTrue(landing.ends_flight)
 
     def test_infers_takeoff_after_sustained_low_speed_hold(self):
         track = []

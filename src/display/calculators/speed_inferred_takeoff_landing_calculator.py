@@ -52,6 +52,10 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
         self.scored_takeoff = False
         self.scored_landing = False
         self.consecutive_low_speed = 0
+        # The current stretch of low speed includes positions interpolated over a gap (they copy the speed of the fix
+        # after it): the landing inferred from it is scored as before, but is no measured evidence that the flight is
+        # over (LandingPassedEvent.ends_flight).
+        self.low_speed_includes_interpolated = False
         # The first position of the current stretch of low speed: where and when the aircraft came to rest.
         self.low_speed_start: Optional[ContestantReceivedPosition] = None
 
@@ -114,10 +118,14 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
         if speed < NEAR_ZERO_SPEED_THRESHOLD_KT:
             if self.consecutive_low_speed == 0:
                 self.low_speed_start = position
+                self.low_speed_includes_interpolated = False
             self.consecutive_low_speed += 1
+            if getattr(position, "interpolated", False):
+                self.low_speed_includes_interpolated = True
         else:
             self.consecutive_low_speed = 0
             self.low_speed_start = None
+            self.low_speed_includes_interpolated = False
 
         previous_position: Optional[ContestantReceivedPosition] = track[-2] if len(track) >= 2 else None
 
@@ -145,7 +153,11 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
             touchdown = self.low_speed_start or position
             gate = self._build_synthetic_gate(touchdown, previous_position, "ldg", "Inferred landing")
             logger.info(f"{self.contestant}: Inferring landing from speed profile at {touchdown.time}")
-            events.append(LandingPassedEvent(gate, touchdown, touchdown.time))
+            events.append(
+                LandingPassedEvent(
+                    gate, touchdown, touchdown.time, ends_flight=not self.low_speed_includes_interpolated
+                )
+            )
 
         return events
 
