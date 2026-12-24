@@ -1351,8 +1351,14 @@ class ContestViewSet(DeleteWhileCalculatorsRunMixin, ContestSquadronsMixin, Cont
         instance = self.get_object()
         version = get_contest_list_version()
 
-        # ETag based on global version and object ID
-        etag = f'"{version}-contest-{instance.pk}"'
+        # ETag from the global version, the contest and who is asking. ContestSerialiser has fields that depend on the
+        # viewer (is_editor, can_delete, registered, access_status, available_token_grants, ...): with one ETag for
+        # everyone, a browser that fetched the contest signed out and then signed in got a 304 and kept the anonymous
+        # body, and a CDN revalidating its public copy for a signed-in request could serve it the anonymous one. The
+        # anonymous body is the same for every anonymous viewer, so it alone may be shared ("public"); a signed-in
+        # body has its own ETag and stays private.
+        viewer = f"u{request.user.id}" if request.user.is_authenticated else "anon"
+        etag = f'"{version}-contest-{instance.pk}-{viewer}"'
         if request.META.get("HTTP_IF_NONE_MATCH") == etag:
             return Response(status=status.HTTP_304_NOT_MODIFIED)
 
