@@ -55,6 +55,20 @@ sentryDsn: ""
 sentryDsnFrontend: ""
 
 serviceAccountSecretName: calculator-scheduler-token-j9nmc # Not in use?
+
+# Kubernetes service accounts with API access, one per purpose, each with a namespaced Role
+# (templates/service_accounts_rbac.yaml). Workloads not listed use the namespace's "default"
+# service account, which has none.
+rbac:
+  # GCP service account the chart's service accounts act as through Workload Identity. It must
+  # grant roles/iam.workloadIdentityUser to each service account below. Empty: no annotation.
+  gcpServiceAccount: airsports@airsports-613ce.iam.gserviceaccount.com
+  calculatorPoolScaler:
+    # tracker-processor: scales the live-calculator Deployment (src/calculator_pool_scaler.py).
+    serviceAccountName: calculator-scheduler
+  mbtilesReloader:
+    # tracker-celery: signals the mbtiles pods after a user-uploaded map changes.
+    serviceAccountName: mbtiles-reloader
 k8sApi: https://airsports2-dns-3bdbed7d.hcp.northeurope.azmk8s.io:443 #https://airsports-dns-b66fdeca.hcp.northeurope.azmk8s.io:443
 
 # Recommendation-only VerticalPodAutoscalers (updateMode "Off"). They never

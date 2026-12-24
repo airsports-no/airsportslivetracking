@@ -18,9 +18,9 @@ spec:
         date: "{{ now | unixEpoch }}"
     spec:
       terminationGracePeriodSeconds: 25
-      # Required for permissions to scale the live-calculator Deployment
-      # (src/calculator_pool_scaler.py) - see helm/templates/calculator-service-account.yaml.
-      serviceAccountName: calculator-scheduler
+      # May scale the live-calculator Deployment (src/calculator_pool_scaler.py) and nothing else - see
+      # helm/templates/service_accounts_rbac.yaml.
+      serviceAccountName: {{ .Values.rbac.calculatorPoolScaler.serviceAccountName }}
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -71,8 +71,9 @@ spec:
             value: "1"
           - name: CALCULATOR_POOL_DEPLOYMENT
             value: "live-calculator"
+          # The calculator-pool-scaler Role only applies in the release's namespace.
           - name: CALCULATOR_POOL_NAMESPACE
-            value: "default"
+            value: {{ .Release.Namespace | quote }}
           - name: CALCULATOR_POOL_SLOTS_PER_POD
             value: "{{ .Values.liveCalculator.slotsPerPod }}"
           - name: CALCULATOR_POOL_MAX_REPLICAS

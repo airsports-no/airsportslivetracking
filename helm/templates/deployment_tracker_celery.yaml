@@ -33,8 +33,9 @@ spec:
                     operator: In
                     values:
                       - "true"
-      # Required for permissions to create kubernetes jobs.
-      serviceAccountName: calculator-scheduler
+      # May list the pods and exec into them, for the mbtiles reload (MBTILES_RELOAD_METHOD below) - see
+      # helm/templates/service_accounts_rbac.yaml.
+      serviceAccountName: {{ .Values.rbac.mbtilesReloader.serviceAccountName }}
       containers:
       - image: europe-north1-docker.pkg.dev/airsports-613ce/airsports/tracker_base:{{ .Values.image.tag }}
         command: [ "bash", "-c", "celery -A live_tracking_map worker -l DEBUG --concurrency 1 --without-mingle" ]
@@ -49,8 +50,9 @@ spec:
             value: "kubernetes"
           - name: MBTILES_RELOAD_ENABLED
             value: "1"
+          # The mbtiles-reloader Role only applies in the release's namespace.
           - name: MBTILES_RELOAD_NAMESPACE
-            value: "default"
+            value: {{ .Release.Namespace | quote }}
           - name: MBTILES_RELOAD_POD_LABEL_SELECTOR
             value: "service=mbtiles"
         # CPU request lowered from 500m: tracker-celery-recommender (recommendation-only VPA)
