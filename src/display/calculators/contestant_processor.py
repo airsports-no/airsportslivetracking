@@ -196,7 +196,6 @@ class ContestantProcessor:
         self.timed_queue = TimedQueue()
         self.projector = self.contestant.navigation_task.get_projector()
         self.delay = datetime.timedelta(minutes=self.contestant.navigation_task.calculation_delay_minutes)
-        self.consecutive_low_speed_positions = 0
         self.finished_loading_initial_positions = (
             threading.Event()
         )  # Used to prevent the calculator from terminating while we are waiting for initial data if it starts after-the-fact.
@@ -538,32 +537,8 @@ class ContestantProcessor:
                 self.previous_position = p
 
             for position in all_positions:
-                # Toggle silent mode based on position time
-                was_suppressing = self.suppress_side_effects
-                self.suppress_side_effects = position.time <= self.latest_recorded_time
-                
-                if was_suppressing and not self.suppress_side_effects:
-                    logger.info(f"{self.contestant}: Silent catch-up completed at {position.time}, resuming active scoring")
-
-                self.orchestrator.calculate_score(position)
-                if position.time > self.latest_recorded_time:
-                    positions_to_save.append(position)
-
-                # Proactive termination check based on speed
-                if self.live_processing and self.orchestrator.has_any_gate_passed and not self.track_terminated:
-                    if position.speed < 6:  # knots
-                        self.consecutive_low_speed_positions += 1
-                    else:
-                        self.consecutive_low_speed_positions = 0
-
-                    if self.consecutive_low_speed_positions >= 60:  # 1 minute at 1Hz
-                        logger.info(
-                            f"{self.contestant}: Inferred landing due to {self.consecutive_low_speed_positions} consecutive low speed positions. Terminating."
-                        )
-                        self.notify_termination(
-                            f"Inferred landing due to {self.consecutive_low_speed_positions} consecutive low speed positions"
-                        )
-                        break
+                if self.score_position(position, positions_to_save):
+                    break
 
             if positions_to_save and (
                 len(positions_to_save) > 100 or now - last_position_flush > POSITION_SAVE_INTERVAL
@@ -647,6 +622,29 @@ class ContestantProcessor:
         score_thread.join(timeout=SCORE_THREAD_STOP_SECONDS)
         if score_thread.is_alive():
             logger.warning("%s: the score thread did not end in %ss", self.contestant, SCORE_THREAD_STOP_SECONDS)
+
+    def score_position(self, position: ContestantReceivedPosition, positions_to_save: list) -> bool:
+        """
+        Scores one (received or interpolated) position and adds it to `positions_to_save` if it is new. Returns True
+        when the calculator is to stop because the flight is over: the orchestrator decides that from the positions
+        alone (Orchestrator.update_flight_ended), so a live calculator and a recalculation of the same positions stop
+        at the same position, and score nothing after it.
+        """
+        # Toggle silent mode based on position time
+        was_suppressing = self.suppress_side_effects
+        self.suppress_side_effects = position.time <= self.latest_recorded_time
+
+        if was_suppressing and not self.suppress_side_effects:
+            logger.info(f"{self.contestant}: Silent catch-up completed at {position.time}, resuming active scoring")
+
+        self.orchestrator.calculate_score(position)
+        if position.time > self.latest_recorded_time:
+            positions_to_save.append(position)
+
+        if self.orchestrator.flight_ended and not self.track_terminated:
+            self.notify_termination(f"Flight over at {position.time}: standing still after flying")
+            return True
+        return False
 
     def should_i_terminate(self):
         """

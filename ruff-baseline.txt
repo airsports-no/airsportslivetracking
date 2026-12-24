@@ -66,7 +66,6 @@ src/display/calculators/tests/test_calculators_unit.py: F401: `unittest.skip` im
 src/display/calculators/tests/test_calculators_unit.py: F811: Redefinition of unused `StartingLinePassedEvent` from line N: `StartingLinePassedEvent` redefined here
 src/display/calculators/tests/test_calculators_unit.py: F841: Local variable `events` is assigned to but never used
 src/display/calculators/tests/test_circle_calculator.py: F841: Local variable `state` is assigned to but never used
-src/display/calculators/tests/test_contestant_processor_auto_terminate.py: F401: `display.models.contestant_utility_models.ContestantReceivedPosition` imported but unused
 src/display/calculators/tests/test_idempotent_restart.py: F401: `unittest.mock.Mock` imported but unused
 src/display/calculators/tests/test_orchestrator.py: F401: `unittest.skip` imported but unused
 src/display/calculators/tests/test_orchestrator_unit.py: F401: `display.calculators.calculator.OrchestratorState` imported but unused

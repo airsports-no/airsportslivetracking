@@ -15,7 +15,7 @@ from display.utilities.route_building_utilities import build_waypoint, calculate
 
 logger = logging.getLogger(__name__)
 
-# Matches the proactive-termination heuristic in contestant_processor.py, which
+# Matches the "flight over" rule in orchestrator.py (Orchestrator.update_flight_ended), which
 # infers landing from the same near-zero-speed/consecutive-sample pattern.
 NEAR_ZERO_SPEED_THRESHOLD_KT = 6
 SUSTAINED_SAMPLE_COUNT = 60
@@ -31,7 +31,7 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
     is detected once low speed has been sustained for a full window while airborne
     (so a brief slowdown mid-flight doesn't get mistaken for touchdown) - the same
     "reaches a sustained streak" trigger used by the proactive termination
-    heuristic in contestant_processor.py.
+    heuristic (Orchestrator.update_flight_ended).
 
     Each side is only active when that side's gates are genuinely absent from the
     route, so routes that do author takeoff/landing gates are entirely unaffected -
@@ -105,7 +105,7 @@ class SpeedInferredTakeoffLandingCalculator(Calculator):
         # Takeoff is edge-detected (the first fast sample right after a sustained
         # hold) so the recorded time tracks the actual liftoff moment. Landing
         # uses the same "reaches a sustained streak" trigger as the proactive
-        # termination heuristic in contestant_processor.py rather than edge
+        # termination heuristic (Orchestrator.update_flight_ended) rather than edge
         # detection, so a momentary slowdown mid-flight can't be mistaken for
         # touchdown - only a full sustained window of near-zero speed counts.
         was_sustained_low = self.consecutive_low_speed >= SUSTAINED_SAMPLE_COUNT
