@@ -47,6 +47,7 @@ class TestOrchestratorUnit(TestCase):
         pos.latitude = float(lat)
         pos.longitude = float(lon)
         pos.time = time
+        pos.speed = 0.0
         
         # Calculate accurate projected coordinates
         proj = self.projector.project_point(pos.latitude, pos.longitude)

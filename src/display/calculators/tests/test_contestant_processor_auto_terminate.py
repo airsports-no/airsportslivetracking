@@ -100,9 +100,9 @@ class TestContestantProcessorAutoTerminate(TestCase):
                 orchestrator = MagicMock()
                 orchestrator.flight_ended = False
 
-                def calculate_score(position, orchestrator=orchestrator):
-                    orchestrator.calculate_score_calls = getattr(orchestrator, "calculate_score_calls", 0) + 1
-                    if orchestrator.calculate_score_calls == 42:
+                def calculate_score(position, orchestrator=orchestrator, calls=[0]):
+                    calls[0] += 1
+                    if calls[0] == 42:
                         orchestrator.flight_ended = True
 
                 orchestrator.calculate_score.side_effect = calculate_score
