@@ -28,16 +28,32 @@ from utilities.mock_utilities import TraccarMock
 START = datetime.datetime(2026, 8, 1, 9, 0, tzinfo=datetime.timezone.utc)
 FINISH = datetime.datetime(2026, 8, 1, 17, 0, tzinfo=datetime.timezone.utc)
 
-# The API views whose own permission classes (on the class or the function view) let anybody in. A new one must be
-# added here on purpose: an endpoint open to everybody is a decision, not a default.
+# The API views that let anybody in for at least one route and method: by their permission classes (of the class, the
+# function view or an @action), or by what their get_permissions() returns. A new one must be added here on purpose: an
+# endpoint open to everybody is a decision, not a default.
 ALLOW_ANY_VIEWS = {
     "display.viewsets.GetScorecardsViewSet",
     "display.viewsets.HighlightedContestViewSet",
     "display.viewsets.NewsletterSubscriberViewSet",
+    # get_permissions(): AllowAny for safe methods (public series and standings), IsAuthenticated for the rest
+    "display.viewsets_series.SeriesViewSet",
+    # get_permissions(): AllowAny except generate (superusers); the views check flight_summaries.may_view themselves
+    "display.viewsets_flight_summaries.FlightSummaryViewSet",
     "drf_spectacular.views.SpectacularAPIView",
     "drf_spectacular.views.SpectacularRedocView",
     "drf_spectacular.views.SpectacularSwaggerView",
     "live_tracking_map.api.PublicAPIRootView",
+}
+
+# The API views that override get_permissions(), so their permission_classes alone do not say who may come in. Each
+# one is listed with the reason; test_views_open_to_everybody_are_the_known_ones also calls it for every route.
+GET_PERMISSIONS_VIEWS = {
+    # Open for safe methods, see ALLOW_ANY_VIEWS
+    "display.viewsets_series.SeriesViewSet",
+    # Open except generate, see ALLOW_ANY_VIEWS
+    "display.viewsets_flight_summaries.FlightSummaryViewSet",
+    # Only stricter: destroy and delete_photo_observation need ContestantDestroyPermissions, else permission_classes
+    "display.viewsets.ContestantViewSet",
 }
 
 
@@ -78,13 +94,44 @@ def _names_its_permissions(view_class, function=None) -> bool:
 
 
 def _api_views():
-    """(route, view class, function of an @api_view or None) of every Django REST framework view in the URLs."""
+    """(route, view class, function of an @api_view or None, callback) of every Django REST framework view in the URLs."""
     for route, pattern in _walk(get_resolver().url_patterns):
         view_class = getattr(pattern.callback, "cls", None)
         if view_class is None or not issubclass(view_class, APIView):
             continue
         function = _function_view(view_class) if view_class.__name__ == "WrappedAPIView" else None
-        yield route, view_class, function
+        yield route, view_class, function, pattern.callback
+
+
+def _overrides_get_permissions(view_class) -> bool:
+    for klass in view_class.__mro__:
+        if klass is APIView:
+            return False
+        if "get_permissions" in klass.__dict__:
+            return True
+    return False
+
+
+def _contains_allow_any(permission_classes) -> bool:
+    return any(permission is permissions.AllowAny for permission in permission_classes or [])
+
+
+def _lets_anybody_in(view_class, callback) -> bool:
+    """Whether a route lets anybody in for one of its methods: what the view's get_permissions() returns for it."""
+    actions = getattr(callback, "actions", None) or {
+        method: None for method in view_class.http_method_names if hasattr(view_class, method)
+    }
+    for method, action in actions.items():
+        # As the view is set up for the request: the route's initkwargs carry an @action's own permission_classes
+        view = view_class(**getattr(callback, "initkwargs", {}))
+        view.request = SimpleNamespace(method=method.upper(), user=AnonymousUser(), query_params={})
+        view.action = action
+        view.kwargs = {}
+        view.args = ()
+        view.format_kwarg = None
+        if any(isinstance(permission, permissions.AllowAny) for permission in view.get_permissions()):
+            return True
+    return False
 
 
 class TestEveryApiViewIsCovered(SimpleTestCase):
@@ -94,18 +141,31 @@ class TestEveryApiViewIsCovered(SimpleTestCase):
     def test_every_view_names_its_permissions_or_needs_a_user(self):
         views = list(_api_views())
         self.assertGreater(len(views), 100)
-        for route, view_class, function in views:
+        for route, view_class, function, _callback in views:
             with self.subTest(route=route, view=_view_name(view_class, function)):
                 if not _names_its_permissions(view_class, function):
                     self.assertEqual([permissions.IsAuthenticated], list(view_class.permission_classes))
 
     def test_views_open_to_everybody_are_the_known_ones(self):
-        open_views = {
-            _view_name(view_class, function)
-            for _route, view_class, function in _api_views()
-            if permissions.AllowAny in list(view_class.permission_classes)
-        }
+        open_views = set()
+        for _route, view_class, function, callback in _api_views():
+            name = _view_name(view_class, function)
+            if _contains_allow_any(view_class.permission_classes) or _lets_anybody_in(view_class, callback):
+                open_views.add(name)
+            # The @actions' own permission classes, also of actions some route above may not reach
+            if function is None and hasattr(view_class, "get_extra_actions"):
+                for extra_action in view_class.get_extra_actions():
+                    if _contains_allow_any(extra_action.kwargs.get("permission_classes")):
+                        open_views.add(name)
         self.assertEqual(ALLOW_ANY_VIEWS, open_views)
+
+    def test_views_overriding_get_permissions_are_the_known_ones(self):
+        overriding = {
+            _view_name(view_class, function)
+            for _route, view_class, function, _callback in _api_views()
+            if function is None and _overrides_get_permissions(view_class)
+        }
+        self.assertEqual(GET_PERMISSIONS_VIEWS, overriding)
 
 
 class TestPermissionsWithoutContestInUrl(SimpleTestCase):
