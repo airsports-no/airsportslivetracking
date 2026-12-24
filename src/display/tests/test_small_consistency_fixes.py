@@ -241,7 +241,9 @@ class ResetTrackAndScoreTests(ContestantFixtureMixin, TestCase):
         in_list = re.search(r"CONTESTANT_ID[`\"]? IN \(([^)]*)\)", lock)
         self.assertIsNotNone(in_list, lock)
         self.assertEqual({self.contestant.pk, other.pk}, {int(pk) for pk in in_list.group(1).split(",")})
-        self.assertRegex(lock, r"ORDER BY [`\"]?DISPLAY_CONTESTANTTRACK[`\"]?\.[`\"]?ID[`\"]? ASC")
+        # MySQL may name the column or, when only the primary key is selected, its position ("ORDER BY 1")
+        self.assertRegex(lock, r"SELECT [`\"]?DISPLAY_CONTESTANTTRACK[`\"]?\.[`\"]?ID[`\"]?")
+        self.assertRegex(lock, r"ORDER BY ([`\"]?DISPLAY_CONTESTANTTRACK[`\"]?\.[`\"]?ID[`\"]?|1) ASC")
 
     def test_a_failing_publication_after_the_commit_does_not_stop_the_caller(self):
         with (
