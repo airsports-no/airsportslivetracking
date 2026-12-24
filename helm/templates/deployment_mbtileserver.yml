@@ -39,7 +39,9 @@ spec:
         gke-gcsfuse/ephemeral-storage-request: {{ .Values.mbtiles.staticFileCacheSidecarStorageRequest | quote }}
     spec:
       terminationGracePeriodSeconds: 25
-      serviceAccountName: calculator-scheduler
+      # No Kubernetes API access needed. "default" has no Role, and still carries the Workload Identity the
+      # gcsfuse volumes need to read the bucket.
+      serviceAccountName: default
       # Soft (preferred, not required) anti-affinity: without this, nothing stops the
       # scheduler from placing both replicas on the same node, which would silently defeat
       # the point of replicas: 2 above - an actual node failure (as opposed to the voluntary

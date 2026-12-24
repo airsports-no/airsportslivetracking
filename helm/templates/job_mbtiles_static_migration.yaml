@@ -16,7 +16,8 @@ spec:
         date: "{{ now | unixEpoch }}"
     spec:
       restartPolicy: Never
-      serviceAccountName: calculator-scheduler
+      # No Kubernetes API access needed; "default" has the Workload Identity that gcloud storage rsync uses.
+      serviceAccountName: default
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -60,7 +61,7 @@ spec:
           #
           # `gcloud storage rsync` instead streams straight to the GCS JSON API over
           # network, authenticated via this Job's existing Workload Identity binding
-          # (calculator-scheduler) - no local staging of whole files, so it isn't subject
+          # (the "default" service account) - no local staging of whole files, so it isn't subject
           # to the ephemeral-storage ceiling at all, and rsync (vs. cp) makes this Job
           # idempotent/safely retryable if backoffLimit above kicks in.
           image: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
