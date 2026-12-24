@@ -21,9 +21,8 @@ spec:
         # Roll the pods only when the image or the configuration they read actually changes, not on every helm
         # upgrade (a timestamp label used to restart every running calculator on each upgrade).
         {{- include "live_tracking.configChecksums" . | nindent 8 }}
-        # A pod here runs contestants' calculators for hours: the cluster autoscaler must not evict it to
-        # consolidate nodes; scaling this pool belongs to src/calculator_pool_scaler.py alone.
-        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        # No cluster-autoscaler.kubernetes.io/safe-to-evict: "false" here: GKE Autopilot refuses it together with
+        # the Spot toleration below (autopilot-scaledown-limitation), and the whole helm upgrade fails on it.
     spec:
       # A rolling deploy or Spot preemption WILL interrupt in-flight contestants.
       # Recovery does not come from Celery: when the whole pod is killed, the
