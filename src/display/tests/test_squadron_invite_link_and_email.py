@@ -232,21 +232,27 @@ class TestContestListFollowsSquadrons(SquadronApiTestBase):
         self.login(self.outsider)
         self.assertNotIn("Private", self.names())  # fills the cache for this user
 
-        token = squadrons.enable_invite_link(self.squadron, self.admin)
-        squadrons.join_by_invite_link(token, self.outsider)
+        # The list version is bumped when a change is committed (TestCase never commits: run the callbacks)
+        with self.captureOnCommitCallbacks(execute=True):
+            token = squadrons.enable_invite_link(self.squadron, self.admin)
+            squadrons.join_by_invite_link(token, self.outsider)
         self.assertNotIn("Private", self.names(), "a member of a squadron without the contest")
 
-        for permission in ("view_contest", "change_contest"):
-            assign_perm(permission, self.admin, self.contest)
-        squadrons.share_contest(self.contest, self.squadron, self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            for permission in ("view_contest", "change_contest"):
+                assign_perm(permission, self.admin, self.contest)
+            squadrons.share_contest(self.contest, self.squadron, self.admin)
         self.assertIn("Private", self.names(), "shared with the squadron")
 
-        squadrons.unshare_contest(self.contest, self.squadron, self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            squadrons.unshare_contest(self.contest, self.squadron, self.admin)
         self.assertNotIn("Private", self.names(), "stopped sharing")
 
-        squadrons.share_contest(self.contest, self.squadron, self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            squadrons.share_contest(self.contest, self.squadron, self.admin)
         self.assertIn("Private", self.names())
-        squadrons.remove_member(self.squadron, self.outsider, squadrons.membership_of(self.squadron, self.outsider))
+        with self.captureOnCommitCallbacks(execute=True):
+            squadrons.remove_member(self.squadron, self.outsider, squadrons.membership_of(self.squadron, self.outsider))
         self.assertNotIn("Private", self.names(), "left the squadron")
 
 
@@ -287,16 +293,20 @@ class TestContestListFollowsDirectGrants(SquadronApiTestBase):
         self.login(self.outsider)
         self.assertNotIn("Private", self.names())  # fills the cache for this user
 
-        set_contest_permission_level(self.contest, self.outsider, "view", self.organiser)
+        # The list version is bumped when a change is committed (TestCase never commits: run the callbacks)
+        with self.captureOnCommitCallbacks(execute=True):
+            set_contest_permission_level(self.contest, self.outsider, "view", self.organiser)
         self.assertIn("Private", self.names(), "given the right to view")
 
-        set_contest_permission_level(self.contest, self.outsider, "nothing", self.organiser)
+        with self.captureOnCommitCallbacks(execute=True):
+            set_contest_permission_level(self.contest, self.outsider, "nothing", self.organiser)
         self.assertNotIn("Private", self.names(), "taken away again")
 
     def test_the_list_follows_a_grant_made_directly_with_guardian(self):
         self.login(self.outsider)
         self.assertNotIn("Private", self.names())
-        assign_perm("view_contest", self.outsider, self.contest)
+        with self.captureOnCommitCallbacks(execute=True):
+            assign_perm("view_contest", self.outsider, self.contest)
         self.assertIn("Private", self.names())
 
 
@@ -312,14 +322,17 @@ class TestContestListQueries(SquadronApiTestBase):
         from display.models import Contest
 
         now = datetime.datetime.now(datetime.timezone.utc)
-        for number in range(contests):
-            Contest.objects.create(
-                name=f"Public {self.counter}-{number}",
-                start_time=now,
-                finish_time=now + datetime.timedelta(days=1),
-                location="60, 11",
-                is_public=True,
-            )
+        # The list version is bumped when the contests are committed (TestCase never commits: run the callbacks), so
+        # the list is not served from the cache of the previous call
+        with self.captureOnCommitCallbacks(execute=True):
+            for number in range(contests):
+                Contest.objects.create(
+                    name=f"Public {self.counter}-{number}",
+                    start_time=now,
+                    finish_time=now + datetime.timedelta(days=1),
+                    location="60, 11",
+                    is_public=True,
+                )
         self.counter += 1
         self.login(self.outsider)
         with CaptureQueriesContext(connection) as captured:

@@ -1268,8 +1268,11 @@ def get_contest_list_version():
     try:
         version = cache.get("contest_list_version")
         if version is None:
-            version = int(timezone.now().timestamp())
-            cache.set("contest_list_version", version, timeout=None)
+            # add, not set: a bump (display.signals.bump_contest_list_version) that created the key in the meantime
+            # must not be overwritten with a possibly lower number.
+            fresh = int(timezone.now().timestamp())
+            cache.add("contest_list_version", fresh, timeout=None)
+            version = cache.get("contest_list_version") or fresh
         return version
     except redis.exceptions.RedisError:
         logger.warning("Redis unavailable while fetching contest_list_version, falling back to a fresh version")

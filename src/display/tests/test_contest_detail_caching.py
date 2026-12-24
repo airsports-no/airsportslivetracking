@@ -50,7 +50,9 @@ class TestContestDetailCaching(APITestCase):
         first_etag = first["ETag"]
 
         assign_url = reverse("contests-assign-token", kwargs={"pk": self.contest.id})
-        assign_response = self.client.post(assign_url, {"token_grant_id": self.token_grant.id}, format="json")
+        # contest_list_version is bumped once the assignment is committed
+        with self.captureOnCommitCallbacks(execute=True):
+            assign_response = self.client.post(assign_url, {"token_grant_id": self.token_grant.id}, format="json")
         self.assertEqual(status.HTTP_200_OK, assign_response.status_code)
 
         second = self.client.get(detail_url, HTTP_IF_NONE_MATCH=first_etag)
