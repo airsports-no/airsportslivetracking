@@ -196,6 +196,8 @@ class ContestantProcessor:
         self.timed_queue = TimedQueue()
         self.projector = self.contestant.navigation_task.get_projector()
         self.delay = datetime.timedelta(minutes=self.contestant.navigation_task.calculation_delay_minutes)
+        # The orchestrator found the flight over (Orchestrator.flight_ended): nothing after it is scored.
+        self.flight_over = False
         self.finished_loading_initial_positions = (
             threading.Event()
         )  # Used to prevent the calculator from terminating while we are waiting for initial data if it starts after-the-fact.
@@ -536,9 +538,31 @@ class ContestantProcessor:
                     all_positions.append(position)
                 self.previous_position = p
 
+            scored_positions = []
             for position in all_positions:
+                if self.flight_over:
+                    # Only a replay gets here (see below): what is left of the source track is stored, not scored.
+                    if position.time > self.latest_recorded_time:
+                        positions_to_save.append(position)
+                    continue
+                scored_positions.append(position)
                 if self.score_position(position, positions_to_save):
-                    break
+                    self.flight_over = True
+                    if not self.output.keeps_track_after_flight_end:
+                        break
+
+            if self.flight_over and not self.output.keeps_track_after_flight_end:
+                # A live calculator ends with the flight: the positions it scored are stored and sent before the
+                # calculator counts as finished. A replay goes on to the end of its positions, storing the rest of
+                # the track without scoring it (a recalculation may rebuild a track from the stored positions), and
+                # ends with the end of its positions.
+                if positions_to_save:
+                    self.save_positions(positions_to_save)
+                    positions_to_save = []
+                if not self.suppress_side_effects:
+                    self.output.send_positions(scored_positions)
+                self.notify_termination(f"Flight over at {scored_positions[-1].time}: on the ground after flying")
+                break
 
             if positions_to_save and (
                 len(positions_to_save) > 100 or now - last_position_flush > POSITION_SAVE_INTERVAL
@@ -550,8 +574,8 @@ class ContestantProcessor:
             if self.track_terminated:
                 break
 
-            if not self.suppress_side_effects:
-                self.output.send_positions(all_positions)
+            if not self.suppress_side_effects and scored_positions:
+                self.output.send_positions(scored_positions)
 
         if positions_to_save:
             self.save_positions(positions_to_save)
@@ -626,9 +650,9 @@ class ContestantProcessor:
     def score_position(self, position: ContestantReceivedPosition, positions_to_save: list) -> bool:
         """
         Scores one (received or interpolated) position and adds it to `positions_to_save` if it is new. Returns True
-        when the calculator is to stop because the flight is over: the orchestrator decides that from the positions
-        alone (Orchestrator.update_flight_ended), so a live calculator and a recalculation of the same positions stop
-        at the same position, and score nothing after it.
+        when the flight is over with this position: the orchestrator decides that from the positions alone
+        (Orchestrator.update_flight_ended), so a live calculator and a recalculation of the same positions stop
+        scoring at the same position, and score nothing after it (run() decides what happens to the rest).
         """
         # Toggle silent mode based on position time
         was_suppressing = self.suppress_side_effects
@@ -641,10 +665,7 @@ class ContestantProcessor:
         if position.time > self.latest_recorded_time:
             positions_to_save.append(position)
 
-        if self.orchestrator.flight_ended and not self.track_terminated:
-            self.notify_termination(f"Flight over at {position.time}: standing still after flying")
-            return True
-        return False
+        return bool(self.orchestrator.flight_ended)
 
     def should_i_terminate(self):
         """
@@ -652,14 +673,9 @@ class ContestantProcessor:
         We only terminate if the timed_queue is empty to allow catch-up processing.
         """
         now = datetime.datetime.now(datetime.timezone.utc)
+        # A landing ends the calculator through the orchestrator's flight_ended (see run()), the same live and in a
+        # recalculation; this is only the wall-clock limit of a live calculator.
         if self.live_processing and not self.track_terminated:
-            if self.orchestrator.has_the_contestant_passed_a_gate_and_landed():
-                if self.contestant.finished_by_time + self.delay > now:
-                    self.contestant.finished_by_time = now
-                    self.contestant.save(update_fields=["finished_by_time"])
-                    logger.info(
-                        f"Contestant {self.contestant} has passed a gate and apparently landed, triggering calculator termination"
-                    )
             if now > self.contestant.finished_by_time + self.delay:
                 if self.timed_queue.empty() and self.position_queue.empty():
                     self.notify_termination("Finished by time exceeded (should_i_terminate)")

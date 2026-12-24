@@ -92,9 +92,10 @@ class TestContestantProcessorAutoTerminate(TestCase):
                 return i + 1
         return count
 
-    def test_the_calculator_stops_where_the_orchestrator_says_the_flight_is_over(self, *args):
+    def test_scoring_stops_where_the_orchestrator_says_the_flight_is_over(self, *args):
         """The processor follows the orchestrator's decision (Orchestrator.update_flight_ended), live and in a
-        recalculation alike."""
+        recalculation alike; what run() then does (end, or store the rest unscored) is tested in
+        test_flight_over_after_landing.RunStopsWhenTheFlightIsOverTest."""
         for live in (True, False):
             with self.subTest(live=live):
                 orchestrator = MagicMock()
@@ -108,10 +109,9 @@ class TestContestantProcessorAutoTerminate(TestCase):
                 orchestrator.calculate_score.side_effect = calculate_score
                 processor = self.processor(orchestrator, live)
                 self.assertEqual(self.score(processor, 65), 42)
-                self.assertTrue(processor.track_terminated)
                 self.assertEqual(orchestrator.calculate_score.call_count, 42)
 
-    def test_the_calculator_goes_on_while_the_flight_is_not_over(self, *args):
+    def test_scoring_goes_on_while_the_flight_is_not_over(self, *args):
         """Slow positions alone (after any gate event) do not stop the calculator: only the orchestrator's
         flight_ended does."""
         for live in (True, False):

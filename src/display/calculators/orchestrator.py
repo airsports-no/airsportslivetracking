@@ -43,7 +43,10 @@ DANGER_LEVEL_REPORT_INTERVAL = 5
 TRACK_HISTORY_LENGTH = 300
 
 # When the flight is over (see Orchestrator.update_flight_ended): the aircraft has stood still for a minute after it was
-# seen flying. Positions come at 1 Hz (gaps are interpolated), so a count of positions is a number of seconds.
+# seen flying. A landing gate, or a landing the speed profile infers, is scored but does not end it by itself (what is
+# scored after it, such as where the aircraft comes to rest, must still be scored). Only measured positions count, not
+# those interpolated over a gap (they carry the speed of the fix after the gap): at 1 Hz a count of positions is a
+# number of seconds, with a slower tracker it takes longer.
 # Below this speed the aircraft is standing (GPS noise of a parked receiver stays well below it).
 LANDED_SPEED_THRESHOLD_KT = 6
 LANDED_SAMPLE_COUNT = 60
@@ -151,10 +154,6 @@ class Orchestrator:
             estimated_next_timed_gate=self.estimated_next_timed_gate,
             estimated_crossing_time=self.estimated_crossing_time,
         )
-
-    def has_the_contestant_passed_a_gate_and_landed(self) -> bool:
-        """Should return true if the contestant has started a route and then landed, signifying that it has been completed"""
-        return self.has_any_gate_passed and self.has_landed
 
     def update_score(self, update_score_message: UpdateScoreMessage) -> None:
         self.score_processing_queue.put_nowait(update_score_message)
@@ -408,12 +407,17 @@ class Orchestrator:
         """
         Decides from the positions whether the flight is over: after the first gate event (a take-off gate, the
         starting point, or a missed gate), the aircraft has been seen flying (AIRBORNE_SAMPLE_COUNT consecutive
-        positions faster than AIRBORNE_SPEED_THRESHOLD_KT), and then stands still for LANDED_SAMPLE_COUNT consecutive
-        positions. A gate event alone (crossing the take-off gate on the runway, or a gate missed while still on the
-        ground) is not enough: a hold, a run-up or an aborted take-off after it does not end the flight. Once over, the
-        processor stops scoring (ContestantProcessor.score_position), live and in a recalculation alike.
+        measured positions faster than AIRBORNE_SPEED_THRESHOLD_KT), and then stands still for LANDED_SAMPLE_COUNT
+        consecutive measured positions. A gate event alone (crossing the take-off gate on the runway, or a gate missed
+        while still on the ground) is not enough: a hold, a run-up or an aborted take-off after it does not end the
+        flight. Nor does a landing gate (authored, or a landing the speed profile infers after such a hold): what comes
+        after it, such as where the aircraft comes to rest, is still scored.
+        Positions interpolated over a gap are not counted (they copy the speed of the fix after the gap). Once over,
+        the processor stops scoring (ContestantProcessor.score_position), live and in a recalculation alike.
         """
         if self.flight_ended or not self.has_any_gate_passed:
+            return
+        if getattr(position, "interpolated", False):
             return
         speed = position.speed if position.speed is not None else 0
         if not self.has_been_airborne:

@@ -6,32 +6,45 @@ positions alone, so a live calculator and a recalculation of the same positions 
 (ContestantProcessor.score_position) and write the same results.
 """
 
+import dataclasses
 import datetime
 import functools
 from queue import Empty
 from unittest.mock import MagicMock, patch
 
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
-from display.calculators.calculator import GateMissedEvent, TakeoffPassedEvent
+from display.calculators.calculator import GateMissedEvent, LandingPassedEvent, TakeoffPassedEvent
 from display.calculators.calculator_output import calculator_output
 from display.calculators.contestant_processor import ContestantProcessor
 from display.calculators.orchestrator import (
     AIRBORNE_SAMPLE_COUNT,
     LANDED_SAMPLE_COUNT,
+    LANDED_SPEED_THRESHOLD_KT,
     Orchestrator,
 )
 from display.calculators.tests.flight_simulator import (
     SimPosition,
     add_contestant,
     build_task,
+    duration_flight,
+    landing_area_feature,
     local_point,
     precision_route_geojson,
     runway_gate_feature,
 )
 from display.calculators.tests.synthetic_helpers import make_position
-from display.calculators.tests.test_calculator_output import PROCESSOR_PATCHES, ContestantFixture, FakeClock
+from display.calculators.tests.test_calculator_output import (
+    PROCESSOR_PATCHES,
+    START,
+    ContestantFixture,
+    FakeClock,
+)
+from display.models import ContestantReceivedPosition
+from display.models.contestant_track import ContestantTrack
 from display.utilities.coordinate_utilities import Projector
+from display.utilities.task_types import DURATION
+from redis_queue import RedisEmpty
 
 T0 = datetime.datetime(2026, 1, 1, 10, 0, tzinfo=datetime.timezone.utc)
 SP = (60.0, 11.0)
@@ -52,11 +65,13 @@ class FlightOverRuleTest(TestCase):
             self.orchestrator = Orchestrator(contestant, MagicMock(), [], projector=self.projector)
         self.seconds = 0
 
-    def fly(self, count: int, speed: float):
+    def fly(self, count: int, speed: float, interpolated: bool = False):
         for _ in range(count):
-            self.orchestrator.calculate_score(
-                make_position(self.projector, 60.0, 11.0, T0 + datetime.timedelta(seconds=self.seconds), speed=speed)
+            position = make_position(
+                self.projector, 60.0, 11.0, T0 + datetime.timedelta(seconds=self.seconds), speed=speed
             )
+            position.interpolated = interpolated
+            self.orchestrator.calculate_score(position)
             self.seconds += 1
 
     def position(self):
@@ -67,6 +82,12 @@ class FlightOverRuleTest(TestCase):
         gate.waypoint.on_curved_segment = False
         position = self.position()
         self.orchestrator.handle_event(TakeoffPassedEvent(gate, position, position.time))
+
+    def landing_gate_passed(self):
+        gate = MagicMock()
+        gate.waypoint.on_curved_segment = False
+        position = self.position()
+        self.orchestrator.handle_event(LandingPassedEvent(gate, position, position.time))
 
     def gate_missed(self):
         gate = MagicMock()
@@ -116,6 +137,43 @@ class FlightOverRuleTest(TestCase):
         self.fly(2 * LANDED_SAMPLE_COUNT, 0)
         self.assertFalse(self.orchestrator.flight_ended)
 
+    def test_a_landing_inferred_during_a_hold_after_the_takeoff_gate_does_not_end_the_flight(self):
+        """SpeedInferredTakeoffLandingCalculator infers a landing after a minute at rest behind an authored take-off
+        gate: it is scored, but the flight is not over."""
+        self.takeoff_gate_passed()
+        self.fly(LANDED_SAMPLE_COUNT, 0)
+        self.landing_gate_passed()
+        self.fly(2 * LANDED_SAMPLE_COUNT, 0)
+        self.assertFalse(self.orchestrator.flight_ended)
+
+    def test_a_landing_gate_after_flying_ends_the_flight_only_at_rest(self):
+        """What comes after the landing gate (where the aircraft comes to rest) is still scored."""
+        self.takeoff_gate_passed()
+        self.fly(AIRBORNE_SAMPLE_COUNT, 80)
+        self.landing_gate_passed()
+        self.fly(30, 15)
+        self.assertFalse(self.orchestrator.flight_ended)
+        self.fly(LANDED_SAMPLE_COUNT, 0)
+        self.assertTrue(self.orchestrator.flight_ended)
+
+    def test_one_fast_fix_after_a_gap_is_not_flying(self):
+        """The positions interpolated over the gap copy the speed of the fix after it; they do not count."""
+        self.takeoff_gate_passed()
+        self.fly(3 * AIRBORNE_SAMPLE_COUNT, 60, interpolated=True)
+        self.fly(1, 60)
+        self.fly(2 * LANDED_SAMPLE_COUNT, 0)
+        self.assertFalse(self.orchestrator.flight_ended)
+        self.assertFalse(self.orchestrator.has_been_airborne)
+
+    def test_one_slow_fix_after_a_gap_is_not_a_minute_at_rest(self):
+        self.takeoff_gate_passed()
+        self.fly(AIRBORNE_SAMPLE_COUNT, 80)
+        self.fly(2 * LANDED_SAMPLE_COUNT, 0, interpolated=True)
+        self.fly(1, 0)
+        self.assertFalse(self.orchestrator.flight_ended)
+        self.fly(LANDED_SAMPLE_COUNT - 1, 0)
+        self.assertTrue(self.orchestrator.flight_ended)
+
     def test_a_short_stop_after_flying_does_not_end_the_flight(self):
         self.takeoff_gate_passed()
         self.fly(AIRBORNE_SAMPLE_COUNT, 80)
@@ -163,6 +221,39 @@ def flights(task):
     return track, held, landed
 
 
+DURATION_TAKEOFF_GATE_ALONG_M = 100.0
+
+
+def duration_task():
+    """A 2.B3 task with an authored take-off gate and no landing gate: SpeedInferredTakeoffLandingCalculator infers
+    the landing (its `airborne` is set by the take-off gate alone)."""
+    features = [
+        runway_gate_feature("takeoff", SP, DURATION_TAKEOFF_GATE_ALONG_M),
+        landing_area_feature(SP, (17000, 19000), (-500, 500)),
+    ]
+    return build_task(
+        {"type": "FeatureCollection", "features": features},
+        task_subtype=DURATION,
+        scorecard_shortcut="CIMA Duration",
+        name="Flight over duration task",
+    )
+
+
+def duration_flight_with_hold(task):
+    """Stands still, takes off across the take-off gate, holds for HOLD_SECONDS just after it (the speed profile infers
+    a landing there), then flies 18 km at about 58 kt and comes to rest."""
+    track = duration_flight(SP, local_point(SP, 18000.0), takeoff_time=task.contestant.takeoff_time, airborne_s=600)
+    gate_longitude = local_point(SP, DURATION_TAKEOFF_GATE_ALONG_M)[1]
+    crossing = next(index for index, position in enumerate(track) if position.longitude > gate_longitude)
+    hold_from = crossing + 2
+    shift = datetime.timedelta(seconds=HOLD_SECONDS + 1)
+    return (
+        track[: hold_from + 1]
+        + standstill(track[hold_from], HOLD_SECONDS)
+        + [dataclasses.replace(position, time=position.time + shift) for position in track[hold_from + 1 :]]
+    )
+
+
 class SimulatedFlightOverTest(TestCase):
     """The rule on whole flights through the real calculators (flight_simulator.run_flight stops as the processor
     does)."""
@@ -188,18 +279,30 @@ class SimulatedFlightOverTest(TestCase):
         self.assertEqual(landed.score, flown.score)
 
 
-class LiveAndRecalculationAgreeTest(ContestantFixture, TestCase):
+class SpeedInferredLandingDuringAHoldTest(TestCase):
+    def test_the_flight_is_scored_until_the_aircraft_rests_after_flying(self):
+        task = duration_task()
+        held = duration_flight_with_hold(task)
+        result = task.run(held)
+        rest = next(
+            index for index in range(len(held) - 1, 0, -1) if held[index - 1].speed >= LANDED_SPEED_THRESHOLD_KT
+        )
+        self.assertEqual(result.positions_scored, rest + LANDED_SAMPLE_COUNT)
+
+
+class AgreementCase(ContestantFixture):
     """A live calculator and a recalculation of the same positions stop at the same position and end with the same
     database (the pattern of test_calculator_output.CalculatorOutputTest)."""
 
+    make_task = staticmethod(flight_task)
+
     def setUp(self):
-        self.task = flight_task()
+        self.task = self.make_task()
         self.navigation_task = self.task.navigation_task
         if not hasattr(self.navigation_task, "tasktest"):
             self.navigation_task.create_results_service_test()
             self.navigation_task.refresh_from_db()
         self.contestants = [self.task.contestant, add_contestant(self.task).contestant]
-        self.track, self.held, self.landed = flights(self.task)
         replaced = ("calculator_factory",)
         # Every websocket facade of the real calculators too: with threading.Thread patched (PROCESSOR_PATCHES), a real
         # send (async_to_sync) would wait for a thread that never starts.
@@ -255,14 +358,118 @@ class LiveAndRecalculationAgreeTest(ContestantFixture, TestCase):
         live_scored = self.run_flight(live_processor, positions)
         batch_scored = self.run_flight(batch_processor, positions)
         self.assertEqual(live_scored, batch_scored)
-        self.assertEqual(live_processor.track_terminated, batch_processor.track_terminated)
         self.assertEqual(self.state(batch), self.state(live))
         self.assertEqual(batch_processor.score, live_processor.score)
         self.assertTrue(self.state(live)["score_log"])
         return live_scored
 
+
+class LiveAndRecalculationAgreeTest(AgreementCase, TestCase):
     def test_a_hold_after_the_takeoff_gate(self):
-        self.assertEqual(self.assert_agree(self.held), len(self.held))
+        track, held, landed = flights(self.task)
+        self.assertEqual(self.assert_agree(held), len(held))
 
     def test_a_landing_after_flying(self):
-        self.assertEqual(self.assert_agree(self.landed), len(self.track) + LANDED_SAMPLE_COUNT)
+        track, held, landed = flights(self.task)
+        self.assertEqual(self.assert_agree(landed), len(track) + LANDED_SAMPLE_COUNT)
+
+
+class LiveAndRecalculationAgreeOnADurationFlightTest(AgreementCase, TestCase):
+    """A landing the speed profile infers during a hold behind the take-off gate ends neither."""
+
+    make_task = staticmethod(duration_task)
+
+    def test_a_hold_after_the_takeoff_gate(self):
+        held = duration_flight_with_hold(self.task)
+        scored = self.assert_agree(held)
+        self.assertGreater(scored, len(held) - 90)
+        self.assertLess(scored, len(held))
+
+
+class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
+    """What run() does when the orchestrator finds the flight over at the third of six positions: a live calculator
+    stores and sends what it scored and then ends; a recalculation scores no more, but stores the rest of the track
+    (some recalculations rebuild a track from the stored positions) and ends with its positions. Either way the
+    positions are stored before the track is marked finished, and only scored positions are sent."""
+
+    END_AT = 3
+
+    def run_processor(self, contestant, live: bool):
+        events = []
+
+        def stored():
+            return ContestantReceivedPosition.objects.filter(contestant=contestant).count()
+
+        orchestrator = MagicMock(flight_ended=False)
+
+        def calculate_score(position):
+            events.append(("scored", position.time))
+            if len([event for event in events if event[0] == "scored"]) == self.END_AT:
+                orchestrator.flight_ended = True
+
+        orchestrator.calculate_score.side_effect = calculate_score
+        pending = [
+            {
+                "device_time": START + datetime.timedelta(seconds=second),
+                "latitude": 60.0 + second / 1000,
+                "longitude": 11.0,
+                "speed": 100,
+                "course": 0.0,
+                "altitude": 0.0,
+                "attributes": {"batteryLevel": 100, "course": 0.0},
+                "id": second,
+                "deviceId": "output-device-1",
+            }
+            for second in range(1, 7)
+        ] + [None]
+        queue = MagicMock()
+
+        def pop(*args, **kwargs):
+            if not pending:
+                raise RedisEmpty()
+            return pending.pop(0)
+
+        queue.pop.side_effect = pop
+        queue.size = 0
+        replaced = ("Thread", "calculator_factory", "RedisQueue")
+        patches = [patcher for patcher in PROCESSOR_PATCHES if patcher.attribute not in replaced] + [
+            patch("display.calculators.contestant_processor.calculator_factory", return_value=orchestrator),
+            patch("display.calculators.contestant_processor.WebsocketFacade"),
+            patch("display.calculators.contestant_processor.RedisQueue", return_value=queue),
+            patch("display.calculators.contestant_processor.is_termination_requested", return_value=None),
+            patch.object(
+                ContestantTrack,
+                "set_calculator_finished",
+                autospec=True,
+                side_effect=lambda track: events.append(("finished", stored())),
+            ),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if live:
+            processor = ContestantProcessor(contestant, live_processing=True)
+        else:
+            processor = ContestantProcessor(contestant, live_processing=False, recalculate=True)
+        processor.output.send_positions = lambda positions: events.append(
+            ("sent", [position.time for position in positions])
+        )
+        processor.run()
+        return events, stored()
+
+    def assert_stop(self, events, stored, expected_stored):
+        scored = [event[1] for event in events if event[0] == "scored"]
+        self.assertEqual(len(scored), self.END_AT)
+        sent = [time for event in events if event[0] == "sent" for time in event[1]]
+        self.assertEqual(sent, scored)  # the scored positions, the last one included, and nothing after it
+        finished = [event for event in events if event[0] == "finished"]
+        self.assertEqual(finished, [("finished", expected_stored)])  # stored before the track is marked finished
+        self.assertEqual(stored, expected_stored)
+
+    def test_a_live_calculator_stores_and_sends_what_it_scored_and_ends(self):
+        events, stored = self.run_processor(self.contestants[0], live=True)
+        self.assert_stop(events, stored, self.END_AT)
+
+    def test_a_recalculation_stores_the_rest_of_the_track_unscored(self):
+        events, stored = self.run_processor(self.contestants[0], live=False)
+        self.assert_stop(events, stored, 6)

@@ -95,6 +95,9 @@ class CalculatorOutput:
         # A live calculator sends its positions at once and its full-state messages after a short interval; a replay
         # in batches, and after a longer interval.
         self.live = live_sends
+        # When the flight is over (Orchestrator.flight_ended) a live calculator ends, and a replay stores the rest of
+        # its positions unscored: some recalculations delete the stored positions and rebuild the track from them.
+        self.keeps_track_after_flight_end = not live_sends
         self._contestant_track = contestant_track
         # Called (never with a lock of this output held) when a write finds the contestant deleted.
         self.on_contestant_deleted = on_contestant_deleted or (lambda: None)
