@@ -29,6 +29,7 @@ The actual gate times (ActualGateTime, at most one row per gate, written by the 
 both modes, so they are in the database whenever a score message is built from it.
 """
 
+import datetime
 import logging
 import threading
 import time
@@ -148,6 +149,18 @@ class CalculatorOutput:
     def send_positions(self, positions: List[ContestantReceivedPosition]):
         """The positions of one input position, scored."""
         self.position_sends.add(positions)
+
+    def flight_ended_at_landing(self):
+        """The flight ended at a landing gate (Orchestrator.flight_ended_at_landing). A live calculator brings the
+        contestant's finished-by time forward to now, so organisers and the rest of the application see the flight
+        finished; a replay leaves it (it is not scoring, and a replay runs long after the flight)."""
+        if not self.live:
+            return
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if self.contestant.finished_by_time > now:
+            self.contestant.finished_by_time = now
+            self.contestant.save(update_fields=["finished_by_time"])
+            logger.info(f"{self.contestant}: landed, finished-by time brought forward to {now}")
 
     def ensure_gate_score(self, gate_name: str) -> bool:
         """The gate has a score message: it gets a cumulative score (0 at first). False if the contestant is gone."""

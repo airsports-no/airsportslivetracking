@@ -40,7 +40,7 @@ from display.calculators.tests.test_calculator_output import (
     ContestantFixture,
     FakeClock,
 )
-from display.models import ContestantReceivedPosition
+from display.models import Contestant, ContestantReceivedPosition
 from display.models.contestant_track import ContestantTrack
 from display.utilities.coordinate_utilities import Projector
 from display.utilities.task_types import DURATION
@@ -145,16 +145,26 @@ class FlightOverRuleTest(TestCase):
         self.landing_gate_passed()
         self.fly(2 * LANDED_SAMPLE_COUNT, 0)
         self.assertFalse(self.orchestrator.flight_ended)
-
-    def test_a_landing_gate_after_flying_ends_the_flight_only_at_rest(self):
-        """What comes after the landing gate (where the aircraft comes to rest) is still scored."""
-        self.takeoff_gate_passed()
-        self.fly(AIRBORNE_SAMPLE_COUNT, 80)
-        self.landing_gate_passed()
-        self.fly(30, 15)
+        # The flight that follows ends at rest, not at once when the aircraft is seen flying.
+        self.fly(AIRBORNE_SAMPLE_COUNT + 10, 80)
         self.assertFalse(self.orchestrator.flight_ended)
         self.fly(LANDED_SAMPLE_COUNT, 0)
         self.assertTrue(self.orchestrator.flight_ended)
+
+    def test_a_landing_gate_after_flying_ends_the_flight_there(self):
+        self.takeoff_gate_passed()
+        self.fly(AIRBORNE_SAMPLE_COUNT, 80)
+        self.landing_gate_passed()
+        self.fly(1, 40, interpolated=True)  # the crossing itself may be on an interpolated position
+        self.assertTrue(self.orchestrator.flight_ended)
+        self.assertTrue(self.orchestrator.flight_ended_at_landing)
+
+    def test_a_minute_at_rest_is_not_a_landing(self):
+        self.takeoff_gate_passed()
+        self.fly(AIRBORNE_SAMPLE_COUNT, 80)
+        self.fly(LANDED_SAMPLE_COUNT, 0)
+        self.assertTrue(self.orchestrator.flight_ended)
+        self.assertFalse(self.orchestrator.flight_ended_at_landing)
 
     def test_one_fast_fix_after_a_gap_is_not_flying(self):
         """The positions interpolated over the gap copy the speed of the fix after it; they do not count."""
@@ -221,6 +231,33 @@ def flights(task):
     return track, held, landed
 
 
+LANDING_GATE_AFTER_FP_M = 1000.0
+
+
+def finish_point(geojson) -> tuple[float, float]:
+    (feature,) = [feature for feature in geojson["features"] if feature["properties"].get("name") == "FP"]
+    longitude, latitude = feature["geometry"]["coordinates"]
+    return latitude, longitude
+
+
+def landing_gate_task():
+    """flight_task with a landing gate LANDING_GATE_AFTER_FP_M east of the finish point (the lead-out crosses it)."""
+    geojson = precision_route_geojson(start=SP)
+    geojson["features"].append(runway_gate_feature("takeoff", SP, TAKEOFF_GATE_ALONG_M))
+    geojson["features"].append(runway_gate_feature("landing", finish_point(geojson), LANDING_GATE_AFTER_FP_M))
+    return build_task(geojson, name="Flight over landing gate task")
+
+
+def landing_gate_flight(task):
+    """The route flown, on through the landing gate, and coming to rest; and the index of the first position past
+    the landing gate."""
+    track = task.generate_track(lead_in_s=300)
+    landed = track + standstill(track[-1], 2 * LANDED_SAMPLE_COUNT, speed=0)
+    gate_longitude = local_point(finish_point(task.editable_route.route), LANDING_GATE_AFTER_FP_M)[1]
+    crossing = next(index for index, position in enumerate(landed) if position.longitude > gate_longitude)
+    return landed, crossing
+
+
 DURATION_TAKEOFF_GATE_ALONG_M = 100.0
 
 
@@ -277,6 +314,16 @@ class SimulatedFlightOverTest(TestCase):
         self.assertEqual(landed.positions_scored, len(self.track) + LANDED_SAMPLE_COUNT)
         self.assertEqual(landed.summary(), flown.summary())
         self.assertEqual(landed.score, flown.score)
+
+
+class LandingGateTest(TestCase):
+    def test_a_landing_gate_after_a_flight_ends_it_there(self):
+        task = landing_gate_task()
+        self.assertEqual(len(task.route.landing_gates), 1)
+        landed, crossing = landing_gate_flight(task)
+        result = task.run(landed)
+        self.assertEqual(result.positions_scored, crossing + 1)
+        self.assertTrue(any(message.message.startswith("passed landing gate") for message in result.messages))
 
 
 class SpeedInferredLandingDuringAHoldTest(TestCase):
@@ -386,6 +433,23 @@ class LiveAndRecalculationAgreeOnADurationFlightTest(AgreementCase, TestCase):
         self.assertLess(scored, len(held))
 
 
+class LiveAndRecalculationAgreeAtALandingGateTest(AgreementCase, TestCase):
+    """Both end at the landing gate; only the live calculator brings the finished-by time forward."""
+
+    make_task = staticmethod(landing_gate_task)
+
+    def test_a_landing_gate_after_flying(self):
+        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        for contestant in self.contestants:
+            contestant.finished_by_time = later
+            contestant.save(update_fields=["finished_by_time"])
+        landed, crossing = landing_gate_flight(self.task)
+        self.assertEqual(self.assert_agree(landed), crossing + 1)
+        live, batch = (Contestant.objects.get(pk=contestant.pk) for contestant in self.contestants)
+        self.assertLess(live.finished_by_time, later - datetime.timedelta(minutes=30))
+        self.assertEqual(batch.finished_by_time, later)
+
+
 class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
     """What run() does when the orchestrator finds the flight over at the third of six positions: a live calculator
     stores and sends what it scored and then ends; a recalculation scores no more, but stores the rest of the track
@@ -394,18 +458,19 @@ class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
 
     END_AT = 3
 
-    def run_processor(self, contestant, live: bool):
+    def run_processor(self, contestant, live: bool, at_landing: bool = False):
         events = []
 
         def stored():
             return ContestantReceivedPosition.objects.filter(contestant=contestant).count()
 
-        orchestrator = MagicMock(flight_ended=False)
+        orchestrator = MagicMock(flight_ended=False, flight_ended_at_landing=False)
 
         def calculate_score(position):
             events.append(("scored", position.time))
             if len([event for event in events if event[0] == "scored"]) == self.END_AT:
                 orchestrator.flight_ended = True
+                orchestrator.flight_ended_at_landing = at_landing
 
         orchestrator.calculate_score.side_effect = calculate_score
         pending = [
@@ -473,3 +538,23 @@ class RunStopsWhenTheFlightIsOverTest(ContestantFixture, TransactionTestCase):
     def test_a_recalculation_stores_the_rest_of_the_track_unscored(self):
         events, stored = self.run_processor(self.contestants[0], live=False)
         self.assert_stop(events, stored, 6)
+
+    def test_a_live_calculator_brings_the_finished_by_time_forward_at_a_landing(self):
+        contestant = self.contestants[0]
+        before = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        events, stored = self.run_processor(contestant, live=True, at_landing=True)
+        self.assert_stop(events, stored, self.END_AT)
+        self.assertLess(Contestant.objects.get(pk=contestant.pk).finished_by_time, before)
+
+    def test_a_recalculation_leaves_the_finished_by_time_at_a_landing(self):
+        contestant = self.contestants[0]
+        before = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        events, stored = self.run_processor(contestant, live=False, at_landing=True)
+        self.assert_stop(events, stored, 6)
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, before)
+
+    def test_a_minute_at_rest_leaves_the_finished_by_time(self):
+        contestant = self.contestants[0]
+        before = Contestant.objects.get(pk=contestant.pk).finished_by_time
+        self.run_processor(contestant, live=True)
+        self.assertEqual(Contestant.objects.get(pk=contestant.pk).finished_by_time, before)

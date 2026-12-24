@@ -665,7 +665,12 @@ class ContestantProcessor:
         if position.time > self.latest_recorded_time:
             positions_to_save.append(position)
 
-        return bool(self.orchestrator.flight_ended)
+        if not self.orchestrator.flight_ended:
+            return False
+        if self.orchestrator.flight_ended_at_landing:
+            # Not scoring: a live calculator brings the finished-by time forward, a replay does not (the output decides).
+            self.output.flight_ended_at_landing()
+        return True
 
     def should_i_terminate(self):
         """
@@ -674,7 +679,8 @@ class ContestantProcessor:
         """
         now = datetime.datetime.now(datetime.timezone.utc)
         # A landing ends the calculator through the orchestrator's flight_ended (see run()), the same live and in a
-        # recalculation; this is only the wall-clock limit of a live calculator.
+        # recalculation (a live calculator also brings the finished-by time forward then, see
+        # CalculatorOutput.flight_ended_at_landing); this is only the wall-clock limit of a live calculator.
         if self.live_processing and not self.track_terminated:
             if now > self.contestant.finished_by_time + self.delay:
                 if self.timed_queue.empty() and self.position_queue.empty():
