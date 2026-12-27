@@ -93,7 +93,7 @@ def _typst_map_footer(flight_order_configuration: FlightOrderConfiguration) -> s
         # logo to near-nothing. A 70%/30% split gives the image cell a real width matching
         # what the old bare #align(right)[#image(..., width: 30%)] resolved against (the page).
         "context [#grid(columns: (70%, 30%), align: (left + horizon, right + horizon),"
-        + f"[#text(size: 7pt, style: \"italic\")[{_typst_string(scale_disclaimer)}]],"
+        + f'[#text(size: 7pt, style: "italic")[#({_typst_string(scale_disclaimer)})]],'
         + "[#align(right)[#image("
         + _typst_string("/src/static/img/AirSportsLiveTrackingWhiteBG.png")
         + ", width: 100%)]])]"

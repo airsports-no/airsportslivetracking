@@ -2,6 +2,7 @@
 {% load static %}
 {% load lucide %}
 {% load frontend_urls %}
+{% load tz %}
 {% block content %}
 <div class="container mx-auto p-4 md:p-8">
     <div class="card bg-base-100 shadow-xl">
@@ -64,7 +65,7 @@
                                            {% if contestant in selected_contestants %}checked{% endif %}/>
                                 </label></td>
                                 <td class="font-medium">{{ contestant }}</td>
-                                <td class="font-mono text-sm opacity-80">{{ contestant.takeoff_time_local | date:"Y-m-d H:i:s" }}</td>
+                                <td class="font-mono text-sm opacity-80">{{ contestant.takeoff_time|timezone:navigation_task.contest.time_zone|date:"Y-m-d H:i:s" }}</td>
                                 <td class="text-center" id="previously_generated_{{ contestant.pk }}">
                                     {% if contestant.has_flight_order_link %}
                                         <div class="inline-flex justify-center items-center w-8 h-8 rounded-full bg-success/10 text-success">

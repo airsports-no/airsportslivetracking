@@ -150,7 +150,31 @@ def _maximum_duration_override(navigation_task) -> list[str]:
     ]
 
 
-def _catalogue_anr_scoring_lines(navigation_task) -> list[str]:
+def _auxiliary_route_paths(navigation_task, contestant=None) -> tuple[bool, bool]:
+    """
+    Whether the task has a route to SP and a route from FP to fly. Only 2.A8 checks them, and only when the route has
+    them (the route editor cannot draw them), so the rules must not tell the pilot to fly paths that are not checked.
+
+    The scorer (AnrCorridorCalculator._build_auxiliary_polygon) reads the paths from the contestant's valid compiled
+    configuration, so for a contestant who has one the rules follow that; the task's editable route is only the fallback
+    for a contestant without one, and for the task's own information.
+    """
+    configuration = getattr(contestant, "contestanttaskconfiguration", None) if contestant is not None else None
+    if configuration is not None and configuration.is_valid:
+        compiled = (configuration.compiled_effective_route_payload or {}).get("compiled_auxiliary_paths", {}) or {}
+
+        def scored(key: str) -> bool:
+            paths = compiled.get(key) or []
+            return bool(paths) and len(paths[0]) >= 2
+
+        return scored("route_to_sp_path"), scored("route_from_fp_path")
+    editable_route = getattr(navigation_task, "editable_route", None)
+    if editable_route is None or not editable_route.route:
+        return False, False
+    return bool(editable_route.get_route_to_sp_paths()), bool(editable_route.get_route_from_fp_paths())
+
+
+def _catalogue_anr_scoring_lines(navigation_task, contestant=None) -> list[str]:
     """2.A8 in words, with the numbers of the task's scorecard and of the task type (initial Q, scale, gate width)."""
     from display.services.task_scoring import scoring_parameters
 
@@ -159,9 +183,15 @@ def _catalogue_anr_scoring_lines(navigation_task) -> list[str]:
     task_value = scoring_parameters(navigation_task).task_value
     reference = definition.absolute_reference or definition.fixed_quality or task_value
     gate_width = _number(definition.start_finish_gate_width_nm or 0.6)
+    route_checks = {
+        (True, True): "route-to-SP / route-from-FP violations, ",
+        (True, False): "route-to-SP violations, ",
+        (False, True): "route-from-FP violations, ",
+        (False, False): "",
+    }[_auxiliary_route_paths(navigation_task, contestant)]
     lines = [
         f"Competitors start with {_number(definition.fixed_quality or reference)} points on the catalogue's own scale; "
-        "penalties are subtracted for corridor deviations, timing errors, start/take-off issues, route-to-SP / route-from-FP violations, and backtracking/circling.",
+        f"penalties are subtracted for corridor deviations, timing errors, start/take-off issues, {route_checks}and backtracking/circling.",
         f"SP and FP each use a {gate_width} NM gate unless specifically briefed otherwise.",
     ]
     try:
@@ -390,7 +420,9 @@ def _legacy_airsports_family_overrides(navigation_task) -> list[str]:
     return _clean_lines(overrides)
 
 
-def build_navigation_task_information(navigation_task) -> dict[str, Any]:
+def build_navigation_task_information(navigation_task, contestant=None) -> dict[str, Any]:
+    """The task's rules in words; given a contestant, the parts that differ per contestant follow that contestant's
+    compiled configuration (the 2.A8 route to SP / from FP)."""
     definition = navigation_task.subtype_definition
     subtype = navigation_task.effective_task_subtype
     scorecard = navigation_task.scorecard
@@ -540,13 +572,24 @@ def build_navigation_task_information(navigation_task) -> dict[str, Any]:
             f"Configured radius band is {_format_float(min_radius)} m to {_format_float(max_radius)} m."
         )
     elif subtype == ANR_CATALOGUE:
-        info["objective"] = "Fly the published ANR corridor at the briefed speed and timing, including the route to SP and route from FP, while avoiding backtracking and route deviations."
+        auxiliary_routes = {
+            (True, True): ("the route to SP and the route from FP", "the route to SP and from FP back to the airfield"),
+            (True, False): ("the route to SP", "the route to SP"),
+            (False, True): ("the route from FP", "the route from FP back to the airfield"),
+            (False, False): None,
+        }[_auxiliary_route_paths(navigation_task, contestant)]
+        if auxiliary_routes:
+            info["objective"] = f"Fly the published ANR corridor at the briefed speed and timing, including {auxiliary_routes[0]}, while avoiding backtracking and route deviations."
+            preparation = f"Pilots prepare in quarantine and receive the route corridor, SP/FP timings, and {auxiliary_routes[1]}."
+        else:
+            info["objective"] = "Fly the published ANR corridor at the briefed speed and timing, while avoiding backtracking and route deviations."
+            preparation = "Pilots prepare in quarantine and receive the route corridor and SP/FP timings."
         info["summary"] = _clean_lines([
-            "Pilots prepare in quarantine and receive the route corridor, SP/FP timings, and the route to SP and from FP back to the airfield.",
+            preparation,
             "SP and FP each use a 0.6 NM gate unless specifically briefed otherwise.",
             "Real-time scoring may be used when the approved live-tracking system is active.",
         ])
-        info["scoring"] = _clean_lines(_catalogue_anr_scoring_lines(navigation_task))
+        info["scoring"] = _clean_lines(_catalogue_anr_scoring_lines(navigation_task, contestant))
         info["penalties"] = _clean_lines([
             "Breach of quarantine is a 100% penalty.",
             "Intentional failure to follow task instructions is a 100% penalty.",
@@ -676,9 +719,9 @@ def subtype_repeats_family(info: dict) -> bool:
     return (info["family_display_name"] or "").strip().lower() == (info["subtype_display_name"] or "").strip().lower()
 
 
-def build_navigation_task_rules_text(navigation_task) -> str:
+def build_navigation_task_rules_text(navigation_task, contestant=None) -> str:
     """Plain text (paragraphs separated by blank lines) for the flight order, which embeds it as a Typst string."""
-    info = build_navigation_task_information(navigation_task)
+    info = build_navigation_task_information(navigation_task, contestant)
     paragraphs = [f"Task family: {info['family_display_name']}"]
     if not subtype_repeats_family(info):
         paragraphs.append(f"Task subtype: {info['subtype_display_name']}")

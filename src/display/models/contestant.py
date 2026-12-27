@@ -505,7 +505,7 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         Returns a long formatted string that describes the rules for this specific contestant in the navigation task.
         :return:
         """
-        return build_navigation_task_rules_text(self.navigation_task)
+        return build_navigation_task_rules_text(self.navigation_task, self)
 
     def __str__(self):
         return "{} - {}".format(self.contestant_number, self.team)
