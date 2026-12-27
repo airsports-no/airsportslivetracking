@@ -82,6 +82,8 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
       setActionError(null);
       try {
         await removePlayingCard(contestId, navigationTaskId, contestant.pk, cardPk);
+        // Gone on the server: gone here too, so a reload that fails cannot leave its gate marked as dealt
+        setData((current) => current && { ...current, cards: current.cards.filter((c) => c.id !== cardPk) });
         await load();
         onChanged();
       } catch (err: any) {
