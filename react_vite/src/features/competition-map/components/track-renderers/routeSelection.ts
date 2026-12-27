@@ -143,6 +143,15 @@ function waypointFromActualRouteEntry(entry: { name: string; type: string; coord
   };
 }
 
+/**
+ * True for a circle task (2.A7): its catalogue holds the four circle markers, which are the task's whole geometry (the
+ * rings, the entry line and the legs, RouteRenderer.tsx renderCircleTaskGeometry). A pilot's effective route only
+ * repeats them as SP, X, CM, WP without times, so a selected pilot keeps the same drawing instead of gate lines.
+ */
+export function isCircleTask(taskCatalogueTargets: NavigationTaskCatalogueTarget[]): boolean {
+  return taskCatalogueTargets.some((target) => Boolean(target.kind?.startsWith('circle_')));
+}
+
 export function getRenderedRoute(
   route: RouteData,
   taskCatalogueTargets: NavigationTaskCatalogueTarget[],
@@ -162,7 +171,7 @@ export function getRenderedRoute(
     }
   }
 
-  if (selectedContestantId === null) {
+  if (selectedContestantId === null || isCircleTask(taskCatalogueTargets)) {
     return route;
   }
 
@@ -223,6 +232,10 @@ export function getRenderedCatalogueTargets(
     if (taskSubtype === CONTRACT_NAVIGATION_SUBTYPE) {
       return taskCatalogueTargets.filter(isDrawableCataloguePoint);
     }
+    return taskCatalogueTargets;
+  }
+
+  if (isCircleTask(taskCatalogueTargets)) {
     return taskCatalogueTargets;
   }
 
