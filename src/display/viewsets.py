@@ -3969,14 +3969,30 @@ _FORM_DERIVED_FINISH_HOURS = {False: 2, True: 5}
 
 def _finish_the_form_would_send(flight: Contestant, data: dict) -> set:
     """The finishes the contestant form sends without the organiser typing one: the stored finish, or the one it derives
-    from a moved take-off or a changed adaptive start (with and without the take-off's seconds, for older pages)."""
-    candidates = {flight.finished_by_time}
+    from a moved take-off or a changed adaptive start (with and without the take-off's seconds, for older pages).
+
+    In whole seconds, as the form sends times; a stored finish with fractional seconds (as older batch updates wrote) is in
+    it both cut down and rounded up (finishes are now stored rounded up, display.services.tracking_window). Whether the
+    take-off moved is decided on the raw times: a take-off stored with fractional seconds comes back from the form in
+    whole seconds, and the form derives its finish from that. Match a submitted finish with _is_a_finish_the_form_sends."""
+    candidates = _to_the_second(flight.finished_by_time)
     takeoff = data.get("takeoff_time", flight.takeoff_time)
     adaptive = data.get("adaptive_start", flight.adaptive_start)
     if takeoff != flight.takeoff_time or adaptive != flight.adaptive_start:
-        derived = takeoff + datetime.timedelta(hours=_FORM_DERIVED_FINISH_HOURS[bool(adaptive)])
-        candidates |= {derived, derived.replace(second=0, microsecond=0)}
+        for derived in _to_the_second(takeoff + datetime.timedelta(hours=_FORM_DERIVED_FINISH_HOURS[bool(adaptive)])):
+            candidates |= {derived, derived.replace(second=0)}
     return candidates
+
+
+def _to_the_second(moment) -> set:
+    """The moment cut down and rounded up to the second (one time when it is whole seconds)."""
+    if moment is None:
+        return {None}
+    return {tracking_window.whole_seconds(moment), tracking_window.whole_seconds_up(moment)}
+
+
+def _is_a_finish_the_form_sends(flight: Contestant, data: dict) -> bool:
+    return bool(_to_the_second(data["finished_by_time"]) & _finish_the_form_would_send(flight, data))
 
 
 def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
@@ -3999,7 +4015,7 @@ def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
             data[name] = getattr(flight, name)
     if not any(name in data and data[name] != getattr(flight, name) for name in _DURATION_FIELDS):
         return
-    if "finished_by_time" in data and data["finished_by_time"] not in _finish_the_form_would_send(flight, data):
+    if "finished_by_time" in data and not _is_a_finish_the_form_sends(flight, data):
         return  # Typed by the organiser: never overwritten
     if may_not_be_changed(flight, lambda pk: is_calculator_running(pk) or is_dispatch_pending(pk)) is not None:
         return
@@ -4998,7 +5014,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
 
         takeoff_time = starting_point_time - datetime.timedelta(minutes=navigation_task.minutes_to_starting_point)
         tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
-        finished_by_time = starting_point_time + contestant.flight_duration
+        # Whole seconds, rounded up as every finish is (display.services.tracking_window): the duration comes from gate times
+        finished_by_time = tracking_window.whole_seconds_up(starting_point_time + contestant.flight_duration)
 
         with transaction.atomic():
             original_number = contestant.contestant_number
