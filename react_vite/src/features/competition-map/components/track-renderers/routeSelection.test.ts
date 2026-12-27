@@ -325,16 +325,23 @@ describe('a circle task (2.A7) with a pilot selected', () => {
   );
   const contestants = { 7: makeContestant(7, { effective_waypoints: effective }) };
 
-  it('is recognised by its circle markers', () => {
-    expect(isCircleTask(circleTargets)).toBe(true);
-    expect(isCircleTask([{ name: 'TP1', coordinates: [11, 60], kind: 'catalogue_turnpoint' }])).toBe(false);
+  it('is recognised by its task subtype, not by a circle marker on the route', () => {
+    expect(isCircleTask('circle')).toBe(true);
+    expect(isCircleTask('turnpoint_hunt')).toBe(false);
+    expect(isCircleTask(null)).toBe(false);
+  });
+
+  it('leaves a hunt with an unused circle marker to its declared route', () => {
+    const hunt: NavigationTaskCatalogueTarget[] = [{ name: 'CP1', coordinates: [11.2, 60.8], kind: 'catalogue_turnpoint' }, circleTargets[1]];
+    expect(getRenderedCatalogueTargets(hunt, route, contestants, 7, false, false, 'turnpoint_hunt')).toEqual([]);
+    expect(getRenderedRoute(route, hunt, contestants, 7, false, false, 'turnpoint_hunt').waypoints).toEqual(effective);
   });
 
   it('keeps the circle markers (the rings) instead of dropping them for the effective route', () => {
-    expect(getRenderedCatalogueTargets(circleTargets, route, contestants, 7, false, false)).toEqual(circleTargets);
+    expect(getRenderedCatalogueTargets(circleTargets, route, contestants, 7, false, false, 'circle')).toEqual(circleTargets);
   });
 
   it('keeps the task route, so the effective SP, X, CM, WP are not drawn as gate lines', () => {
-    expect(getRenderedRoute(route, circleTargets, contestants, 7, false, false)).toBe(route);
+    expect(getRenderedRoute(route, circleTargets, contestants, 7, false, false, 'circle')).toBe(route);
   });
 });

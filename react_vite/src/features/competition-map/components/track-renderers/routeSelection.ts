@@ -143,13 +143,16 @@ function waypointFromActualRouteEntry(entry: { name: string; type: string; coord
   };
 }
 
+export const CIRCLE_SUBTYPE = 'circle';
+
 /**
- * True for a circle task (2.A7): its catalogue holds the four circle markers, which are the task's whole geometry (the
- * rings, the entry line and the legs, RouteRenderer.tsx renderCircleTaskGeometry). A pilot's effective route only
- * repeats them as SP, X, CM, WP without times, so a selected pilot keeps the same drawing instead of gate lines.
+ * True for a circle task (2.A7), by its task subtype: a route of another task type may hold an unused circle marker.
+ * Its catalogue's four circle markers are the task's whole geometry (the rings, the entry line and the legs,
+ * RouteRenderer.tsx renderCircleTaskGeometry). A pilot's effective route only repeats them as SP, X, CM, WP without
+ * times, so a selected pilot keeps the same drawing instead of gate lines.
  */
-export function isCircleTask(taskCatalogueTargets: NavigationTaskCatalogueTarget[]): boolean {
-  return taskCatalogueTargets.some((target) => Boolean(target.kind?.startsWith('circle_')));
+export function isCircleTask(taskSubtype: string | null | undefined): boolean {
+  return taskSubtype === CIRCLE_SUBTYPE;
 }
 
 export function getRenderedRoute(
@@ -159,6 +162,7 @@ export function getRenderedRoute(
   selectedContestantId: number | null,
   navTaskDisplaySecrets: boolean,
   displaySecrets: boolean,
+  taskSubtype: string | null = null,
 ): RouteData {
   const isUnknownLegsTask = taskCatalogueTargets.some((target) => Boolean(target.segment_name)) || route.waypoints.some((waypoint: Waypoint) => waypoint.type === 'ul');
   const canSeeSecrets = navTaskDisplaySecrets && displaySecrets;
@@ -171,7 +175,7 @@ export function getRenderedRoute(
     }
   }
 
-  if (selectedContestantId === null || isCircleTask(taskCatalogueTargets)) {
+  if (selectedContestantId === null || isCircleTask(taskSubtype)) {
     return route;
   }
 
@@ -235,7 +239,7 @@ export function getRenderedCatalogueTargets(
     return taskCatalogueTargets;
   }
 
-  if (isCircleTask(taskCatalogueTargets)) {
+  if (isCircleTask(taskSubtype)) {
     return taskCatalogueTargets;
   }
 

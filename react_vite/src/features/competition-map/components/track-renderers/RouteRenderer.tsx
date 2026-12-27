@@ -555,6 +555,7 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
       selectedContestantId,
       navTaskDisplaySecrets,
       displaySecrets,
+      taskSubtype ?? null,
     );
     const renderedCatalogueTargets = getRenderedCatalogueTargets(
       taskCatalogueTargets || [],
