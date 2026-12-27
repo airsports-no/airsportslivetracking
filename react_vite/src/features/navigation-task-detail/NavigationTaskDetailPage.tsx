@@ -250,6 +250,7 @@ const NavigationTaskDetailPage: React.FC = () => {
         isPokerRun={task.is_poker_run}
         canManage={canManage}
         timeZone={task.time_zone}
+        minutesToStartingPoint={task.minutes_to_starting_point}
         runningStatus={runningStatus}
         onRefresh={load}
       />

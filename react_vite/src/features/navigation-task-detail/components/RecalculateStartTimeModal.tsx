@@ -1,10 +1,15 @@
 import React, { forwardRef, useState } from 'react';
 import { recalculateWithStartTime } from '../api';
+import { currentStartingPointValue } from '../utils';
 
 interface RecalculateStartTimeModalProps {
   contestId: number;
   navigationTaskId: number;
   contestantId: number;
+  /** The flight's take-off time (ISO): with the task's minutes to the starting point it gives the time the field opens with. */
+  takeoffTime: string;
+  /** The task's minutes from take-off to the starting point: the server derives the new take-off time with them. */
+  minutesToStartingPoint: number;
   onRecalculated: () => void;
 }
 
@@ -12,10 +17,22 @@ interface RecalculateStartTimeModalProps {
 // datetime-local input type carries no time zone of its own, so `new Date(value)` interprets it
 // against the browser's local zone, which may differ from the contest's own time zone.
 const RecalculateStartTimeModal = forwardRef<HTMLDialogElement, RecalculateStartTimeModalProps>(
-  ({ contestId, navigationTaskId, contestantId, onRecalculated }, ref) => {
-    const [value, setValue] = useState('');
+  ({ contestId, navigationTaskId, contestantId, takeoffTime, minutesToStartingPoint, onRecalculated }, ref) => {
+    const currentValue = currentStartingPointValue(takeoffTime, minutesToStartingPoint);
+    const [value, setValue] = useState(currentValue);
+    // Opens with the flight's own starting-point time, also after the flight was moved (here) or the dialog closed
+    // unsent (handleClose)
+    const [valueFor, setValueFor] = useState(currentValue);
+    if (valueFor !== currentValue) {
+      setValueFor(currentValue);
+      setValue(currentValue);
+    }
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const handleClose = () => {
+      setValue(currentValue);
+      setError(null);
+    };
 
     const handleSubmit = async (event: React.FormEvent) => {
       event.preventDefault();
@@ -42,7 +59,7 @@ const RecalculateStartTimeModal = forwardRef<HTMLDialogElement, RecalculateStart
     };
 
     return (
-      <dialog ref={ref} className="modal">
+      <dialog ref={ref} className="modal" onClose={handleClose}>
         <div className="modal-box">
           <form method="dialog">
             <button
@@ -55,12 +72,15 @@ const RecalculateStartTimeModal = forwardRef<HTMLDialogElement, RecalculateStart
           </form>
           <h3 className="font-bold text-lg">Recalculate with new start time</h3>
           <p className="py-2 text-sm text-gray-500">
-            Replaces this contestant with a new one sharing the same team and uploaded track, using this new starting-point
-            time to derive the takeoff/tracker-start/finish times. All current scores are discarded.
+            Replaces this contestant with a new one sharing the same team, positions and uploaded track, using this
+            starting-point time to derive the takeoff/tracker-start/finish times, and scores the flight again from its stored
+            positions. All current scores are discarded. The field holds the flight's current starting-point time: keep it
+            to score the flight again without moving it.
           </p>
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <input
               type="datetime-local"
+              aria-label="Starting-point time"
               step={1}
               className="input input-bordered input-sm w-full"
               value={value}

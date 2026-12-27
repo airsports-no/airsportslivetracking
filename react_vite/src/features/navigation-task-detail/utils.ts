@@ -58,3 +58,19 @@ export const createLatestGuard = () => {
     },
   };
 };
+
+/**
+ * The flight's current starting-point time as a datetime-local value (browser time, whole seconds): the server takes
+ * the task's minutes to the starting point off it again, so sending it unchanged keeps the take-off time and only
+ * scores the flight again.
+ */
+export const currentStartingPointValue = (takeoffTime: string, minutesToStartingPoint: number): string => {
+  const date = new Date(takeoffTime);
+  if (Number.isNaN(date.getTime())) return '';
+  date.setTime(date.getTime() + (minutesToStartingPoint || 0) * 60_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  );
+};

@@ -52,6 +52,8 @@ interface ContestantListProps {
   isPokerRun?: boolean;
   canManage: boolean;
   timeZone: string;
+  /** The task's minutes from take-off to the starting point. */
+  minutesToStartingPoint: number;
   runningStatus: Record<number, boolean>;
   onRefresh: () => void;
 }
@@ -155,6 +157,7 @@ const ContestantList: React.FC<ContestantListProps> = ({
   isPokerRun,
   canManage,
   timeZone,
+  minutesToStartingPoint,
   runningStatus,
   onRefresh,
 }) => {
@@ -224,6 +227,7 @@ const ContestantList: React.FC<ContestantListProps> = ({
                       isPokerRun={isPokerRun}
                       canManage={canManage}
                       timeZone={timeZone}
+                      minutesToStartingPoint={minutesToStartingPoint}
                       onRefresh={onRefresh}
                       iconTrigger
                     />
@@ -378,6 +382,7 @@ const ContestantList: React.FC<ContestantListProps> = ({
                         isPokerRun={isPokerRun}
                         canManage={canManage}
                         timeZone={timeZone}
+                        minutesToStartingPoint={minutesToStartingPoint}
                         onRefresh={onRefresh}
                       />
                     </td>
