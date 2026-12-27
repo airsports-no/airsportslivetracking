@@ -414,3 +414,37 @@ class TestContestantEdit(Base):
         flight.refresh_from_db()
         self.assertEqual(95, flight.air_speed)
         self.assertEqual(by_hand, flight.finished_by_time)
+
+    def test_the_finish_the_form_derives_from_a_takeoff_stored_with_fractional_seconds_is_recalculated(self):
+        # The form shows the take-off in whole seconds and derives its finish from that: not a finish typed by hand
+        flight = self.flights[0]
+        fractional = flight.takeoff_time + datetime.timedelta(seconds=19, microseconds=371000)
+        Contestant.objects.filter(pk=flight.pk).update(takeoff_time=fractional)
+        flight.refresh_from_db()
+        shown = fractional.replace(microsecond=0)
+
+        response = self.client.put(
+            self.edit_url(flight),
+            self.whole_second_form_payload(
+                flight,
+                air_speed=95,
+                takeoff_time=shown.isoformat(),
+                finished_by_time=(shown + minutes(120)).isoformat(),
+            ),
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(shown, flight.takeoff_time)
+        self.assertEqual(self.expected_finish(flight, 95, 0, 0), flight.finished_by_time)
+
+    def test_a_finish_is_stored_rounded_up_to_the_second(self):
+        planned_landing = FIRST + datetime.timedelta(seconds=10, microseconds=1)
+        self.assertEqual(
+            FIRST + minutes(tracking_window.FINISH_MARGIN_MINUTES) + datetime.timedelta(seconds=11),
+            tracking_window.finished_by_time(planned_landing),
+        )
+        self.assertEqual(
+            FIRST - minutes(15) + datetime.timedelta(seconds=10), tracking_window.tracker_start_time(planned_landing)
+        )

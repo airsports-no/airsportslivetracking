@@ -10,7 +10,8 @@ landing"; do not add that again).
 
 Both times are whole seconds, as every flight's times are (the scheduler's, the contestant form's): a planned landing worked out
 from gate times or a fractional flight time carries fractional seconds, and a stored time with them is not the one the
-contestant form sends back (seconds only), so a later save would take it for a time the organiser typed.
+contestant form sends back (seconds only), so a later save would take it for a time the organiser typed. The start is cut
+down to the second and the finish rounded up, so the window only ever grows by the rounding and no position is lost.
 """
 
 import datetime
@@ -28,9 +29,15 @@ def tracker_start_time(takeoff_time: datetime.datetime, lead_minutes: Optional[f
 
 
 def finished_by_time(planned_landing: datetime.datetime) -> datetime.datetime:
-    return whole_seconds(planned_landing + datetime.timedelta(minutes=FINISH_MARGIN_MINUTES))
+    return whole_seconds_up(planned_landing + datetime.timedelta(minutes=FINISH_MARGIN_MINUTES))
 
 
 def whole_seconds(moment: datetime.datetime) -> datetime.datetime:
-    """The moment cut to the second: how flight times are stored and how the contestant form sends them."""
+    """The moment cut down to the second: how a take-off or a tracker start is stored."""
     return moment.replace(microsecond=0)
+
+
+def whole_seconds_up(moment: datetime.datetime) -> datetime.datetime:
+    """The moment rounded up to the second: how a finish is stored, so the tracking window never closes early."""
+    floored = moment.replace(microsecond=0)
+    return floored if floored == moment else floored + datetime.timedelta(seconds=1)

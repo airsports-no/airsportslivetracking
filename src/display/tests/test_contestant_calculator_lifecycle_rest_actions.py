@@ -29,6 +29,7 @@ from display.models import (
     TaskSummary,
     TeamTestScore,
 )
+from display.services import tracking_window
 from display.tests.test_termination_request_lifetime import preserve_termination_request
 from display.utilities.calculator_termination_utilities import is_termination_requested, request_termination
 from utilities.mock_utilities import TraccarMock
@@ -372,9 +373,10 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
             new_contestant.takeoff_time,
             starting_point_time - datetime.timedelta(minutes=self.navigation_task.minutes_to_starting_point),
         )
-        # The finish is stored in whole seconds (the task's start time has fractional seconds)
+        # The finish is stored rounded up to the second (the task's start time has fractional seconds)
         self.assertEqual(
-            new_contestant.finished_by_time, (starting_point_time + datetime.timedelta(hours=1)).replace(microsecond=0)
+            new_contestant.finished_by_time,
+            tracking_window.whole_seconds_up(starting_point_time + datetime.timedelta(hours=1)),
         )
         self.assertEqual(new_contestant.contestantreceivedposition_set.count(), 1)
         self.assertEqual(new_contestant.contestantreceivedposition_set.first().time, position_time)

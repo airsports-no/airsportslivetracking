@@ -126,10 +126,11 @@ def apply_batch_update(
                 contestant.wind_direction = wind_direction
                 contestant.predefined_gate_times = None
             if shift is not None:
-                # Whole seconds, as the finish worked out below and every other flight time (display.services.tracking_window)
+                # Whole seconds, as the finish worked out below and every other flight time (display.services.tracking_window):
+                # the finish rounded up, so the window does not close early
                 contestant.tracker_start_time = tracking_window.whole_seconds(contestant.tracker_start_time + shift)
                 contestant.takeoff_time = tracking_window.whole_seconds(contestant.takeoff_time + shift)
-                contestant.finished_by_time = tracking_window.whole_seconds(contestant.finished_by_time + shift)
+                contestant.finished_by_time = tracking_window.whole_seconds_up(contestant.finished_by_time + shift)
                 contestant.predefined_gate_times = None
             if update_wind:
                 try:
