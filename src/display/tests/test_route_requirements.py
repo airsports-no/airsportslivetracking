@@ -879,7 +879,7 @@ class TestRouteEditorFlags(TestCase):
         for key in (CURVE_NAVIGATION_TIME_ESTIMATION, CONTRACT_NAVIGATION_TIME_CONTROLS):
             self.assertIn("ignores", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
         for key in (KNOWN_CIRCUIT, UNKNOWN_LEGS):
-            self.assertIn("scored as a time gate", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
+            self.assertIn("Timing Check adds timing penalties", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
 
     def test_the_flags_agree_with_the_facts_they_are_derived_from(self):
         for key, definition in TASK_TYPE_REGISTRY.items():

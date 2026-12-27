@@ -144,6 +144,7 @@ from display.utilities.coordinate_utilities import (
 )
 from display.flight_order_and_maps.map_constants import A3
 from display.utilities.cima_scoring_config import CimaScoringConfig
+from display.utilities.calculate_gate_times import PROCEDURE_TURN_DURATION
 from display.utilities.editable_route_utilities import get_quadratic_bezier_points
 from display.utilities.gate_definitions import (
     SECRETPOINT,
@@ -223,6 +224,11 @@ def _blank_tile(fill=(250, 250, 250)):
     return Image.fromarray(np.full((256, 256, 3), fill, dtype=np.uint8))
 
 
+# How far (in seconds) a minute may be from the start or the end of a track and still count as on it: the times of hidden
+# gates and curve points are interpolated, so they are a fraction of a second off.
+MINUTE_MARK_TOLERANCE_SECONDS = 0.01
+
+
 def create_minute_lines(
     start: Tuple[float, float],
     finish: Tuple[float, float],
@@ -293,6 +299,7 @@ def create_minute_lines_track(
     resolution_seconds: int = 60,
     line_width_nm=0.5,
     leg_total_seconds: Optional[float] = None,
+    mark_at_start: bool = False,
 ) -> List[
     Tuple[
         Tuple[Tuple[float, float], Tuple[float, float]],
@@ -313,12 +320,22 @@ def create_minute_lines_track(
     :param route_start_time:
     :param resolution_seconds:
     :param line_width_nm:
+    :param leg_total_seconds: The time the track takes (the time between its gates); from the airspeed if omitted
+    :param mark_at_start: Draw a mark that falls on the start of the track. A visible gate has its own time instead, but
+        a hidden gate or a point of a curved leg has no mark of its own, so the minute sequence goes on through it:
+        a mark that falls on it is drawn there (the track before it never draws a mark at its end).
     :return:
     """
     gate_start_elapsed = (gate_start_time - route_start_time).total_seconds()
-    time_to_next_line = resolution_seconds - gate_start_elapsed % resolution_seconds
-    if time_to_next_line == 0:
-        time_to_next_line += resolution_seconds
+    remainder = gate_start_elapsed % resolution_seconds
+    if mark_at_start and min(remainder, resolution_seconds - remainder) < MINUTE_MARK_TOLERANCE_SECONDS:
+        # An interpolated time is a fraction of a second off: the mark is the one at the start
+        time_to_next_line = -remainder if remainder < MINUTE_MARK_TOLERANCE_SECONDS else resolution_seconds - remainder
+    else:
+        time_to_next_line = resolution_seconds - remainder
+        # A mark at the start or the end of a track is not drawn (it is the gate's own time, or the next track's)
+        if time_to_next_line < MINUTE_MARK_TOLERANCE_SECONDS:
+            time_to_next_line += resolution_seconds
     accumulated_time = 0
     lines = []
     total_track_distance_nm = 0.0
@@ -334,9 +351,11 @@ def create_minute_lines_track(
         else:
             ground_speed = calculate_ground_speed_combined(bearing, air_speed, wind_speed, wind_direction)
             leg_time = 3600 * length / ground_speed  # seconds
-        while time_to_next_line < leg_time + accumulated_time:
+        is_last_segment = index == len(track) - 2
+        end = leg_time + accumulated_time - (MINUTE_MARK_TOLERANCE_SECONDS if is_last_segment else 0)
+        while time_to_next_line < end:
             internal_leg_time = time_to_next_line - accumulated_time
-            fraction = internal_leg_time / leg_time
+            fraction = max(internal_leg_time / leg_time, 0.0)
             line_position = calculate_fractional_distance_point_lat_lon(start, finish, fraction)
             minute_mark = create_perpendicular_line_at_end_lonlat(
                 *reversed(start), *reversed(line_position), line_width_nm * 1852
@@ -355,13 +374,10 @@ def create_minute_lines_track(
                 (tuple(reversed(minute_mark[0])), tuple(reversed(minute_mark[1]))),
                 1852 * number_distance / 2,
             )
-            lines.append(
-                (
-                    minute_mark,
-                    text_position,
-                    gate_start_time + datetime.timedelta(seconds=time_to_next_line),
-                )
-            )
+            # To the second: an interpolated start time is a fraction of a second off the minute
+            timestamp = gate_start_time + datetime.timedelta(seconds=time_to_next_line)
+            timestamp = (timestamp + datetime.timedelta(microseconds=500000)).replace(microsecond=0)
+            lines.append((minute_mark, text_position, timestamp))
             time_to_next_line += resolution_seconds
         accumulated_time += leg_time
     for line in lines:
@@ -1411,11 +1427,16 @@ def minute_mark_gate_times(gate_times: dict, track: List[Waypoint]) -> dict:
             continue
         leg_start = gate_times[track[before].name]
         if track[before].is_procedure_turn:
-            leg_start += datetime.timedelta(minutes=1)
+            leg_start += PROCEDURE_TURN_DURATION
         leg_end = gate_times[track[after].name]
+        # A procedure turn at a point between the two (a legacy route can have one at a hidden gate) is time not spent
+        # flying the leg: the flying is shared by distance, and each turn passed adds its duration
+        turns = [k for k in range(before + 1, after) if track[k].is_procedure_turn]
+        flying = leg_end - leg_start - PROCEDURE_TURN_DURATION * len(turns)
         span = distances[after] - distances[before]
         fraction = (distances[index] - distances[before]) / span if span > 0 else 0.0
-        times[waypoint.name] = leg_start + (leg_end - leg_start) * fraction
+        turns_passed = sum(1 for k in turns if k < index)
+        times[waypoint.name] = leg_start + flying * fraction + PROCEDURE_TURN_DURATION * turns_passed
     return times
 
 
@@ -1475,6 +1496,8 @@ def plot_minute_marks(
         start_offset=waypoint.width if adaptive else line_width_nm,
         end_offset=next_waypoint.width if adaptive else None,
         leg_total_seconds=planned_leg_seconds,
+        # The minute sequence goes on through a hidden gate or curve point: it has no time of its own on the map
+        mark_at_start=waypoint.type in _MINUTE_MARK_UNTIMED_TYPES,
     )
     for mark_line, text_position, timestamp in minute_lines:
         xs, ys = np.array(mark_line).T  # Already comes in the format lon, lat

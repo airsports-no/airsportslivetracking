@@ -62,6 +62,20 @@ class TestMinuteMarkGateTimes(SimpleTestCase):
         # The leg is flown from 60 s (after the turn) to 180 s: the hidden gate halfway is at 120 s
         self.assertAlmostEqual((times["Secret 1"] - T0).total_seconds(), 120, delta=0.5)
 
+    def test_a_procedure_turn_at_a_hidden_gate_is_not_shared_out_as_flying_time(self):
+        # A legacy route: SP, a hidden gate with a procedure turn, a second hidden gate, WP 3, evenly spaced. Each leg
+        # is flown in 60 s and the turn takes 60 s: WP 3 at 240 s.
+        track = [
+            waypoint("SP", STARTINGPOINT, 11.0),
+            waypoint("Secret 1", SECRETPOINT, 11.05, procedure_turn=True),
+            waypoint("Secret 2", SECRETPOINT, 11.1),
+            waypoint("WP 3", TURNPOINT, 11.15),
+        ]
+        times = minute_mark_gate_times({"SP": at(0), "WP 3": at(240)}, track)
+        # The hidden gate is reached at 60 s; the turn puts the next one at 60 + 60 + 60 s, so the legs stay equal
+        self.assertAlmostEqual((times["Secret 1"] - T0).total_seconds(), 60, delta=0.5)
+        self.assertAlmostEqual((times["Secret 2"] - T0).total_seconds(), 180, delta=0.5)
+
     def test_a_hidden_gate_that_is_not_between_two_timed_points_keeps_its_gate_time(self):
         track = self.track[:2]
         times = minute_mark_gate_times({"SP": at(0), "Secret 1": at(60)}, track)
@@ -88,3 +102,34 @@ class TestMinuteLinesFollowTheLegTime(SimpleTestCase):
         mark_line, _, _ = lines[-1]
         mark_centre = ((mark_line[0][1] + mark_line[1][1]) / 2, (mark_line[0][0] + mark_line[1][0]) / 2)
         self.assertAlmostEqual(calculate_distance_lat_lon(start, mark_centre) / length, 227 / 240, delta=0.01)
+
+
+class TestMinuteSequenceThroughAHiddenGate(SimpleTestCase):
+    """A mark that falls on a hidden gate is drawn once: a missing one would give the hidden gate away."""
+
+    def marks(self, hidden_seconds: float, mark_at_hidden: bool) -> list[float]:
+        start, hidden, finish = (60.0, 11.0), (60.0, 11.05), (60.0, 11.1)
+        before = create_minute_lines_track([start, hidden], 80, 0, 0, at(0), T0, leg_total_seconds=hidden_seconds)
+        after = create_minute_lines_track(
+            [hidden, finish],
+            80,
+            0,
+            0,
+            at(hidden_seconds),
+            T0,
+            leg_total_seconds=240 - hidden_seconds,
+            mark_at_start=mark_at_hidden,
+        )
+        return [(timestamp - T0).total_seconds() for _, _, timestamp in before + after]
+
+    def test_a_mark_on_a_hidden_gate_is_drawn_once(self):
+        # SP at 0 s, the hidden gate interpolated at 120 s, FP at 240 s
+        self.assertEqual(self.marks(120, True), [60, 120, 180])
+
+    def test_also_when_the_interpolated_time_is_a_fraction_of_a_second_off(self):
+        self.assertEqual(self.marks(119.9999, True), [60, 120, 180])
+        self.assertEqual(self.marks(120.0001, True), [60, 120, 180])
+
+    def test_a_visible_gate_has_no_mark_of_its_own(self):
+        # A visible gate shows its time instead
+        self.assertEqual(self.marks(120, False), [60, 180])
