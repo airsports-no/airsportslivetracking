@@ -231,9 +231,13 @@ class TestTheTextFollowsTheScorecard(ExplanationTestCase):
         self.assertIn("A bonus of 300 points", text)
         self.assertIn("maximum task duration of 90 minutes", text)
         self.assertIn("worth 200 points", text)
+        self.assertIn("The targets are the route's catalogue turn points, each worth its own value", text)
+        self.assertIn("flown in the pilot's declared sequence", text)
         free_order = "\n".join(self.explain(LIMITED_FUEL_TURNPOINT_HUNT)["raw_points"])
         self.assertNotIn("bonus", free_order)
         self.assertIn("fuel endurance costs 100 points", free_order)
+        self.assertIn("may be flown in any order and direction", free_order)
+        self.assertNotIn("declared sequence", free_order)
 
     def test_the_circle_penalty_and_the_landing_penalty_are_the_scorecards(self):
         circle = self.explain(CIRCLE, circle_altitude_penalty_percent=30, circle_altitude_band_ft=150)
@@ -361,6 +365,32 @@ class TestRouteNumbers(MessageTestCase):
         task.route.waypoints = [gate("SP", STARTINGPOINT), gate("FP", FINISHPOINT)]
         general = explain_navigation_task(task)
         self.assertIn("The hidden gates share 1000 points equally", general["raw_points"][0])
+
+    def test_the_targets_of_a_hunt_are_named_with_their_values(self):
+        # Each target is said for what it is, a catalogue turn point with its own value, not "every target collected in
+        # the declared sequence" for all of them alike.
+        from display.models import EditableRoute
+        from display.services.scoring_explanation import explain_navigation_task
+
+        cima = Scorecard.get_originals().get(shortcut_name="CIMA Precision")
+        task = self.make_task(TURNPOINT_HUNT, original_scorecard=cima)
+
+        def target(name, value):
+            properties = {"name": name, "featureType": "catalogue_turnpoint"}
+            if value is not None:
+                properties["scoreValue"] = value
+            return {"type": "Feature", "properties": properties, "geometry": {"type": "Point", "coordinates": [11, 60]}}
+
+        task.editable_route = EditableRoute.objects.create(
+            name="Hunt",
+            route={"type": "FeatureCollection", "features": [target("A", 100), target("B", 250), target("C", None)]},
+        )
+        explanation = explain_navigation_task(task)
+        self.assertTrue(explanation["route_used"])
+        self.assertIn(
+            "each worth its own value when it is crossed: A 100 points, B 250 points and C (no value set, earns nothing).",
+            explanation["raw_points"][0],
+        )
 
     def test_a_legacy_task_is_named_by_its_family_default(self):
         from display.services.scoring_explanation import explain_navigation_task
