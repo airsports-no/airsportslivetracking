@@ -851,7 +851,21 @@ def _route_less_points_table(contestant: "Contestant", waypoints: List[Waypoint]
         return 3, "", []
     rows.insert(0, "[*Point*], [*Kind*], [*Time*]")
     rows.insert(1, "table.hline()")
-    return 3, ",\n    ".join(rows), []
+    return 3, ",\n    ".join(rows), _circle_notes(navigation_task, waypoints)
+
+
+def _circle_notes(navigation_task, waypoints: List[Waypoint]) -> List[str]:
+    """How the 2.A7 circle is flown, with the radius limits of the scorecard; nothing for another task type."""
+    if not any(waypoint.type == CIRCLE_CENTER for waypoint in waypoints):
+        return []
+    config = CimaScoringConfig.from_scorecard(navigation_task.scorecard)
+    return [
+        "Fly in a straight line over SP and CM and bank left. The first 180 degrees are not scored; the scored circle "
+        "starts when you cross the entry line through CM and X and ends when you cross it again after 360 degrees. "
+        "Then leave towards WP.",
+        f"Keep the scored circle between {config.circle_radius_min_m:g} m and {config.circle_radius_max_m:g} m from CM "
+        "(the rings on the map).",
+    ]
 
 
 def generate_flight_orders(contestant: "Contestant") -> bytes:

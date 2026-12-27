@@ -127,6 +127,8 @@ class RouteLessFlightOrderTests(TestCase):
         self.assertNotIn("Start Point:", source)
         self.assertIn('"Circle centre (CM)"', source)
         self.assertIn('"Circle start (SP)"', source)
+        self.assertIn("Fly in a straight line over SP and CM and bank left.", source)
+        self.assertIn("between 200 m and 750 m from CM", source)
 
     def test_duration_with_take_off_and_landing_gates(self, *_):
         start = (60.0, 11.0)
