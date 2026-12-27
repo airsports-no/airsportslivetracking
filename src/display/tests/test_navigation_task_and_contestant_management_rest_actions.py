@@ -347,6 +347,38 @@ class TestNavigationTaskAndContestantManagementRestActions(APITestCase):
 
         self.assertEqual(response.status_code, 403)
 
+    def test_update_details_changes_display_secrets(self, *args):
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(display_secrets=True)
+
+        response = self.client.post(self._url("update-details"), {"display_secrets": False}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(response.json()["display_secrets"])
+        self.navigation_task.refresh_from_db()
+        self.assertFalse(self.navigation_task.display_secrets)
+
+    def test_update_details_display_secrets_refused_without_change_contest(self, *args):
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(display_secrets=False)
+        viewer = get_user_model().objects.create(email="task-mgmt-secrets-viewer@example.com")
+        assign_perm("view_contest", viewer, self.contest)
+        self.client.force_login(user=viewer)
+
+        response = self.client.post(self._url("update-details"), {"display_secrets": True}, format="json")
+
+        self.assertEqual(response.status_code, 403)
+        self.navigation_task.refresh_from_db()
+        self.assertFalse(self.navigation_task.display_secrets)
+
+    def test_update_details_display_secrets_refused_when_logged_out(self, *args):
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(display_secrets=False)
+        self.client.logout()
+
+        response = self.client.post(self._url("update-details"), {"display_secrets": True}, format="json")
+
+        self.assertIn(response.status_code, (401, 403))
+        self.navigation_task.refresh_from_db()
+        self.assertFalse(self.navigation_task.display_secrets)
+
     def test_destroy_navigation_task_succeeds_for_delete_contest_manager(self, *args):
         # Unlike ContestantViewSet.destroy, NavigationTaskViewSet doesn't need a permission fix -
         # the classic NavigationTaskDeleteView already required delete_contest, matching the base

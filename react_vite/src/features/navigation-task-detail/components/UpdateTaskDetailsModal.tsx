@@ -4,6 +4,7 @@ import { NavigationTaskDetail } from '../types';
 import { CURVE_NAVIGATION_SUBTYPE, joinTmax, splitTmax } from '../utils';
 import SimulatorPolicyChoice from '../../../components/common/SimulatorPolicyChoice';
 import { SimulatorPolicy } from '../../../utils/simulatorPolicy';
+import HelpIcon from '../../../components/common/HelpIcon';
 
 interface UpdateTaskDetailsModalProps {
   contestId: number;
@@ -25,6 +26,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     const [finishTime, setFinishTime] = useState(toLocalInputValue(task.finish_time));
     const [windSpeed, setWindSpeed] = useState(String(task.wind_speed));
     const [windDirection, setWindDirection] = useState(String(task.wind_direction));
+    const [displaySecrets, setDisplaySecrets] = useState(task.display_secrets);
     const [allowSelfManagement, setAllowSelfManagement] = useState(task.allow_self_management);
     const [allowObservationRegistration, setAllowObservationRegistration] = useState(task.allow_observation_registration);
     const [simulatorPolicy, setSimulatorPolicy] = useState<SimulatorPolicy>(task.simulator_policy ?? 'not_allowed');
@@ -44,6 +46,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
       setFinishTime(toLocalInputValue(task.finish_time));
       setWindSpeed(String(task.wind_speed));
       setWindDirection(String(task.wind_direction));
+      setDisplaySecrets(task.display_secrets);
       setAllowSelfManagement(task.allow_self_management);
       setAllowObservationRegistration(task.allow_observation_registration);
       setSimulatorPolicy(task.simulator_policy ?? 'not_allowed');
@@ -67,6 +70,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
           finish_time: new Date(finishTime).toISOString(),
           wind_speed: Number(windSpeed),
           wind_direction: Number(windDirection),
+          display_secrets: displaySecrets,
           allow_self_management: allowSelfManagement,
           allow_observation_registration: allowObservationRegistration,
           simulator_policy: simulatorPolicy,
@@ -175,6 +179,18 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 </div>
               </fieldset>
             )}
+            <label className="label cursor-pointer justify-start gap-2">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm"
+                checked={displaySecrets}
+                onChange={(e) => setDisplaySecrets(e.target.checked)}
+              />
+              <span className="label-text inline-flex items-center">
+                Display secrets
+                <HelpIcon text="Show secret gates (and their annotations) on the tracking map. Untick to show only the gates that are not secret." />
+              </span>
+            </label>
             <label className="label cursor-pointer justify-start gap-2">
               <input
                 type="checkbox"

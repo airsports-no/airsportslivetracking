@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import React, { act, createRef } from 'react';
+import { createRoot, Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import UpdateTaskDetailsModal from './UpdateTaskDetailsModal';
+import { NavigationTaskDetail } from '../types';
+
+const api = vi.hoisted(() => ({
+  updateNavigationTaskDetails: vi.fn(),
+}));
+vi.mock('../api', () => api);
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+const task = (overrides: Partial<NavigationTaskDetail> = {}) =>
+  ({
+    pk: 7,
+    name: 'Pinecone precision',
+    start_time: '2026-12-27T06:00:00Z',
+    finish_time: '2026-12-27T18:00:00Z',
+    wind_speed: 0,
+    wind_direction: 0,
+    display_secrets: true,
+    allow_self_management: false,
+    allow_observation_registration: false,
+    simulator_policy: 'not_allowed',
+    show_live_score_in_app: true,
+    notify_managers_on_start: false,
+    notify_managers_on_finish: false,
+    task_subtype: null,
+    task_config: null,
+    ...overrides,
+  }) as unknown as NavigationTaskDetail;
+
+describe('UpdateTaskDetailsModal', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const onUpdated = vi.fn();
+
+  beforeEach(() => {
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    };
+    api.updateNavigationTaskDetails.mockReset().mockResolvedValue({});
+    onUpdated.mockReset();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const render = (detail: NavigationTaskDetail) => {
+    const ref = createRef<HTMLDialogElement>();
+    act(() => {
+      root.render(<UpdateTaskDetailsModal ref={ref} contestId={3} navigationTaskId={7} task={detail} onUpdated={onUpdated} />);
+    });
+  };
+
+  const displaySecretsCheckbox = () => {
+    const label = Array.from(container.querySelectorAll('label')).find((l) => l.textContent?.includes('Display secrets'));
+    return label?.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+  };
+
+  const save = async () => {
+    const form = container.querySelector('form.flex') as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+  };
+
+  it('shows the task’s display secrets setting', () => {
+    render(task({ display_secrets: false }));
+
+    expect(displaySecretsCheckbox()).not.toBeNull();
+    expect(displaySecretsCheckbox()!.checked).toBe(false);
+  });
+
+  it('sends the changed display secrets setting to the API', async () => {
+    render(task({ display_secrets: true }));
+
+    act(() => {
+      displaySecretsCheckbox()!.click();
+    });
+    await save();
+
+    expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
+    expect(api.updateNavigationTaskDetails.mock.calls[0][0]).toBe(3);
+    expect(api.updateNavigationTaskDetails.mock.calls[0][1]).toBe(7);
+    expect(api.updateNavigationTaskDetails.mock.calls[0][2]).toMatchObject({ display_secrets: false });
+    expect(onUpdated).toHaveBeenCalled();
+  });
+});
