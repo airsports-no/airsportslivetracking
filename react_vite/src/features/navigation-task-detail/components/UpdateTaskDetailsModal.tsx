@@ -26,11 +26,12 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     const [finishTime, setFinishTime] = useState(toLocalInputValue(task.finish_time));
     const [windSpeed, setWindSpeed] = useState(String(task.wind_speed));
     const [windDirection, setWindDirection] = useState(String(task.wind_direction));
+    const [calculationDelay, setCalculationDelay] = useState(String(task.calculation_delay_minutes ?? 0));
     const [displaySecrets, setDisplaySecrets] = useState(task.display_secrets);
     const [allowSelfManagement, setAllowSelfManagement] = useState(task.allow_self_management);
     const [allowObservationRegistration, setAllowObservationRegistration] = useState(task.allow_observation_registration);
     const [simulatorPolicy, setSimulatorPolicy] = useState<SimulatorPolicy>(task.simulator_policy ?? 'not_allowed');
-  const [showLiveScoreInApp, setShowLiveScoreInApp] = useState(task.show_live_score_in_app);
+    const [showLiveScoreInApp, setShowLiveScoreInApp] = useState(task.show_live_score_in_app);
     const [notifyOnStart, setNotifyOnStart] = useState(task.notify_managers_on_start ?? false);
     const [notifyOnFinish, setNotifyOnFinish] = useState(task.notify_managers_on_finish ?? false);
     const [tmaxMinutes, setTmaxMinutes] = useState(splitTmax(task.task_config?.curve_navigation_tmax_seconds).minutes);
@@ -46,6 +47,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
       setFinishTime(toLocalInputValue(task.finish_time));
       setWindSpeed(String(task.wind_speed));
       setWindDirection(String(task.wind_direction));
+      setCalculationDelay(String(task.calculation_delay_minutes ?? 0));
       setDisplaySecrets(task.display_secrets);
       setAllowSelfManagement(task.allow_self_management);
       setAllowObservationRegistration(task.allow_observation_registration);
@@ -63,9 +65,14 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     }, [resetForm]);
 
     const hasTmax = task.task_subtype === CURVE_NAVIGATION_SUBTYPE;
+    const calculationDelayChanged = Number(calculationDelay) !== (task.calculation_delay_minutes ?? 0);
 
     const handleSubmit = async (event: React.FormEvent) => {
       event.preventDefault();
+      if (calculationDelay.trim() === '' || !(Number(calculationDelay) >= 0)) {
+        setError('The calculation delay must be 0 or more minutes.');
+        return;
+      }
       setBusy(true);
       setError(null);
       try {
@@ -77,6 +84,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
           wind_direction: Number(windDirection),
           // Only when changed here: another manager may have changed it since the task was loaded
           ...(displaySecrets !== task.display_secrets ? { display_secrets: displaySecrets } : {}),
+          ...(calculationDelayChanged ? { calculation_delay_minutes: Number(calculationDelay) } : {}),
           allow_self_management: allowSelfManagement,
           allow_observation_registration: allowObservationRegistration,
           simulator_policy: simulatorPolicy,
@@ -154,6 +162,26 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 />
               </label>
             </div>
+            <label className="form-control">
+              <span className="label-text text-xs inline-flex items-center">
+                Calculation delay (minutes)
+                <HelpIcon text="Delays positions and scores on the public tracking map by this many minutes. Use 0 for no delay." />
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                className="input input-bordered input-sm w-full"
+                value={calculationDelay}
+                onChange={(e) => setCalculationDelay(e.target.value)}
+              />
+              {calculationDelayChanged && (
+                <span className="text-xs opacity-70 mt-1">
+                  The delay never changes a score, only when it is shown. The new delay applies to flights whose scoring
+                  starts after you save; a flight that is already being scored keeps the delay it started with.
+                </span>
+              )}
+            </label>
             {hasTmax && (
               <fieldset className="border border-base-300 rounded-lg p-3">
                 <legend className="text-xs px-1">Longest time from SP to FP (Tmax)</legend>
@@ -185,7 +213,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 </div>
               </fieldset>
             )}
-            <label className="label cursor-pointer justify-start gap-2">
+            <label className="label cursor-pointer justify-start gap-2 whitespace-normal">
               <input
                 type="checkbox"
                 className="checkbox checkbox-sm"
@@ -197,7 +225,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 <HelpIcon text="Show secret gates (and their annotations) on the tracking map. Untick to show only the gates that are not secret." />
               </span>
             </label>
-            <label className="label cursor-pointer justify-start gap-2">
+            <label className="label cursor-pointer justify-start gap-2 whitespace-normal">
               <input
                 type="checkbox"
                 className="checkbox checkbox-sm"
@@ -206,7 +234,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
               />
               <span className="label-text">Allow self-management</span>
             </label>
-            <label className="label cursor-pointer justify-start gap-2">
+            <label className="label cursor-pointer justify-start gap-2 whitespace-normal">
               <input
                 type="checkbox"
                 className="checkbox checkbox-sm"
@@ -221,14 +249,14 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
               onChange={setSimulatorPolicy}
               suggestSelfManagement={!allowSelfManagement}
             />
-            <label className="label cursor-pointer justify-start gap-2">
+            <label className="label cursor-pointer justify-start gap-2 whitespace-normal">
               <input
                 type="checkbox"
                 className="checkbox checkbox-sm"
                 checked={showLiveScoreInApp}
                 onChange={(e) => setShowLiveScoreInApp(e.target.checked)}
               />
-              <span className="label-text">Show live feedback to pilots in the app (running score, training mode)</span>
+              <span className="label-text whitespace-normal">Show live feedback to pilots in the app (running score, training mode)</span>
             </label>
             <fieldset className="border border-base-300 rounded-lg p-3">
               <legend className="text-xs px-1">E-mail the contest managers</legend>
@@ -236,11 +264,11 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 For tasks flown by each contestant on their own, for example in a cup: everybody who can manage the contest gets an
                 e-mail, except when they are flying themselves.
               </p>
-              <label className="label cursor-pointer justify-start gap-2">
+              <label className="label cursor-pointer justify-start gap-2 whitespace-normal">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={notifyOnStart} onChange={(e) => setNotifyOnStart(e.target.checked)} />
                 <span className="label-text">When a contestant starts the task</span>
               </label>
-              <label className="label cursor-pointer justify-start gap-2">
+              <label className="label cursor-pointer justify-start gap-2 whitespace-normal">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={notifyOnFinish} onChange={(e) => setNotifyOnFinish(e.target.checked)} />
                 <span className="label-text">When a contestant has finished, with their score</span>
               </label>

@@ -25,6 +25,7 @@ const task = (overrides: Partial<NavigationTaskDetail> = {}) =>
     allow_observation_registration: false,
     simulator_policy: 'not_allowed',
     show_live_score_in_app: true,
+    calculation_delay_minutes: 0,
     notify_managers_on_start: false,
     notify_managers_on_finish: false,
     task_subtype: null,
@@ -128,5 +129,57 @@ describe('UpdateTaskDetailsModal', () => {
 
     expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
     expect(api.updateNavigationTaskDetails.mock.calls[0][2]).not.toHaveProperty('display_secrets');
+  });
+  const calculationDelayInput = () => {
+    const label = Array.from(container.querySelectorAll('label')).find((l) => l.textContent?.includes('Calculation delay (minutes)'));
+    return label?.querySelector('input[type="number"]') as HTMLInputElement | null;
+  };
+
+  const typeInto = (input: HTMLInputElement, value: string) => {
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setValue.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  it('shows the task’s calculation delay and sends a changed one, with a note on running flights', async () => {
+    render(task({ calculation_delay_minutes: 5 }));
+
+    expect(calculationDelayInput()!.value).toBe('5');
+    expect(container.textContent).not.toContain('keeps the delay it started with');
+    typeInto(calculationDelayInput()!, '20');
+    expect(container.textContent).toContain('keeps the delay it started with');
+    await save();
+
+    expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
+    expect(api.updateNavigationTaskDetails.mock.calls[0][2]).toMatchObject({ calculation_delay_minutes: 20 });
+  });
+
+  it('leaves the calculation delay out of the request when it was not changed', async () => {
+    render(task({ calculation_delay_minutes: 5 }));
+
+    await save();
+
+    expect(api.updateNavigationTaskDetails.mock.calls[0][2]).not.toHaveProperty('calculation_delay_minutes');
+  });
+
+  it('refuses a negative or empty calculation delay', async () => {
+    render(task());
+
+    typeInto(calculationDelayInput()!, '-1');
+    await save();
+    typeInto(calculationDelayInput()!, '');
+    await save();
+
+    expect(api.updateNavigationTaskDetails).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('The calculation delay must be 0 or more minutes.');
+  });
+
+  it('lets the long live feedback label wrap instead of running off the edge', () => {
+    render(task());
+
+    const label = Array.from(container.querySelectorAll('label')).find((l) => l.textContent?.includes('Show live feedback'));
+    expect(label!.className).toContain('whitespace-normal');
   });
 });
