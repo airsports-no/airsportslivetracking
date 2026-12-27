@@ -1350,6 +1350,7 @@ export default function CompetitionMapPage() {
                 rankOf={startedCount}
                 neighbours={neighbours}
                 live={false}
+                at={currentTime}
                 slim
               />
             )}

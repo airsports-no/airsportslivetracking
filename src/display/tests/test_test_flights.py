@@ -331,6 +331,7 @@ class PokerTest(Scoring, TransactionTestCase):
             # Within the flight (in 2020), not when it was scored
             self.assertTrue(first <= entry.time <= last, f"{entry.gate} dealt at {entry.time}, flight {first}-{last}")
             self.assertEqual(entry.trackannotation_set.get().time, entry.time)
+            self.assertEqual(PlayingCard.objects.get(contestant=contestant, waypoint_name=entry.gate).time, entry.time)
         # Dealt in the order the gates were flown, not all at once when the scoring finished
         self.assertEqual(list(entries.values_list("gate", flat=True)), ["SP", "TP1", "TP2", "FP"])
 

@@ -151,6 +151,8 @@ def serialize_playing_card(pc: "PlayingCard") -> dict:
         "card_value": pc.rank,
         "card_suit": pc.suit,
         "card_string": pc.card,
+        # When it was dealt (None for old cards): the map's replay shows the hand as it was at the replay's time
+        "time": pc.time,
     }
 
 

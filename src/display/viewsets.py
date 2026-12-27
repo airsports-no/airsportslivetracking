@@ -3873,6 +3873,7 @@ def generate_score_data(contestant_pk, display_secrets: Optional[bool] = None):
                 "suit": pc.suit,
                 "rank": pc.rank,
                 "contestant": pc.contestant_id,
+                "time": pc.time.isoformat() if pc.time else None,
             }
         )
 

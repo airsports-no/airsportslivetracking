@@ -275,6 +275,12 @@ class TestPokerCalculator(TransactionTestCase):
             annotation = TrackAnnotation.objects.get(contestant=self.contestant, score_log_entry=entry)
             self.assertAlmostEqual((entry.time - expected).total_seconds(), 0, delta=0.1)
             self.assertEqual(annotation.time, entry.time)
+            # The card itself carries the time too, for the replay's hand (sent with it to the map)
+            card = PlayingCard.objects.get(contestant=self.contestant)
+            self.assertEqual(card.time, entry.time)
+            from websocket_channels import serialize_playing_card
+
+            self.assertEqual(serialize_playing_card(card)["time"], entry.time)
             dated[live_processing] = entry.time
         self.assertEqual(dated[True], dated[False])
 

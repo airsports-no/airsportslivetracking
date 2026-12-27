@@ -22,6 +22,12 @@ class PlayingCard(models.Model):
     card = models.CharField(max_length=2, choices=PLAYING_CARDS)
     waypoint_name = models.CharField(max_length=50, blank=True, null=True)
     waypoint_index = models.IntegerField(default=0)
+    time = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the card was dealt: the time the gate was crossed, or when the card was dealt by hand. The map's "
+        "replay shows the hand as it was at the replay's time. Empty for cards dealt before this was recorded.",
+    )
 
     class Meta:
         # Backs add_contestant_card's application-level get_or_create with a real DB
@@ -216,7 +222,7 @@ class PlayingCard(models.Model):
             poker_card, created = cls.objects.get_or_create(
                 contestant=contestant,
                 waypoint_name=waypoint,
-                defaults={"card": card, "waypoint_index": waypoint_index},
+                defaults={"card": card, "waypoint_index": waypoint_index, "time": time},
             )
             if not created:
                 return poker_card
