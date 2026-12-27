@@ -115,6 +115,7 @@ from display.services.route_compatibility import assert_route_compatible_with_ta
 from display.services.scoring_explanation import explain_navigation_task, offered_qmax_policies
 from display.services.task_compiler import TaskCompiler
 from display.services.task_scoring import (
+    relative_term_values,
     score_measures,
     scoring_parameters,
     scores_depend_on_other_pilots,
@@ -3088,6 +3089,7 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
     qmax_absolute_reference = serializers.SerializerMethodField()
     score_scale = serializers.SerializerMethodField()
     score_measures = serializers.SerializerMethodField()
+    relative_term_values = serializers.SerializerMethodField()
     scoring_explanation = serializers.SerializerMethodField()
     # False where a hidden gate's time never scores (2.A1), so the live map shows no required time at hidden gates
     hidden_gates_timed = serializers.SerializerMethodField()
@@ -3107,6 +3109,14 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
     def get_score_measures(self, obj) -> dict:
         """The score types whose log entries are a measure (V, S) and not points of Q, and how to show them."""
         return score_measures(stored_task_type(obj))
+
+    def get_relative_term_values(self, obj) -> dict:
+        """
+        What each measure is worth to the best contestant of the task (2.A3: 1000 for V = Vmax, 2.A4: Vs for S = Smax),
+        so that a replay turns the measures of its log into points of Q as the server does (task_scoring
+        _apply_relative_terms: value x measure / best measure).
+        """
+        return relative_term_values(obj.scorecard, stored_task_type(obj))
 
     def get_score_scale(self, obj) -> Optional[float]:
         """What the task score is out of (the task value, but 250 for the circle, whose score ignores it); null if unknown."""

@@ -25,6 +25,11 @@ export interface TaskScoring {
      * entry is the value of the measure ("S = 62.4 kt").
      */
     score_measures?: Record<string, ScoreMeasure> | null;
+    /**
+     * What each measure (by score type) is worth to the best contestant of the task: points of Q are value x measure /
+     * best measure (display/services/task_scoring.py _apply_relative_terms). Absent from older payloads.
+     */
+    relative_term_values?: Record<string, number> | null;
     /** The full plain-language explanation of how the task is scored (the navigation task's payload). */
     scoring_explanation?: ScoringExplanation | null;
     /** The short "why is this provisional" text, where only that is sent (the contest results). */
@@ -346,25 +351,41 @@ export interface ReplayContestant {
     started: boolean;
     start: number | null;
     theoretical: number | null;
-    entries: { time: string; points: number; score_kind?: string | null }[];
+    entries: { time: string; points: number; score_kind?: string | null; score_type?: string | null }[];
 }
 
 /**
  * The task scores of every contestant at a moment of a replay, from the raw points in their logs up to then (the score
- * log holds raw quality points for a quality task, so adding them up would show Q, not the task score).
+ * log holds raw quality points for a quality task, so adding them up would show Q, not the task score). The entries of a
+ * measure (2.A3's V, 2.A4's S) are not points: as on the server, each is worth value x measure / best measure of the
+ * contestants who flew, and nothing where the value is not known.
  */
 export function replayTaskScores(scoring: TaskScoring, contestants: readonly ReplayContestant[], at: Date): Record<number, number> {
+    const measures = scoring.score_measures ?? {};
+    const values = scoring.relative_term_values ?? {};
     const rows = contestants.map(c => {
         let q = c.start ?? 0;
         let percentage = 0;
+        const measured: Record<string, number> = {};
         for (const entry of c.entries) {
             if (new Date(entry.time) > at) continue;
-            if (entry.score_kind === 'percentage_penalty') percentage += entry.points;
+            if (entry.score_type && measures[entry.score_type]) {
+                measured[entry.score_type] = (measured[entry.score_type] ?? 0) + entry.points;
+            } else if (entry.score_kind === 'percentage_penalty') percentage += entry.points;
             else q += entry.points;
         }
-        return { c, q, percentage };
+        return { c, q, percentage, measured };
     });
-    const best = Math.max(0, ...rows.filter(r => r.c.started).map(r => r.q));
+    const started = rows.filter(r => r.c.started);
+    for (const [scoreType, value] of Object.entries(values)) {
+        const best = Math.max(0, ...started.map(r => r.measured[scoreType] ?? 0));
+        if (!(value > 0) || best <= 0) continue;
+        for (const row of rows) {
+            const measure = row.measured[scoreType];
+            if (measure !== undefined) row.q += (value * measure) / best;
+        }
+    }
+    const best = Math.max(0, ...started.map(r => r.q));
     const scores: Record<number, number> = {};
     for (const { c, q, percentage } of rows) {
         scores[c.id] = c.started ? taskScoreFrom(scoring, q, percentage, best, c.theoretical) : 0;

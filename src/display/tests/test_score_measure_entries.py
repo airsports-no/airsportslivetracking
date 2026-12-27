@@ -76,3 +76,17 @@ class TestTaskPayload(MessageTestCase):
             # The field alone: the whole serialiser needs a request with a user
             measures = NavigationTaskNestedTeamRouteSerialiser().get_score_measures(task)
             self.assertEqual(expected, set(measures), subtype)
+
+    def test_the_task_serialiser_sends_what_each_measure_is_worth(self):
+        # The live map's replay turns the measures into points of Q with these, as task_scoring does
+        serialiser = NavigationTaskNestedTeamRouteSerialiser()
+        self.assertEqual(
+            {CONTRACT_POINTS_SCORE_TYPE: 1000.0},
+            serialiser.get_relative_term_values(self.make_task(CONTRACT_NAVIGATION_TIME_CONTROLS)),
+        )
+        circuit = self.make_task(KNOWN_CIRCUIT)
+        self.assertEqual({}, serialiser.get_relative_term_values(circuit))  # Vs 0 by default: the term is worth nothing
+        circuit.scorecard.config["speed_term_value"] = 50
+        circuit.scorecard.save()
+        self.assertEqual({SPEED_TERM_SCORE_TYPE: 50.0}, serialiser.get_relative_term_values(circuit))
+        self.assertEqual({}, serialiser.get_relative_term_values(self.make_task(PRECISION_NAVIGATION)))
