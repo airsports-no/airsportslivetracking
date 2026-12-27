@@ -25,7 +25,7 @@ Recipes (--recipe): wide (the first pilot is perfect and every other one flies -
 clean (no errors, or a second or two), typical (timing errors of 3 to 9 seconds at three or four gates),
 mixed (the default: from four flights a missed gate, from eight a wide turn, one in five clean, the rest typical),
 paths (the first pilot is perfect, every later pilot flies the path of --paths: lateral offsets at gates, for a flight through, beside or
-round a zone; no other error).
+round a zone, seconds late at a gate ('WP 2:14s'), or a curved leg cut by its chord ('WP 3:cut'); no other error).
 --spacing-seconds MIN[-MAX] sets the seconds between take-offs (default 3, 4 or 5 minutes; at least 5: closer and the aircraft lie on
 top of each other on the map). The errors depend on the task type: late or early at gates, a missed gate or a declared point not
 flown (gate-timed, contract and hunts), a circle's radius or centre, a short flight or a landing outside the area (duration), gates
@@ -97,7 +97,9 @@ class Command(BaseCommand):
             help="With --recipe paths: what each pilot after the first flies, as lateral offsets at gates: pilots separated by ';', the "
             "offsets of one pilot by ',', each '<gate>:<metres>' with the metres to the right of the gate (negative: to the left), "
             "e.g. 'WP 2:700,WP 3:700;WP 2:-700,WP 3:-700;WP 4:800'. The first pilot is perfect, the others have no other error. "
-            "For flights that pass through a zone, beside it, or round it.",
+            "For flights that pass through a zone, beside it, or round it. An item can also be '<gate>:<seconds>s' (that many "
+            "seconds late at the gate, negative: early) or '<gate>:cut' (the curved leg that ends at the gate flown straight, "
+            "leaving out the curve and its hidden gates), e.g. 'WP 2:14s;WP 3:cut'.",
         )
         parser.add_argument(
             "--skip-procedure-turns",

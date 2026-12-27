@@ -319,6 +319,9 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   `.claude/skills/make-video/references/site-recipes.md` have the paths and the zones that fit. Only gate-timed task types. A gate may be any
   named point of the route, timed or not (since 2026-12-27): an ANR corridor's turning points have no time, and `scripts/route-anr.ts` flies
   `"WP 2:-420;WP 3:-700"` to leave its corridor for 20 s and for two minutes.
+  Two more kinds of item (since 2026-12-27): `<gate>:<seconds>s` makes the pilot that many seconds late at the gate (negative: early),
+  and `<gate>:cut` flies the curved leg that ends at the gate as a straight line from the waypoint where it begins, leaving out the
+  curve and the hidden gates on it. `scripts/task2.a1.ts` flies `"WP 2:14s;WP 3:cut"`: one pilot 14 s late, one who cuts the curve.
 - **Procedure turns.** Every pilot of a gate-timed task flies the procedure turns its route asks for (a turn of 90 degrees or more at a
   turning point, in a task whose scorecard uses procedure turns, such as FAI Precision 2020): on past the gate, the long way round, and
   back across it onto the next leg. Until 2026-12-27 they flew straight on and every pilot got the missed procedure turn's 200 points.

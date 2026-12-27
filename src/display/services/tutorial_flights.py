@@ -117,31 +117,96 @@ RECIPE_WIDE = "wide"
 # The first pilot flies perfectly and every other pilot flies a path of their own: a list of lateral offsets at gates of the route
 # (`paths`, "WP 2:700,WP 3:700;WP 4:-800": one path for each pilot after the first, the paths in turn when there are more pilots), and
 # no other error. For a flight that passes beside a zone, through it, or round it (a zone drawn on a leg or at the inside of a turn).
+# An item of a path can also be "<gate>:<seconds>s" (that many seconds late at the gate, negative: early) or "<gate>:cut" (the curved
+# leg that ends at the gate flown as a straight line, which leaves out the curve and the hidden gates on it: 2.A1).
 RECIPE_PATHS = "paths"
+PATH_CUT = "cut"
 RECIPES = (RECIPE_CLEAN, RECIPE_TYPICAL, RECIPE_MIXED, RECIPE_WIDE, RECIPE_PATHS)
 DEFAULT_WIDE_METRES = 700.0
 
 
-def parse_paths(text: Optional[str]) -> list[list[tuple[str, float]]]:
-    """The paths of --paths: pilots separated by ';', the offsets of one pilot by ',', each offset "<gate>:<metres>" (metres to the
-    right of the gate centre, negative: to the left). Raises FlightsError for what it cannot read."""
+@dataclass(frozen=True)
+class PathSeconds:
+    """An item "<gate>:<seconds>s" of --paths: that many seconds late at the gate (negative: early)."""
+
+    seconds: float
+
+
+def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
+    """The paths of --paths: pilots separated by ';', the items of one pilot by ',', each item "<gate>:<metres>" (metres to the
+    right of the gate centre, negative: to the left), "<gate>:<seconds>s" (late at the gate, negative: early, as a PathSeconds) or
+    "<gate>:cut" (the curved leg to the gate flown straight, as PATH_CUT). Raises FlightsError for what it cannot read."""
     paths = []
     for pilot in (text or "").split(";"):
         offsets = []
         for item in pilot.split(","):
             if not item.strip():
                 continue
-            gate, separator, metres = item.rpartition(":")
-            try:
-                value = float(metres)
-            except ValueError:
-                value = None
-            if not separator or not gate.strip() or value is None or value != value or abs(value) == float("inf"):
-                raise FlightsError(f"--paths: {item.strip()!r} is not <gate>:<metres> (for example 'WP 3:-700').")
+            gate, separator, raw = item.rpartition(":")
+            raw = raw.strip()
+            value: object = None
+            if raw.lower() == PATH_CUT:
+                value = PATH_CUT
+            else:
+                seconds = raw.lower().endswith("s")
+                try:
+                    number = float(raw[:-1] if seconds else raw)
+                except ValueError:
+                    number = None
+                if number is not None and number == number and abs(number) != float("inf"):
+                    value = PathSeconds(number) if seconds else number
+            if not separator or not gate.strip() or value is None:
+                raise FlightsError(
+                    f"--paths: {item.strip()!r} is not <gate>:<metres>, <gate>:<seconds>s or <gate>:cut "
+                    "(for example 'WP 3:-700', 'WP 3:15s' or 'WP 3:cut')."
+                )
             offsets.append((gate.strip(), value))
         if offsets:
             paths.append(offsets)
     return paths
+
+
+@dataclass
+class CutCurve(Deviation):
+    """Fly straight from `start` to `gate`: the curve points and the hidden gates between are left out, so the curved leg from
+    `start` to `gate` is cut by its chord (the times of the gates stay; the chord is flown at the speed that keeps them)."""
+
+    gate: str
+    start: str
+    phase = 20
+
+    def apply(self, plan):
+        first, end = plan.index_of(self.start), plan.index_of(self.gate)
+        between = plan.knots[first + 1 : end]
+        if not between:
+            raise SyntheticFlightError(
+                f"--paths: the leg from {self.start!r} to {self.gate!r} is not curved, so there is nothing to cut."
+            )
+        plan.knots[first + 1 : end] = [knot for knot in between if knot.overfly_of == self.start]
+        plan.validate()
+
+    def __repr__(self) -> str:
+        return f"{self.gate}: the curved leg from {self.start} flown straight"
+
+
+def _gate_before_curve(task: NavigationTask, gate: str) -> str:
+    """The route waypoint where the leg that ends at [gate] begins: the waypoint before it that is neither a hidden gate nor a
+    point of a curve. Raises SyntheticFlightError when the leg to [gate] has no curve."""
+    waypoints = [waypoint for waypoint in task.route.waypoints if waypoint.type != "dummy"]
+    names = [waypoint.name for waypoint in waypoints]
+    if gate not in names:
+        raise SyntheticFlightError(f"--paths: the route has no gate {gate!r}.")
+    curved = False
+    for waypoint in reversed(waypoints[: names.index(gate)]):
+        if getattr(waypoint, "on_curved_segment", False):
+            curved = True
+            continue
+        if waypoint.type == "secret":
+            continue
+        if not curved:
+            raise SyntheticFlightError(f"--paths: the leg to {gate!r} is not curved, so there is nothing to cut.")
+        return waypoint.name
+    raise SyntheticFlightError(f"--paths: no waypoint before {gate!r} to fly straight from.")
 
 
 def parse_places(text: Optional[str], option: str = "--skip-procedure-turns") -> frozenset[int]:
@@ -520,7 +585,7 @@ def make_flight(
     recipe_roles: dict[int, str],
     wide_gate: Optional[str] = None,
     wide_metres: float = DEFAULT_WIDE_METRES,
-    paths: Optional[list[list[tuple[str, float]]]] = None,
+    paths: Optional[list[list[tuple[str, object]]]] = None,
     skip_procedure_turns: frozenset[int] = frozenset(),
     skip_gates: Optional[dict[int, list[str]]] = None,
     reverse_gates: frozenset[int] = frozenset(),
@@ -565,12 +630,17 @@ def make_flight(
             rank = sorted(n for n, role in recipe_roles.items() if role == ROLE_WIDE_TURN).index(number)
             # Any gate of the route, timed or not: an ANR corridor's turning points have no time, and are where a path leaves it
             every_gate = gate_names(contestant.navigation_task, GATE_TIMED)["gates"]
-            for gate, metres in paths[rank % len(paths)]:
+            for gate, value in paths[rank % len(paths)]:
                 if gate not in every_gate:
                     raise SyntheticFlightError(
                         f"--paths: the route has no gate {gate!r} (it has {', '.join(every_gate)})."
                     )
-                deviations.append(LateralOffset(gate, metres))
+                if value == PATH_CUT:
+                    deviations.append(CutCurve(gate, _gate_before_curve(contestant.navigation_task, gate)))
+                elif isinstance(value, PathSeconds):
+                    deviations.append(TimeOffset(gate, value.seconds))
+                else:
+                    deviations.append(LateralOffset(gate, value))
             # No fallback: a path that cannot be flown must not become a perfect flight unseen
             flight = synthetic_flight_for(contestant, seed=seed + number, deviations=deviations + turns)
             plan.deviations = list(deviations + turns)
@@ -698,7 +768,7 @@ def fly_existing_contestant(
     now: Optional[datetime.datetime] = None,
     wide_gate: Optional[str] = None,
     wide_metres: float = DEFAULT_WIDE_METRES,
-    paths: Optional[list[list[tuple[str, float]]]] = None,
+    paths: Optional[list[list[tuple[str, object]]]] = None,
 ) -> FlightsResult:
     """A generated, scored flight for the contestant [contestant_id] of [task] at the contestant's own times (see the module text).
     Replaces the contestant's track and score. Raises FlightsError, before anything is changed, when the contestant is not in the
@@ -751,7 +821,7 @@ def add_flights(
     contestant_id: Optional[int] = None,
     wide_gate: Optional[str] = None,
     wide_metres: float = DEFAULT_WIDE_METRES,
-    paths: Optional[list[list[tuple[str, float]]]] = None,
+    paths: Optional[list[list[tuple[str, object]]]] = None,
     skip_procedure_turns: frozenset[int] = frozenset(),
     skip_gates: Optional[dict[int, list[str]]] = None,
     reverse_gates: frozenset[int] = frozenset(),

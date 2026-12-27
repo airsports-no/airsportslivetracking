@@ -29,7 +29,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 
 | # | Script | Title | Status |
 |---|---|---|---|
-| C1 | `task2.a1` | Task 2.A1 Curve navigation with time estimation | planned |
+| C1 | `task2.a1` | Task 2.A1 Curve navigation with time estimation | draft (awaiting review) (2026-12-27; a pilot who cuts the curve made with the new `--paths "WP 3:cut"`; three website findings, see site-recipes) |
 | C2 | `task2.a2` | Task 2.A2 Precision navigation | planned |
 | C3 | `task2.a3` | Task 2.A3 Contract navigation with time controls | done (to update: free turn points on the live map) |
 | C4 | `task2.a4` | Task 2.A4 Navigation over a known circuit | planned |
