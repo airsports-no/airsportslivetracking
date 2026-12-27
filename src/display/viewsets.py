@@ -294,7 +294,6 @@ from display.tasks import (
     import_gpx_track,
     person_picture_background_cache_key,
     recalculate_contestant_keeping_stored_positions,
-    recalculate_existing_positions,
     remove_person_picture_background_task,
 )
 from display.utilities.calculator_running_utilities import is_calculator_running, is_dispatch_pending
@@ -310,12 +309,7 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import (
-    has_uploaded_track,
-    move_staged_recalculation_input,
-    summarise_gpx_points,
-    validate_gpx_file,
-)
+from playback_tools.playback import has_uploaded_track, summarise_gpx_points, tracker_track, validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
 
@@ -4802,9 +4796,10 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
     @action(detail=True, methods=["post"])
     def recalculate_track(self, request, pk=None, **kwargs):
         """
-        Scores the flight again (playback_tools.playback.recalculate_live_contestant, on Celery): from the track loaded
-        again from Traccar, or from the stored positions when the track was uploaded or the tracker has none for the
-        flight. Nothing is deleted here: the stored positions are replaced only once the new ones have been fetched.
+        Scores the flight again (playback_tools.playback.recalculate_live_contestant, on Celery) from its uploaded track
+        or, without one, from its track loaded again from the tracker. Refused, with nothing changed, when that source has
+        no positions for the flight; nothing is deleted here either way (the calculator replaces the stored positions
+        when it starts with the new ones).
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         if is_calculator_running(contestant.pk):
@@ -4812,16 +4807,46 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 {"detail": "Calculator is running, terminate it or wait until it is terminated."},
                 status=status.HTTP_409_CONFLICT,
             )
+        refusal = self._refusal_without_positions(contestant)
+        if refusal is not None:
+            return refusal
         recalculate_contestant_keeping_stored_positions.apply_async((contestant.pk,))
+        return Response({"detail": self._queued_message(contestant)})
+
+    @staticmethod
+    def _queued_message(contestant) -> str:
+        source = "its uploaded track" if has_uploaded_track(contestant) else "its track loaded again from the tracker"
+        return f"Recalculation queued: the flight is scored again from {source} when a worker takes it."
+
+    @staticmethod
+    def _refusal_without_positions(contestant, tracker_start_time=None, finished_by_time=None) -> Optional[Response]:
+        """
+        A recalculation replays the uploaded track or, without one, the tracker's positions in the flight's window (or
+        the window given). None when there are positions to replay, otherwise the refusal (nothing has been changed).
+        """
         if has_uploaded_track(contestant):
+            if contestant.contestantuploadedtrack.track:
+                return None
             return Response(
-                {"detail": "The track of this flight was uploaded: it is recalculated from the uploaded track."}
+                {"detail": "The uploaded track of this flight has no positions. Nothing was changed."},
+                status=status.HTTP_409_CONFLICT,
             )
+        try:
+            positions = tracker_track(contestant, tracker_start_time, finished_by_time)
+        except Exception:
+            logger.exception(f"{contestant}: Could not load the track from the tracker")
+            return Response(
+                {"detail": "The track could not be loaded from the tracker. Nothing was changed; try again later."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if positions:
+            return None
         return Response(
             {
-                "detail": "Started loading the track from the tracker. If the tracker has no positions for this flight, "
-                "it is recalculated from its stored positions."
-            }
+                "detail": "The tracker has no positions for this flight in its tracking window, and it has no uploaded "
+                "track. Nothing was changed."
+            },
+            status=status.HTTP_409_CONFLICT,
         )
 
     def _assert_contestant_in_url_scope(self, contestant) -> None:
@@ -5025,9 +5050,11 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         Replaces the contestant with a new one sharing the same team/positions/uploaded track,
         but a new starting-point time (and therefore new takeoff/tracker-start/finished-by
         times derived from it) - the contestant_number unique-per-task constraint means this
-        can't be done as a simple in-place update. All current scores are discarded and
-        recalculation is triggered against the moved positions. Returns the new contestant
-        (its pk differs from the one this action was called on).
+        can't be done as a simple in-place update. All current scores are discarded and the
+        new contestant is recalculated like "Recalculate live track": from the uploaded track,
+        or from the tracker's positions in the new window. Refused with nothing changed when
+        that source has no positions. Returns the new contestant (its pk differs from the one
+        this action was called on).
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         serialiser = self.get_serializer(data=request.data)
@@ -5050,7 +5077,12 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             # gate times
             finished_by_time = tracking_window.whole_seconds_up(starting_point_time + contestant.flight_duration)
 
-        contestant_pk = contestant.pk  # cleared when it is deleted below
+        # Replayed from the uploaded track or the tracker's positions in the new window: refused, before anything is
+        # changed, when there are none
+        refusal = self._refusal_without_positions(contestant, tracker_start_time, finished_by_time)
+        if refusal is not None:
+            return refusal
+
         with transaction.atomic():
             original_number = contestant.contestant_number
             # Use a temporary contestant number to avoid unique constraint violation
@@ -5096,9 +5128,9 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             new_contestant.save(update_fields=["contestant_number"])
 
             transaction.on_commit(lambda: ws.transmit_contestant(new_contestant))
-            # An input staged by an interrupted recalculation of the flight is its complete track (playback_tools.playback)
-            transaction.on_commit(lambda: move_staged_recalculation_input(contestant_pk, new_contestant.pk))
-            transaction.on_commit(lambda: recalculate_existing_positions.delay(new_contestant.pk))
+            transaction.on_commit(
+                lambda: recalculate_contestant_keeping_stored_positions.apply_async((new_contestant.pk,))
+            )
 
         response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(new_contestant, context={"request": request})
         return Response(response_serialiser.data, status=status.HTTP_201_CREATED)
