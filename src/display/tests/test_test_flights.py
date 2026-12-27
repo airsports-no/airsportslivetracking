@@ -313,6 +313,28 @@ class PokerTest(Scoring, TransactionTestCase):
         self.assertEqual(sorted(cards["perfect"].values_list("waypoint_name", flat=True)), ["FP", "SP", "TP1", "TP2"])
         self.assertEqual(sorted(cards["errors"].values_list("waypoint_name", flat=True)), ["FP", "SP", "TP2"])
 
+    def test_the_cards_of_a_flight_scored_afterwards_are_dated_at_the_gates(self):
+        """
+        An uploaded track is scored after the flight: its cards must still be dated when the gates were crossed (the
+        same as live), so the map's replay deals them during the flight, one by one.
+        """
+        task = build_poker()
+        created = self.make(task, perfect=True, with_errors=False)
+        contestant = Contestant.objects.get(pk=created["flights"][0]["contestant_id"])
+        entries = ScoreLogEntry.objects.filter(contestant=contestant, message__startswith="Received card").order_by(
+            "time"
+        )
+        self.assertEqual(sorted(entries.values_list("gate", flat=True)), ["FP", "SP", "TP1", "TP2"])
+        track = contestant.get_track().order_by("time")
+        first, last = track.first().time, track.last().time
+        for entry in entries:
+            # Within the flight (in 2020), not when it was scored
+            self.assertTrue(first <= entry.time <= last, f"{entry.gate} dealt at {entry.time}, flight {first}-{last}")
+            self.assertEqual(entry.trackannotation_set.get().time, entry.time)
+            self.assertEqual(PlayingCard.objects.get(contestant=contestant, waypoint_name=entry.gate).time, entry.time)
+        # Dealt in the order the gates were flown, not all at once when the scoring finished
+        self.assertEqual(list(entries.values_list("gate", flat=True)), ["SP", "TP1", "TP2", "FP"])
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The errors that can be chosen

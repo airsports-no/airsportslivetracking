@@ -32,6 +32,7 @@ from display.serialisers import CONTESTANT_FIELDS, ContestantSerialiser
 from display.services.hidden_route_data import (
     organiser_view_requested,
     public_catalogue_targets,
+    public_playing_cards,
     public_compiled_payload,
     public_track_fields,
     public_waypoints,
@@ -53,6 +54,16 @@ def task(display_secrets=False):
 
 
 class PublicProjectionTest(SimpleTestCase):
+    def test_a_hidden_gates_card_loses_its_gate_and_time_in_either_shape(self):
+        cards = [
+            {"waypoint": "SC 1/1", "suit": "h", "rank": "K", "time": "2026-08-01T09:40:00+00:00"},
+            {"gate": "SP", "card": "As", "time": "2026-08-01T09:30:00+00:00"},
+        ]
+        public = public_playing_cards(cards, {"SC 1/1"})
+        self.assertEqual(public[0], {"waypoint": None, "suit": "h", "rank": "K", "time": None})
+        self.assertEqual(public[1], cards[1])
+        self.assertIs(public_playing_cards(cards, set()), cards)
+
     def test_a_visible_waypoint_next_to_a_hidden_one_gets_the_leg_to_its_visible_neighbour(self):
         waypoints = [
             {
@@ -475,10 +486,10 @@ class HiddenRouteDataEndpointsTest(TestCase):
             self.assertNotIn(name, text)
         self.assertNoSecrets(self.get(url, self.stranger, organiser_view="true").content.decode())
 
-    def test_the_score_data_url_carries_format_4(self):
+    def test_the_score_data_url_carries_the_current_format(self):
         from display.viewsets import score_data_version
 
-        self.assertTrue(score_data_version(self.contestant).endswith("-f6s0"))
+        self.assertTrue(score_data_version(self.contestant).endswith("-f7s0"))
 
     def test_the_gate_times_page_is_complete_only_for_the_organisers(self):
         url = f"{self.contestant_url}gate_times/"
@@ -505,6 +516,41 @@ class HiddenRouteDataEndpointsTest(TestCase):
         message = serialize_contestant(Contestant.objects.get(pk=self.contestant.pk))
         self.assertTrue(set(SECRETS) <= set(message["gate_times"]))
         self.assertNotIn("tracker_device_id", message)
+
+    def test_a_poker_card_at_a_hidden_gate_keeps_its_value_but_not_its_gate_or_time(self):
+        dealt = "2026-08-01T09:40:00+00:00"
+        cards = [
+            {"id": 1, "gate": "SP", "card": "As", "time": dealt},
+            {"id": 2, "gate": SECRETS[0], "card": "Kh", "time": dealt},
+        ]
+        block = websocket_channels.generate_contestant_data_block(self.contestant, playing_cards=cards)
+        self.assertEqual([card["card"] for card in block["playing_cards"]], ["As", "Kh"])
+        self.assertEqual(block["playing_cards"][0], cards[0])
+        self.assertEqual(block["playing_cards"][1], {"id": 2, "gate": None, "card": "Kh", "time": None})
+        self.assertNoSecrets(json.dumps(block))
+        # Once the task shows its secrets, everybody gets the full cards
+        self.show_secrets()
+        block = websocket_channels.generate_contestant_data_block(
+            Contestant.objects.get(pk=self.contestant.pk), playing_cards=cards
+        )
+        self.assertEqual(block["playing_cards"], cards)
+
+    def test_the_score_data_hand_has_no_hidden_gate_but_the_organisers_window_has(self):
+        from display.models import PlayingCard
+
+        dealt = START + datetime.timedelta(minutes=40)
+        PlayingCard.objects.create(contestant=self.contestant, card="Kh", waypoint_name=SECRETS[0], time=dealt)
+        PlayingCard.objects.create(contestant=self.contestant, card="As", waypoint_name="SP", time=dealt)
+        data = self.get(f"{self.contestant_url}score_data/").json()
+        self.assertNoSecrets(json.dumps(data["playing_cards"]))
+        by_card = {card["rank"] + card["suit"]: card for card in data["playing_cards"]}
+        self.assertEqual(set(by_card), {"Kh", "As"})
+        self.assertIsNone(by_card["Kh"]["waypoint"])
+        self.assertIsNone(by_card["Kh"]["time"])
+        self.assertEqual(by_card["As"]["waypoint"], "SP")
+        self.assertIsNotNone(by_card["As"]["time"])
+        cards = self.get(f"{self.contestant_url}playing_cards/", self.manager).json()["cards"]
+        self.assertIn(SECRETS[0], [card["waypoint_name"] for card in cards])
 
     def test_the_websocket_track_state_does_not_name_the_last_gate(self):
         block = websocket_channels.generate_contestant_data_block(

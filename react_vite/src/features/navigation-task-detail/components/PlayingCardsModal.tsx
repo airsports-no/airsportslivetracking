@@ -1,6 +1,7 @@
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { assignPlayingCard, fetchPlayingCards, PlayingCardsResponse, removePlayingCard } from '../api';
 import { ContestantRow } from '../types';
+import { firstGateWithoutCard, handValueText } from '../playingCards';
 
 export interface PlayingCardsModalHandle {
   open: () => void;
@@ -54,9 +55,8 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
       try {
         const response = await fetchPlayingCards(contestId, navigationTaskId, contestant.pk);
         setData(response);
-        const latestWaypointIndex = response.cards.reduce((max, c) => Math.max(max, c.waypoint_index), -1);
-        const nextIndex = Math.min(latestWaypointIndex + 1, Math.max(waypointNames.length - 1, 0));
-        setWaypointIndex(String(nextIndex));
+        // A gate deals one card: start at the first gate without one (the gates can be flown in any order)
+        setWaypointIndex(String(Math.max(firstGateWithoutCard(waypointNames, response.cards), 0)));
       } catch (err: any) {
         setError(err.message || 'Failed to load playing cards');
       } finally {
@@ -72,12 +72,18 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
       },
     }));
 
+    const dealtGates = new Set((data?.cards ?? []).map((c) => c.waypoint_name));
+    const selectedGateHasCard = dealtGates.has(waypointNames[Number(waypointIndex)]);
+    const allGatesDealt = waypointNames.length > 0 && waypointNames.every((name) => dealtGates.has(name));
+
     const handleRemove = async (cardPk: number) => {
       if (busyCardPk !== null || !window.confirm('Remove this card?')) return;
       setBusyCardPk(cardPk);
       setActionError(null);
       try {
         await removePlayingCard(contestId, navigationTaskId, contestant.pk, cardPk);
+        // Gone on the server: gone here too, so a reload that fails cannot leave its gate marked as dealt
+        setData((current) => current && { ...current, cards: current.cards.filter((c) => c.id !== cardPk) });
         await load();
         onChanged();
       } catch (err: any) {
@@ -125,9 +131,7 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
 
           {data && !loading && (
             <div className="py-2">
-              <p className="text-sm text-gray-500 mb-3">
-                Current hand: {data.current_hand}, relative score {data.current_relative_score}%
-              </p>
+              <p className="text-sm text-gray-500 mb-3">{handValueText(data.current_hand, data.current_relative_score)}</p>
               <div className="overflow-x-auto">
                 <table className="table table-sm w-full">
                   <thead>
@@ -177,8 +181,8 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
                       onChange={(e) => setWaypointIndex(e.target.value)}
                     >
                       {waypointNames.map((name, index) => (
-                        <option key={name} value={index}>
-                          {name}
+                        <option key={name} value={index} disabled={dealtGates.has(name)}>
+                          {dealtGates.has(name) ? `${name} (has a card)` : name}
                         </option>
                       ))}
                     </select>
@@ -194,9 +198,16 @@ const PlayingCardsModal = forwardRef<PlayingCardsModalHandle, PlayingCardsModalP
                       ))}
                     </select>
                   </div>
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={assigning}>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={assigning || selectedGateHasCard}>
                     {assigning ? 'Assigning...' : 'Assign'}
                   </button>
+                  {selectedGateHasCard && (
+                    <p role="status" className="w-full alert alert-warning text-sm py-2">
+                      {allGatesDealt
+                        ? 'Every gate has a card. A gate deals one card: remove a card to deal another there.'
+                        : `${waypointNames[Number(waypointIndex)]} already has a card. Choose another gate, or remove its card first.`}
+                    </p>
+                  )}
                 </form>
               )}
             </div>

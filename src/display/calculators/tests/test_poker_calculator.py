@@ -244,3 +244,87 @@ class TestPokerCalculator(TransactionTestCase):
         self.calculator.on_poker_gate_passed(events[0])
         self.calculator.on_poker_gate_passed(events[0])
         self.assertEqual(PlayingCard.objects.filter(contestant=self.contestant).count(), 1)
+
+    def test_the_card_is_dated_at_the_crossing_live_and_in_recalculation(self, *args):
+        """
+        The card's score log entry and map annotation carry the time the gate was crossed, not the time the calculator
+        ran: a flight scored afterwards (uploaded track, recalculation) must be dated like the same flight scored live,
+        or the map's replay deals nothing during the flight.
+        """
+        from display.models import ScoreLogEntry, TrackAnnotation
+
+        expected = self.contestant.takeoff_time + datetime.timedelta(seconds=3)
+        dated = {}
+        for live_processing in (True, False):
+            PlayingCard.objects.filter(contestant=self.contestant).delete()
+            ScoreLogEntry.objects.filter(contestant=self.contestant).delete()
+            TrackAnnotation.objects.filter(contestant=self.contestant).delete()
+            self.calculator = PokerCalculator(
+                contestant=self.contestant,
+                scorecard=self.scorecard,
+                route=self.route,
+                score_processing_queue=Queue(),
+                live_processing=live_processing,
+                projector=self.projector,
+            )
+            self._narrow_gate()
+            events = self._fly([self._position(-300, 3, 0), self._position(-100, 3, 2), self._position(100, 3, 4)])
+            self.assertEqual(len(events), 1)
+            self.calculator.on_poker_gate_passed(events[0])
+            entry = ScoreLogEntry.objects.get(contestant=self.contestant, gate="WP1")
+            annotation = TrackAnnotation.objects.get(contestant=self.contestant, score_log_entry=entry)
+            self.assertAlmostEqual((entry.time - expected).total_seconds(), 0, delta=0.1)
+            self.assertEqual(annotation.time, entry.time)
+            # The card itself carries the time too, for the replay's hand (sent with it to the map)
+            card = PlayingCard.objects.get(contestant=self.contestant)
+            self.assertEqual(card.time, entry.time)
+            from websocket_channels import serialize_playing_card
+
+            self.assertEqual(serialize_playing_card(card)["time"], entry.time)
+            dated[live_processing] = entry.time
+        self.assertEqual(dated[True], dated[False])
+
+    def test_a_card_dealt_by_hand_without_a_time_is_dated_now(self, *args):
+        from display.models import ScoreLogEntry
+
+        before = datetime.datetime.now(datetime.timezone.utc)
+        PlayingCard.add_contestant_card(self.contestant, "As", "WP1", 0)
+        entry = ScoreLogEntry.objects.get(contestant=self.contestant, gate="WP1")
+        self.assertGreaterEqual(entry.time, before)
+
+    def test_gates_crossed_by_one_segment_are_dealt_in_crossing_order(self, *args):
+        """
+        A segment that crosses two gates against the route's order: the events, and so the cards and their score
+        changes, come in the order the gates were crossed, the same live and in recalculation.
+        """
+        import copy
+
+        from display.models import ScoreLogEntry
+
+        for live_processing in (True, False):
+            PlayingCard.objects.filter(contestant=self.contestant).delete()
+            ScoreLogEntry.objects.filter(contestant=self.contestant).delete()
+            self.calculator = PokerCalculator(
+                contestant=self.contestant,
+                scorecard=self.scorecard,
+                route=self.route,
+                score_processing_queue=Queue(),
+                live_processing=live_processing,
+                projector=self.projector,
+            )
+            first = self.calculator.gates[0]
+            first.gate_radius = 25
+            # WP2, after WP1 in the route, lies 200 m east of WP1: a segment flown westwards crosses WP2 first.
+            second = copy.copy(first)
+            second.name = "WP2"
+            second.center_x = first.center_x + 200
+            self.calculator.gates.append(second)
+            self.calculator.waypoint_names.append("WP2")
+            events = self._fly([self._position(300, 0, 0), self._position(-100, 0, 4)])
+            self.assertEqual([event.gate.name for event in events], ["WP2", "WP1"])
+            self.assertLess(events[0].passing_time, events[1].passing_time)
+            for event in events:
+                self.calculator.on_poker_gate_passed(event)
+            entries = list(ScoreLogEntry.objects.filter(contestant=self.contestant).order_by("pk"))
+            self.assertEqual([entry.gate for entry in entries], ["WP2", "WP1"])
+            self.assertLess(entries[0].time, entries[1].time)

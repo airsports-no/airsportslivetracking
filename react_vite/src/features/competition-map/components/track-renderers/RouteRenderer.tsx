@@ -5,6 +5,7 @@ import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogue
 import './WaypointLabel.css';
 import { textLabel } from './textLabel';
 import { waypointLabelText } from './waypointLabel';
+import { gateTimesForLabels } from '../../utils/pokerRun';
 
 function renderWaypointLabels(
     map: L.Map,
@@ -12,6 +13,7 @@ function renderWaypointLabels(
     contestants: Record<number, Contestant>,
     selectedContestantId: number | null,
     hiddenGatesTimed: boolean = true,
+    taskType: string[] | string | null = null,
 ): L.Layer[] {
     const layers: L.Layer[] = [];
     const emptyIcon = L.divIcon({
@@ -22,7 +24,8 @@ function renderWaypointLabels(
     });
 
     waypoints.forEach((waypoint: Waypoint) => {
-        const gateTimes = selectedContestantId !== null ? contestants[selectedContestantId]?.gate_times : null;
+        // A poker run's gates have no times (they can be flown in any order): no times in its labels
+        const gateTimes = gateTimesForLabels(taskType, selectedContestantId !== null ? contestants[selectedContestantId]?.gate_times : null);
         const label = waypointLabelText(waypoint, gateTimes, hiddenGatesTimed);
 
         const anyWaypoint = waypoint as any;
@@ -617,7 +620,7 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
         const showUnknownLegOverlays = canSeeSecrets;
         return (w.gate_check || w.time_check) && ((canSeeSecrets && (showUnknownLegOverlays || !isUnknownLeg)) || (w.type !== 'secret' && !isUnknownLeg)) && w.type !== "dummy";
     });
-    layers = layers.concat(renderWaypointLabels(map, waypointsToLabel, contestants, selectedContestantId, hiddenGatesTimed));
+    layers = layers.concat(renderWaypointLabels(map, waypointsToLabel, contestants, selectedContestantId, hiddenGatesTimed, taskType));
 
     layersRef.current = layers;
 

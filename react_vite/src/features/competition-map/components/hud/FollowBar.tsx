@@ -2,6 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Contestant, DangerData, GateArrowData, Member, NavigationTask } from '../../types';
 import GateScoreArrowV2 from '../gateScoreArrow/GateScoreArrowV2';
 import PlayingCards from '../playing-cards/PlayingCards';
+import { cardsDealtBy } from '../../utils/dealtCards';
 import ProvisionalBadge from '../../../../components/common/ProvisionalBadge';
 import { DNF_LABEL, DNF_TITLE, formatTaskScore, isQualityTask, provisionalHelp, scoreHeading } from '../../../../utils/taskScore';
 
@@ -26,6 +27,8 @@ interface Props {
     /** The score worked out step by step, for a quality task. */
     arithmetic?: string | null;
     neighbours?: { above: { name: string; points: number } | null; below: { name: string; points: number } | null };
+    /** A replay's time: the poker hand shows only the cards dealt by then. Live (undefined): the whole hand. */
+    at?: Date;
 }
 
 /** Room for the pilot and the navigator side by side: a tablet or wider, not a phone on its side. */
@@ -140,7 +143,7 @@ function Neighbours({ neighbours, className }: { neighbours: NonNullable<Props['
  * max-height:500px classes) it keeps to one row, without photos, so the map keeps most of the height. On a big screen
  * (100rem, 1600 px, and wider: the event display) everything is larger and the arrow takes the rest of the width.
  */
-export default function FollowBar({ contestant, navigationTask, score, rank, rankOf, gateArrowData, dangerData, live, slim = false, neighbours, showSecrets = true, provisional = false, arithmetic = null }: Props) {
+export default function FollowBar({ contestant, navigationTask, score, rank, rankOf, gateArrowData, dangerData, live, slim = false, neighbours, showSecrets = true, provisional = false, arithmetic = null, at }: Props) {
     // Hooks first: the same ones on every render, whether or not there is a crew to show.
     const wide = useSyncExternalStore(subscribeToWide, isWide, () => true);
     const crew = contestant.team?.crew;
@@ -152,13 +155,15 @@ export default function FollowBar({ contestant, navigationTask, score, rank, ran
     // A poker run's hand lies on the map just above the team presentation, with no background, so the bar keeps its
     // height: an arc where every card shows its corner. Smaller on a phone, and in a replay's slim row.
     const handSize = (wide ? 110 : 84) - (slim ? 14 : 0);
+    // In a replay, the hand as it was at the replay's time: it builds up as the cards are dealt.
+    const hand = cardsDealtBy(contestant.playing_cards, at);
 
     return (
         <section className={`hud relative border-t hud-divider px-3 sm:px-4 ${slim ? 'py-1.5' : 'py-2 sm:py-3 min-[100rem]:py-4'} min-[100rem]:px-6 z-[1100]`} aria-label={`Following ${crew.member1.first_name} ${crew.member1.last_name}`}>
-            {isPoker && contestant.playing_cards && contestant.playing_cards.length > 0 && (
+            {isPoker && hand.length > 0 && (
                 <div // Clear of the map's scale bar at the bottom left.
                 className="absolute left-[5.5rem] bottom-full mb-2 pointer-events-none" aria-label="Poker hand">
-                    <PlayingCards playingCards={contestant.playing_cards} cardSize={handSize} layout="arc" />
+                    <PlayingCards playingCards={hand} cardSize={handSize} layout="arc" />
                 </div>
             )}
             <div className={`flex ${slim ? 'flex-nowrap' : 'flex-wrap lg:flex-nowrap'} [@media(max-height:500px)]:flex-nowrap items-center gap-x-5 min-[100rem]:gap-x-10 gap-y-2`}>

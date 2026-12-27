@@ -194,7 +194,7 @@ export interface Contestant {
   gate_results?: GateResult[];
   default_map_url?: string;
   tracker_id_display?: TrackerDisplay[];
-  playing_cards?: { card?: string; rank?: string; suit?: string; id?: number; waypoint?: string; card_string?: string; card_value?: string; card_suit?: string }[];
+  playing_cards?: PlayingCardData[];
   navigation_task: NavigationTask;
   takeoff_time: string;
   tracker_start_time: string;
@@ -388,7 +388,20 @@ export interface ContestantScoreData {
   gate_scores: { id: number; gate: string; points: number; contestant: number }[];
   gate_results?: GateResult[];
   contestant_track: ContestantTrackSummary;
-  playing_cards?: { card?: string; rank?: string; suit?: string; id?: number; waypoint?: string; card_string?: string; card_value?: string; card_suit?: string }[];
+  playing_cards?: PlayingCardData[];
+}
+
+/** A card of a poker run's hand. `time` is when it was dealt (the gate crossing); null for cards dealt before that was recorded. */
+export interface PlayingCardData {
+  card?: string;
+  rank?: string;
+  suit?: string;
+  id?: number;
+  waypoint?: string;
+  card_string?: string;
+  card_value?: string;
+  card_suit?: string;
+  time?: string | null;
 }
 
 export interface GateArrowData {

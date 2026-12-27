@@ -22,6 +22,12 @@ class PlayingCard(models.Model):
     card = models.CharField(max_length=2, choices=PLAYING_CARDS)
     waypoint_name = models.CharField(max_length=50, blank=True, null=True)
     waypoint_index = models.IntegerField(default=0)
+    time = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the card was dealt: the time the gate was crossed, or when the card was dealt by hand. The map's "
+        "replay shows the hand as it was at the replay's time. Empty for cards dealt before this was recorded.",
+    )
 
     class Meta:
         # Backs add_contestant_card's application-level get_or_create with a real DB
@@ -166,10 +172,22 @@ class PlayingCard(models.Model):
             ws.transmit_playing_cards(contestant)
 
     @classmethod
-    def add_contestant_card(cls, contestant: "Contestant", card: str, waypoint: str, waypoint_index: int, pos: ContestantReceivedPosition|None=None):
+    def add_contestant_card(
+        cls,
+        contestant: "Contestant",
+        card: str,
+        waypoint: str,
+        waypoint_index: int,
+        pos: ContestantReceivedPosition | None = None,
+        time: datetime.datetime | None = None,
+    ):
         """
         Adds a specific card to the contestant, updates the score, and pushes this to the front end. Requires the
         waypoint index to identify at which waypoint the card was dealt.
+
+        `time` is when the card was dealt: the calculator passes the time the gate was crossed, so that a flight scored
+        afterwards (uploaded track, recalculation) has the same dated entries as one scored live, and the map replay
+        deals the cards as the aircraft passes the gates. Without it (a card dealt by hand) the card is dated now.
 
         Idempotent per (contestant, waypoint): a poker gate awards at most one card, ever. This
         is what makes a live-calculator restart mid-flight safe - idempotent-restart replays the
@@ -189,6 +207,8 @@ class PlayingCard(models.Model):
         from display.models import ContestantTrack, ScoreLogEntry, ANOMALY, TrackAnnotation
         from django.db import transaction
 
+        if time is None:
+            time = datetime.datetime.now(datetime.timezone.utc)
         previous_hand_score, _ = cls.get_relative_score(contestant)
 
         with transaction.atomic():
@@ -202,7 +222,7 @@ class PlayingCard(models.Model):
             poker_card, created = cls.objects.get_or_create(
                 contestant=contestant,
                 waypoint_name=waypoint,
-                defaults={"card": card, "waypoint_index": waypoint_index},
+                defaults={"card": card, "waypoint_index": waypoint_index, "time": time},
             )
             if not created:
                 return poker_card
@@ -210,7 +230,7 @@ class PlayingCard(models.Model):
             message = "Received card {}, current hand is {}".format(poker_card.get_card_display(), hand_description)
             entry = ScoreLogEntry.create_and_push(
                 contestant=contestant,
-                time=datetime.datetime.now(datetime.timezone.utc),
+                time=time,
                 gate=waypoint,
                 message=message,
                 points=-previous_hand_score + new_hand_score,
@@ -231,7 +251,7 @@ class PlayingCard(models.Model):
                 longitude=longitude,
                 message=entry.string,
                 type=ANOMALY,
-                time=datetime.datetime.now(datetime.timezone.utc),
+                time=time,
                 score_log_entry=entry,
             )
             contestant.contestanttrack.update_score(

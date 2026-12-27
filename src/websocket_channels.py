@@ -151,6 +151,8 @@ def serialize_playing_card(pc: "PlayingCard") -> dict:
         "card_value": pc.rank,
         "card_suit": pc.suit,
         "card_string": pc.card,
+        # When it was dealt (None for old cards): the map's replay shows the hand as it was at the replay's time
+        "time": pc.time,
     }
 
 
@@ -334,6 +336,11 @@ def generate_contestant_data_block(
         for key in ("gate_times", "gate_distance_and_estimate"):
             if isinstance(data.get(key), dict):
                 data[key] = {gate: value for gate, value in data[key].items() if gate not in hidden}
+        if "playing_cards" in data:
+            from display.services.hidden_route_data import public_playing_cards
+
+            # The cards stay (the hand is public), without the gate and the time of those dealt at hidden gates
+            data["playing_cards"] = public_playing_cards(data["playing_cards"], hidden)
     return data
 
 

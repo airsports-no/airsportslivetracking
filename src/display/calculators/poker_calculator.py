@@ -159,6 +159,9 @@ class PokerCalculator(Calculator):
             if distance <= gate.gate_radius:
                 self.passed_gates.add(gate.name)
                 events.append(PokerGatePassedEvent(gate, position, passing_time))
+        # One segment can cross several gates, in any order: the cards are dealt in the order the gates were crossed
+        # (the order the replay shows them), so each card's score change is the one the hand had at that moment.
+        events.sort(key=lambda event: event.passing_time)
         return events
 
     @staticmethod
@@ -191,5 +194,7 @@ class PokerCalculator(Calculator):
             PlayingCard.get_random_unique_card(self.contestant),
             event.gate.name,
             waypoint_index,
-            pos=event.position
+            pos=event.position,
+            # The crossing time, never "now": the same in live scoring and in recalculation
+            time=event.passing_time,
         )
