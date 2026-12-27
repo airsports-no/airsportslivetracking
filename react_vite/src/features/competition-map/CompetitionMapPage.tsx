@@ -8,7 +8,7 @@ import { usePlayback } from './hooks/usePlayback';
 import { useMapLayers } from './hooks/useMapLayers';
 import { usePhotoLayers, TargetPhoto } from './hooks/usePhotoLayers';
 import { useMapAppearance, MapAppearance } from './hooks/useMapAppearance';
-import { clampToSpan, flightSpan } from './utils/replaySpan';
+import { clampToSpan, clockAfterSelectionChange, flightSpan, ReplaySpan, unionSpan } from './utils/replaySpan';
 import { useFollowCamera } from './hooks/useFollowCamera';
 import { useCrossingNotices } from './hooks/useCrossingNotices';
 import { useDisplayRotation } from './hooks/useDisplayRotation';
@@ -320,8 +320,7 @@ export default function CompetitionMapPage() {
     const own = flightSpan(positionsByContestant[selectedContestantId]);
     const other = compareId !== null ? flightSpan(positionsByContestant[compareId]) : null;
     // Compared, the replay covers both flights.
-    if (!own || !other) return own ?? other;
-    return { start: own.start < other.start ? own.start : other.start, end: own.end > other.end ? own.end : other.end };
+    return unionSpan(own, other);
   }, [selectedContestantId, compareId, positionsByContestant]);
   const {
     playbackSpeed,
@@ -368,6 +367,19 @@ export default function CompetitionMapPage() {
     // moves without pausing, so an autoplaying link goes on playing.
     if (clamped !== playbackTime) moveClockKeepingPlay(initialTime ? clamped : playbackTimeInfo.start);
   }, [mode, playbackTimeInfo, playbackTime, moveClockKeepingPlay, initialTime]);
+
+  // The replay span follows the selected pilot(s): when another pilot is selected, compared or the selection is cleared,
+  // a replay that had reached the end of the previous span goes to the end of the new one, so the next pilot's log is
+  // complete rather than cut at the previous pilot's landing. Runs after the clamp above, so its time wins.
+  const replaySelection = `${selectedContestantId}|${compareId}`;
+  const spanBeforeSelectionRef = useRef<{ selection: string; span: ReplaySpan | null }>({ selection: replaySelection, span: null });
+  useEffect(() => {
+    const before = spanBeforeSelectionRef.current;
+    spanBeforeSelectionRef.current = { selection: replaySelection, span: playbackTimeInfo };
+    if (mode !== 'playback' || before.selection === replaySelection) return;
+    const moved = clockAfterSelectionChange(playbackTime, before.span, playbackTimeInfo);
+    if (moved) moveClockKeepingPlay(moved);
+  }, [mode, replaySelection, playbackTimeInfo, playbackTime, moveClockKeepingPlay]);
 
   // Default to full trails if task is over or no one is running
   useEffect(() => {
