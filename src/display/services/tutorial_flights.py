@@ -154,6 +154,10 @@ class PathRange:
 # outside it when that is more than the radius).
 PATH_CIRCLE_RADIUS = "radius"
 PATH_CIRCLE_BESIDE = "beside"
+# A gate-timed task's item "late:<seconds>s" of --paths flies the whole flight that many seconds later than planned, every gate
+# alike (a pilot held before take-off): scored against the planned start time every gate is late, and recalculated with the
+# start time moved by as much ("Recalculate with new start time") the flight is on time again.
+PATH_LATE_START = "late"
 _RANGE = re.compile(r"^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$")
 
 
@@ -794,7 +798,13 @@ def make_flight(
             rank = sorted(n for n, role in recipe_roles.items() if role == ROLE_WIDE_TURN).index(number)
             # Any gate of the route, timed or not: an ANR corridor's turning points have no time, and are where a path leaves it
             every_gate = gate_names(contestant.navigation_task, GATE_TIMED)["gates"]
+            late_start = 0.0
             for gate, value in paths[rank % len(paths)]:
+                if gate == PATH_LATE_START:
+                    if not isinstance(value, PathSeconds):
+                        raise SyntheticFlightError("--paths: 'late' takes seconds, for example 'late:120s'.")
+                    late_start += value.seconds
+                    continue
                 if gate not in every_gate:
                     raise SyntheticFlightError(
                         f"--paths: the route has no gate {gate!r} (it has {', '.join(every_gate)})."
@@ -812,6 +822,12 @@ def make_flight(
             # No fallback: a path that cannot be flown must not become a perfect flight unseen
             flight = synthetic_flight_for(contestant, seed=seed + number, deviations=deviations + turns)
             plan.deviations = list(deviations + turns)
+            if late_start:
+                shift = datetime.timedelta(seconds=late_start)
+                flight.positions = [
+                    dataclasses.replace(position, time=position.time + shift) for position in flight.positions
+                ]
+                plan.extra = [*plan.extra, f"the whole flight {late_start:+g} s (a late start)"]
             return flight
         # SP is not the pilot's to be early at, and the last gate ends the flight: errors go on the gates between
         inner = names[1:-1]

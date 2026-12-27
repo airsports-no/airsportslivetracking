@@ -322,6 +322,10 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   Two more kinds of item (since 2026-12-27): `<gate>:<seconds>s` makes the pilot that many seconds late at the gate (negative: early),
   and `<gate>:cut` flies the curved leg that ends at the gate as a straight line from the waypoint where it begins, leaving out the
   curve and the hidden gates on it. `scripts/task2.a1.ts` flies `"WP 2:14s;WP 3:cut"`: one pilot 14 s late, one who cuts the curve.
+  A third (since 2026-12-27, gate-timed tasks): `late:<seconds>s` flies the pilot's whole flight that many seconds later than planned,
+  every gate alike, as a pilot held before take-off (a late finish alone does not fit: the lead-out after FP is only 60 s). Scored
+  against the planned start, every gate is late; "Recalculate with new start time" with the start moved by as much puts the flight on
+  time. `scripts/contest-day.ts` flies `"WP 2:14s;late:120s"`: 0, 36 and 500 points, the last 0 after the recalculation.
 - **A declared time** (since 2026-12-27): `--declare-times "3:WP 3:40s"` makes the third pilot made declare, before flying, a time at WP 3
   40 s after the calculated one (`<place>:<gate>:<seconds>s[,<gate>:<seconds>s]`, pilots separated by `;`), saved as the pilot's
   declaration page saves it (minutes and seconds after the start point), and the pilot then flies to it. For 2.A4 (where the

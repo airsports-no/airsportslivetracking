@@ -103,7 +103,8 @@ class Command(BaseCommand):
             "the items are '<gate>:<seconds>s' at a timed point, '<point>:skip' (a declared catalogue point not flown) and "
             "'<gate>:<metres>', e.g. 'CP 2:25s;TP 3:skip'. In the circle (2.A7) they are 'radius:<Rmin>-<Rmax>' (the radius varies "
             "between them) and 'beside:<metres>' (the circle flown round a point that far beyond CM), e.g. "
-            "'radius:450-550;beside:1200'.",
+            "'radius:450-550;beside:1200'. In a gate-timed task 'late:<seconds>s' flies the pilot's whole flight that many seconds later "
+            "than planned, every gate alike (a pilot held before take-off), e.g. 'late:120s'.",
         )
         parser.add_argument(
             "--targets",
