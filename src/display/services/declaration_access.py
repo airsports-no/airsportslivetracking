@@ -111,6 +111,16 @@ def _route_errors(contestant: Contestant) -> list[str]:
         return []
 
 
+# How RouteRequirement.failure_message worded a requirement without its own message before 2026-12-28. A configuration
+# compiled before then may still list these while the task, compiled again since, has the new wording: they are the
+# organiser's route errors all the same, never the pilot's (nothing else ever produced these texts).
+_LEGACY_ROUTE_ERROR_PREFIXES = ("Missing required route feature: ", "Route feature not allowed for this task type: ")
+
+
+def _is_legacy_route_error(error: str) -> bool:
+    return error.startswith(_LEGACY_ROUTE_ERROR_PREFIXES)
+
+
 def declaration_status(
     contestant: Contestant,
     user=None,
@@ -145,7 +155,7 @@ def declaration_status(
     errors = list(config.validation_errors or []) if config else []
     if role == ROLE_PILOT:
         route_errors = set(_route_errors(contestant))
-        errors = [error for error in errors if error not in route_errors]
+        errors = [error for error in errors if error not in route_errors and not _is_legacy_route_error(error)]
 
     if not (config and _has_declared_something(config.declaration_payload)):
         # An optional declaration that was not made is not a problem, so it gets no error to fix

@@ -76,7 +76,11 @@ class TestRouteCompatibilityRuleset(TestCase):
         for subtype in (LEGACY_PRECISION, LEGACY_ANR_CORRIDOR, LEGACY_AIRSPORTS):
             self.assertNotIn(subtype, compatible)
         reasons = get_blocking_reasons(extract_route_primitives(route), LEGACY_PRECISION)
-        self.assertIn("Missing required route feature: route_path", reasons)
+        self.assertIn(
+            "The route needs a route line. Use the Route waypoint tool to place the waypoints; the line is drawn "
+            "between them.",
+            reasons,
+        )
 
     def test_dummy_waypoint_blocks_corridor_task_types_but_not_plain_precision(self):
         route = EditableRoute.objects.create(
@@ -88,7 +92,7 @@ class TestRouteCompatibilityRuleset(TestCase):
         self.assertNotIn(LEGACY_ANR_CORRIDOR, compatible)
         self.assertNotIn(LEGACY_AIRSPORTS, compatible)
         reasons = get_blocking_reasons(extract_route_primitives(route), LEGACY_ANR_CORRIDOR)
-        self.assertIn("Route feature not allowed for this task type: dummy_waypoint", reasons)
+        self.assertIn("Not allowed in this task type: Dummy waypoints.", reasons)
 
     def test_landing_requires_landing_gate(self):
         route_without_gate = EditableRoute.objects.create(
@@ -189,9 +193,9 @@ class TestRouteCompatibilityRuleset(TestCase):
             },
         )
         reasons = get_blocking_reasons(extract_route_primitives(route), CIRCLE)
-        self.assertIn("Missing required route feature: circle_start_marker", reasons)
-        self.assertIn("Missing required route feature: circle_entry_marker", reasons)
-        self.assertIn("Missing required route feature: circle_exit_marker", reasons)
+        self.assertIn("Missing from the route: Circle start marker (SP).", reasons)
+        self.assertIn("Missing from the route: Circle entry marker (X).", reasons)
+        self.assertIn("Missing from the route: Circle exit marker (WP).", reasons)
         self.assertNotIn(CIRCLE, get_compatible_task_subtypes(route))
 
     def test_turnpoint_hunt_structural_rules_apply_to_the_canonical_compatibility_set(self):

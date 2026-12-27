@@ -160,7 +160,7 @@ class TestNavigationTaskCreationFlow(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.content)
         errors = response.json()["editable_route"][0]
         self.assertIn("not compatible with the selected task type", errors)
-        self.assertIn("circle_center_marker", errors)
+        self.assertIn("Circle centre marker (CM)", errors)
 
     def test_post_navigation_task_response_includes_warnings_field(self, *args):
         # Advisory route-validation warnings (corridor geometry etc.) used to be surfaced only

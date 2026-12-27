@@ -177,7 +177,7 @@ class TestCompiledNavigationTask(TestCase):
 
         compiled = TaskCompiler(self.navigation_task).compile(force=True)
         self.assertFalse(compiled.compiled_payload["is_valid"])
-        self.assertIn("route_path", " ".join(compiled.compiled_payload["validation_errors"]))
+        self.assertIn("The route needs a route line.", " ".join(compiled.compiled_payload["validation_errors"]))
 
     def test_task_compiler_allows_curve_navigation_without_known_time_gate_or_hidden_gate(self):
         self.navigation_task.task_subtype = CURVE_NAVIGATION_TIME_ESTIMATION
@@ -521,7 +521,7 @@ class TestCompiledNavigationTask(TestCase):
 
         compiled = TaskCompiler(self.navigation_task).compile(force=True)
         self.assertFalse(compiled.compiled_payload["is_valid"])
-        self.assertIn("circle_center_marker", " ".join(compiled.compiled_payload["validation_errors"]))
+        self.assertIn("Circle centre marker (CM)", " ".join(compiled.compiled_payload["validation_errors"]))
 
     def test_task_compiler_extracts_observation_photo_and_unknown_leg_primitives(self):
         editable_route = EditableRoute.objects.create(

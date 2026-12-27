@@ -445,6 +445,10 @@ _CONTESTANT_STRATEGIES = "display.services.contestant_task_compiler."
 _ROUTE_PATH = rr.present(
     rr.ROUTE_PATH,
     "Route path",
+    message=(
+        "The route needs a route line. Use the Route waypoint tool to place the waypoints; the line is drawn between "
+        "them."
+    ),
     tool=rr.TOOL_ROUTE_WAYPOINT,
     help="The route line is drawn between the route waypoints. Place the waypoints and the line follows.",
 )

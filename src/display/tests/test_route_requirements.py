@@ -507,7 +507,7 @@ class TestTheGapsThisSliceCloses(TestCase):
 class TestCompilerValidationMessages(TestCase):
     def test_compiler_reports_the_requirement_messages(self):
         route = route_of(circle_without("circle_center_marker"))
-        self.assertEqual(compile_verdict(route, CIRCLE), ["Missing required route feature: circle_center_marker"])
+        self.assertEqual(compile_verdict(route, CIRCLE), ["Missing from the route: Circle centre marker (CM)."])
 
 
 class TestRulesetVersion(TestCase):
@@ -579,7 +579,7 @@ class TestTaskCompatibilityApiRequirements(TestCase):
                 "maximum": 1,
                 "found": 1,
                 "satisfied": True,
-                "message": "Missing required route feature: circle_start_marker",
+                "message": "Missing from the route: Circle start marker (SP).",
                 "required": True,
                 "help": TASK_TYPE_REGISTRY[CIRCLE].route_requirements[0].help,
                 "tool": "circle_start",
@@ -737,6 +737,32 @@ class TestGuideFieldsOfTheRegistry(TestCase):
                 with self.subTest(task_type=key, requirement=requirement.key):
                     self.assertTrue(requirement.help.strip())
                     self.assertTrue(requirement.help.endswith("."))
+
+    def test_every_requirement_has_a_message_for_the_user_and_never_shows_its_key(self):
+        # The guide shows the message of an unmet requirement as it is: an internal key such as "route_path" must
+        # never reach the user, whatever count is found.
+        for key, requirement in self.requirements():
+            if requirement.is_optional:
+                continue
+            counts = {0, requirement.minimum, requirement.minimum + 1, (requirement.maximum or 0) + 1}
+            for found in counts:
+                if requirement.is_met_by(found):
+                    continue
+                with self.subTest(task_type=key, requirement=requirement.key, found=found):
+                    message = requirement.failure_message(found)
+                    self.assertTrue(message.strip())
+                    self.assertTrue(message.endswith((".", ")")), message)
+                    self.assertNotIn(requirement.key, message)
+                    for fact in (requirement.fact,) if isinstance(requirement.fact, str) else requirement.fact:
+                        self.assertNotIn(fact, message)
+
+    def test_the_route_path_message_tells_the_user_to_place_waypoints(self):
+        (route_path,) = [r for r in TASK_TYPE_REGISTRY[LEGACY_PRECISION].route_requirements if r.key == rr.ROUTE_PATH]
+        self.assertEqual(
+            route_path.failure_message(0),
+            "The route needs a route line. Use the Route waypoint tool to place the waypoints; the line is drawn "
+            "between them.",
+        )
 
     def test_tools_are_from_the_enumeration(self):
         for key, requirement in self.requirements():

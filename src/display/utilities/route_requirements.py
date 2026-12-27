@@ -171,10 +171,11 @@ class RouteRequirement:
             return self.message
         if self.is_optional:
             return f"{self.label} are optional."
+        # The fallbacks name the label, never the key: the message is shown to the user as it is.
         if self.maximum == 0:
-            return f"Route feature not allowed for this task type: {self.key}"
+            return f"Not allowed in this task type: {self.label}."
         if found < self.minimum and self.minimum == 1:
-            return f"Missing required route feature: {self.key}"
+            return f"Missing from the route: {self.label}."
         if self.maximum is not None and found > self.maximum:
             return f"Route has too many {self.label} ({found}, at most {self.maximum})."
         return f"Route needs at least {self.minimum} {self.label} (found {found})."
