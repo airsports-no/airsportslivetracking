@@ -5226,9 +5226,20 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         if not 0 <= waypoint_index < len(waypoints):
             raise drf_exceptions.ValidationError({"waypoint_index": "Out of range for this route."})
         waypoint_name = waypoints[waypoint_index].name
+        # A gate deals one card (add_contestant_card would silently keep the one it has): say so instead
+        existing = contestant.playingcard_set.filter(waypoint_name=waypoint_name).first()
+        if existing is not None:
+            raise drf_exceptions.ValidationError(
+                {
+                    "waypoint_index": f"{waypoint_name} already has a card ({existing.get_card_display()}). Remove it "
+                    f"first to deal another card there."
+                }
+            )
         card = serialiser.validated_data["card"]
         if card == "random":
             card = PlayingCard.get_random_unique_card(contestant)
+        elif contestant.playingcard_set.filter(card=card).exists():
+            raise drf_exceptions.ValidationError({"card": "The contestant already has this card."})
         PlayingCard.add_contestant_card(contestant, card, waypoint_name, waypoint_index)
         return Response(status=status.HTTP_201_CREATED)
 

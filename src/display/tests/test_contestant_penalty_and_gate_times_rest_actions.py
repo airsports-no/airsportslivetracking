@@ -264,6 +264,22 @@ class TestContestantPenaltyAndGateTimesRestActions(APITestCase):
         self.assertEqual(remove_response.status_code, 204, remove_response.content)
         self.assertFalse(PlayingCard.objects.filter(pk=card.pk).exists())
 
+    def test_assign_playing_card_refuses_a_gate_that_already_has_a_card(self, *args):
+        first = self.client.post(self._url("assign-playing-card"), {"waypoint_index": 0, "card": "As"}, format="json")
+        self.assertEqual(first.status_code, 201, first.content)
+        again = self.client.post(self._url("assign-playing-card"), {"waypoint_index": 0, "card": "Kh"}, format="json")
+        self.assertEqual(again.status_code, 400, again.content)
+        self.assertIn("SP already has a card", str(again.data["waypoint_index"]))
+        self.assertEqual(
+            list(PlayingCard.objects.filter(contestant=self.contestant).values_list("card", flat=True)), ["As"]
+        )
+
+    def test_assign_playing_card_refuses_a_card_already_in_the_hand(self, *args):
+        self.client.post(self._url("assign-playing-card"), {"waypoint_index": 0, "card": "As"}, format="json")
+        again = self.client.post(self._url("assign-playing-card"), {"waypoint_index": 1, "card": "As"}, format="json")
+        self.assertEqual(again.status_code, 400, again.content)
+        self.assertEqual(PlayingCard.objects.filter(contestant=self.contestant).count(), 1)
+
     def test_assign_playing_card_rejects_out_of_range_waypoint(self, *args):
         response = self.client.post(
             self._url("assign-playing-card"), {"waypoint_index": 9999, "card": "As"}, format="json"
