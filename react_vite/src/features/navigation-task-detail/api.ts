@@ -861,6 +861,8 @@ export interface TestFlightsRequest {
 }
 
 export interface TestFlightsCreated {
+  /** One plain sentence for the organiser: how many flights were made, when (in the contest's time zone) and how fast */
+  summary?: string;
   seed: number;
   start_time: string;
   start_time_requested?: string | null;
@@ -871,7 +873,10 @@ export interface TestFlightsCreated {
     contestant_id: number;
     contestant_number: number;
     name: string;
+    /** Technical details of the generated flight (task type, seed, gate times): not shown to the organiser */
     choices: string[];
+    /** What the flight does, in plain lines for the organiser */
+    summary?: string[];
     notes: string[];
     declaration_created?: boolean;
   }[];

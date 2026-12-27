@@ -391,6 +391,75 @@ class TestNavigationTaskAndContestantManagementRestActions(APITestCase):
         self.navigation_task.refresh_from_db()
         self.assertFalse(self.navigation_task.display_secrets)
 
+    def _flying_now(self, number=1, **overrides):
+        """A contestant whose tracking window is open now."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        values = dict(
+            tracker_start_time=now - datetime.timedelta(minutes=30),
+            takeoff_time=now - datetime.timedelta(minutes=20),
+            finished_by_time=now + datetime.timedelta(hours=1),
+        )
+        values.update(overrides)
+        return self._make_contestant(number, **values)
+
+    def test_update_details_changes_the_calculation_delay_when_nobody_is_flying(self, *args):
+        self._make_contestant(1)  # its tracking window opens later
+
+        response = self.client.post(self._url("update-details"), {"calculation_delay_minutes": 15}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.navigation_task.refresh_from_db()
+        self.assertEqual(self.navigation_task.calculation_delay_minutes, 15)
+        self.assertFalse(response.data["calculation_delay_locked"])
+
+    def test_update_details_refuses_to_change_the_calculation_delay_while_a_flight_is_tracked(self, *args):
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(calculation_delay_minutes=30)
+        self._flying_now()
+
+        response = self.client.post(self._url("update-details"), {"calculation_delay_minutes": 0}, format="json")
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("calculation_delay_minutes", response.data)
+        self.navigation_task.refresh_from_db()
+        self.assertEqual(self.navigation_task.calculation_delay_minutes, 30)
+
+    def test_update_details_accepts_the_same_calculation_delay_while_a_flight_is_tracked(self, *args):
+        """The window sends only a changed delay, but a client that sends the unchanged value is not refused."""
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(calculation_delay_minutes=30)
+        self._flying_now()
+
+        response = self.client.post(
+            self._url("update-details"), {"name": "Renamed", "calculation_delay_minutes": 30}, format="json"
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.data["calculation_delay_locked"])
+
+    def test_the_delay_after_the_tracking_window_still_counts_as_being_tracked(self, *args):
+        """Positions are held back for the delay after the window: they are released until it has passed."""
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(calculation_delay_minutes=30)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        self._flying_now(1, finished_by_time=now - datetime.timedelta(minutes=10))
+        self.navigation_task.refresh_from_db()
+        self.assertEqual(len(self.navigation_task.contestants_being_tracked()), 1)
+
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(calculation_delay_minutes=5)
+        self.navigation_task.refresh_from_db()
+        self.assertEqual(self.navigation_task.contestants_being_tracked(), [])
+
+    def test_finished_flights_and_test_flights_do_not_lock_the_calculation_delay(self, *args):
+        from display.models import ContestantTrack
+
+        finished = self._flying_now(1)
+        ContestantTrack.objects.update_or_create(contestant=finished, defaults={"calculator_finished": True})
+        self._flying_now(2, is_test_flight=True)
+
+        response = self.client.post(self._url("update-details"), {"calculation_delay_minutes": 10}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.navigation_task.refresh_from_db()
+        self.assertEqual(self.navigation_task.calculation_delay_minutes, 10)
+
     def test_destroy_navigation_task_succeeds_for_delete_contest_manager(self, *args):
         # Unlike ContestantViewSet.destroy, NavigationTaskViewSet doesn't need a permission fix -
         # the classic NavigationTaskDeleteView already required delete_contest, matching the base

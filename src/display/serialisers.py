@@ -2080,6 +2080,23 @@ class NavigationTaskDetailsUpdateSerialiser(serializers.ModelSerializer):
     )
 
     def validate(self, attrs):
+        if (
+            "calculation_delay_minutes" in attrs
+            and self.instance is not None
+            and attrs["calculation_delay_minutes"] != self.instance.calculation_delay_minutes
+        ):
+            flying = self.instance.contestants_being_tracked()
+            if flying:
+                # A calculator that is restarted reads the new delay, and the pilot's app follows it at once: a shorter
+                # delay would show positions and scores of a flight in progress earlier than the delay promised
+                raise serializers.ValidationError(
+                    {
+                        "calculation_delay_minutes": (
+                            f"The calculation delay cannot be changed while flights are being tracked ({len(flying)} "
+                            "now). Change it when their tracking windows and the delay after them have ended."
+                        )
+                    }
+                )
         if "curve_navigation_tmax_seconds" in attrs and self.instance is not None:
             if self.instance.effective_task_subtype != CURVE_NAVIGATION_TIME_ESTIMATION:
                 raise serializers.ValidationError(
@@ -3074,6 +3091,11 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
     scoring_explanation = serializers.SerializerMethodField()
     # False where a hidden gate's time never scores (2.A1), so the live map shows no required time at hidden gates
     hidden_gates_timed = serializers.SerializerMethodField()
+    # The calculation delay cannot be changed while a flight is tracked live (NavigationTaskDetailsUpdateSerialiser)
+    calculation_delay_locked = serializers.SerializerMethodField()
+
+    def get_calculation_delay_locked(self, obj) -> bool:
+        return bool(obj.contestants_being_tracked())
 
     def get_hidden_gates_timed(self, obj) -> bool:
         return hidden_gates_are_timed(stored_task_type(obj))

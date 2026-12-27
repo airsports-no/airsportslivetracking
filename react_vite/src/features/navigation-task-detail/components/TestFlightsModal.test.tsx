@@ -47,11 +47,12 @@ describe('TestFlightsModal', () => {
     };
     api.fetchTestFlights.mockReset().mockResolvedValue(info());
     api.createTestFlights.mockReset().mockResolvedValue({
+      summary: 'One test flight was made, with the starting point at 10:00 on 1 May 2026 (Europe/Oslo).',
       seed: 1,
       start_time: '2026-05-01T08:00:00Z',
       air_speed: 70,
       notes: ['The start time was moved.'],
-      flights: [{ kind: 'perfect', contestant_id: 5, contestant_number: 99, name: 'Test Perfect', choices: ['Flies perfectly'], notes: ['A note'] }],
+      flights: [{ kind: 'perfect', contestant_id: 5, contestant_number: 99, name: 'Test Perfect', choices: ['Task type: legacy_precision', 'Seed: 1'], summary: ['Flies the task without errors.'], notes: ['A note'] }],
       status: [{ kind: 'perfect', contestant_id: 5, contestant_number: 99, name: 'Test Perfect', state: 'queued', score: null }],
     });
     api.removeTestFlights.mockReset().mockResolvedValue({ deleted: 1 });
@@ -133,7 +134,11 @@ describe('TestFlightsModal', () => {
       start_time: expect.any(String),
       air_speed: 70,
     });
-    expect(container.textContent).toContain('Flies perfectly');
+    expect(container.textContent).toContain('One test flight was made, with the starting point at 10:00 on 1 May 2026 (Europe/Oslo).');
+    expect(container.textContent).toContain('Flies the task without errors.');
+    // The technical details of the generated flight are not for the organiser
+    expect(container.textContent).not.toContain('legacy_precision');
+    expect(container.textContent).not.toContain('Seed');
     expect(container.textContent).toContain('The start time was moved.');
     expect(container.textContent).toContain('Waiting to be scored');
     expect(onChanged).toHaveBeenCalled();

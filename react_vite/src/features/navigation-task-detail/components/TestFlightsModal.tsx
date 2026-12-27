@@ -394,6 +394,7 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
           {created && (
             <div className="mt-3 rounded-box border border-success p-3 flex flex-col gap-2" role="status" aria-label="Created test flights">
               <p className="font-semibold text-success">The test flights were created.</p>
+              {created.summary && <p className="text-sm">{created.summary}</p>}
               {created.notes.map((note) => (
                 <p key={note} className="text-sm">
                   {note}
@@ -405,7 +406,7 @@ const TestFlightsModal = forwardRef<TestFlightsModalHandle, TestFlightsModalProp
                     #{flight.contestant_number} {flight.name}
                   </p>
                   <ul className="list-disc ml-5 text-sm">
-                    {flight.choices.map((line) => (
+                    {(flight.summary ?? []).map((line) => (
                       <li key={line}>{line}</li>
                     ))}
                     {flight.notes.map((line) => (
