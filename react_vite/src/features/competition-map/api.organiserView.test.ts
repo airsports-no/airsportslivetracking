@@ -57,6 +57,6 @@ describe('the score data', () => {
 
         await fetchContestantScoreData(1, 2, 3, 5, 6, false);
 
-        expect(String(fetchMock.mock.calls[0][0])).toContain('5-6-f7s0');
+        expect(String(fetchMock.mock.calls[0][0])).toContain('5-6-f8s0');
     });
 });
