@@ -143,17 +143,27 @@ describe('UpdateTaskDetailsModal', () => {
     });
   };
 
-  it('shows the task’s calculation delay and sends a changed one, with a note on running flights', async () => {
+  it('shows the task’s calculation delay and sends a changed one', async () => {
     render(task({ calculation_delay_minutes: 5 }));
 
     expect(calculationDelayInput()!.value).toBe('5');
-    expect(container.textContent).not.toContain('keeps the delay it started with');
+    expect(calculationDelayInput()!.disabled).toBe(false);
     typeInto(calculationDelayInput()!, '20');
-    expect(container.textContent).toContain('keeps the delay it started with');
     await save();
 
     expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
     expect(api.updateNavigationTaskDetails.mock.calls[0][2]).toMatchObject({ calculation_delay_minutes: 20 });
+  });
+
+  it('locks the calculation delay while flights are tracked, and still saves the rest', async () => {
+    render(task({ calculation_delay_minutes: 5, calculation_delay_locked: true }));
+
+    expect(calculationDelayInput()!.disabled).toBe(true);
+    expect(container.textContent).toContain('Flights are being tracked now, so the delay cannot be changed');
+    await save();
+
+    expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
+    expect(api.updateNavigationTaskDetails.mock.calls[0][2]).not.toHaveProperty('calculation_delay_minutes');
   });
 
   it('leaves the calculation delay out of the request when it was not changed', async () => {

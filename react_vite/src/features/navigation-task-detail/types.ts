@@ -88,6 +88,8 @@ export interface NavigationTaskDetail {
   notify_managers_on_start: boolean;
   notify_managers_on_finish: boolean;
   calculation_delay_minutes: number;
+  /** A flight is being tracked live: the calculation delay cannot be changed until it is over */
+  calculation_delay_locked?: boolean;
   guest_capacity_status: GuestCapacityStatus;
   is_poker_run: boolean;
   /** How the task is scored, in plain language (written by the backend); absent from older servers. */

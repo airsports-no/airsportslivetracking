@@ -65,11 +65,13 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     }, [resetForm]);
 
     const hasTmax = task.task_subtype === CURVE_NAVIGATION_SUBTYPE;
-    const calculationDelayChanged = Number(calculationDelay) !== (task.calculation_delay_minutes ?? 0);
+    const delayLocked = task.calculation_delay_locked ?? false;
+    const calculationDelayChanged =
+      !delayLocked && (calculationDelay.trim() === '' || Number(calculationDelay) !== (task.calculation_delay_minutes ?? 0));
 
     const handleSubmit = async (event: React.FormEvent) => {
       event.preventDefault();
-      if (calculationDelay.trim() === '' || !(Number(calculationDelay) >= 0)) {
+      if (calculationDelayChanged && (calculationDelay.trim() === '' || !(Number(calculationDelay) >= 0))) {
         setError('The calculation delay must be 0 or more minutes.');
         return;
       }
@@ -173,12 +175,13 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 step="any"
                 className="input input-bordered input-sm w-full"
                 value={calculationDelay}
+                disabled={delayLocked}
                 onChange={(e) => setCalculationDelay(e.target.value)}
               />
-              {calculationDelayChanged && (
+              {delayLocked && (
                 <span className="text-xs opacity-70 mt-1">
-                  The delay never changes a score, only when it is shown. The new delay applies to flights whose scoring
-                  starts after you save; a flight that is already being scored keeps the delay it started with.
+                  Flights are being tracked now, so the delay cannot be changed: a shorter one would show their positions and
+                  scores earlier than promised. Change it when their tracking windows and the delay after them have ended.
                 </span>
               )}
             </label>

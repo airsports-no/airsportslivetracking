@@ -217,7 +217,7 @@ Things to know:
 To prevent "Live Cheating" (where a crew on the ground could watch a rival's track), you can set a **Calculation Delay**. 
 *   A 30-minute delay means the public map and leaderboard only show data that is 30 minutes old.
 *   The system still records in real-time but buffers the *display* of the results.
-*   Set it when you add the task, or change it later under **Update task details → Calculation delay (minutes)**. A change applies to flights whose scoring starts after you save it; a flight that is already being scored keeps the delay it started with. The delay never changes a score, only when it is shown.
+*   Set it when you add the task, or change it later under **Update task details → Calculation delay (minutes)**. It cannot be changed while flights are being tracked (from the opening of a tracking window until the window and the delay after it have ended), so that a shorter delay never reveals a flight in progress early. The delay never changes a score, only when it is shown.
 
 ### E-mail when contestants start or finish
 For a task that contestants fly on their own at different times, for example one round of a season-long cup, you do not have to watch the map to know when results come in. Open the task, **Update task details**, and under *E-mail the contest managers* tick:

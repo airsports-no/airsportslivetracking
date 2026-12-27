@@ -392,6 +392,25 @@ class NavigationTask(models.Model):
     def duration(self) -> datetime.timedelta:
         return self.latest_finished_by_time - self.earliest_takeoff_time
 
+    def contestants_being_tracked(self, now: typing.Optional[datetime.datetime] = None) -> list:
+        """The contestants whose flight is being tracked live now: the tracking window has opened, and it, or the
+        calculation delay after it (positions are held back that long), has not ended, and the calculator has not
+        finished. Test flights are left out: they are scored from a generated track, not live. Reads contestant_set
+        (and its contestanttrack) through any prefetch."""
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        delay = datetime.timedelta(minutes=self.calculation_delay_minutes)
+        flying = []
+        for contestant in self.contestant_set.all():
+            if contestant.is_test_flight:
+                continue
+            if not contestant.tracker_start_time <= now < contestant.finished_by_time + delay:
+                continue
+            track = getattr(contestant, "contestanttrack", None)
+            if track is not None and track.calculator_finished:
+                continue
+            flying.append(contestant)
+        return flying
+
     class Meta:
         ordering = ("start_time", "finish_time")
         indexes = [
