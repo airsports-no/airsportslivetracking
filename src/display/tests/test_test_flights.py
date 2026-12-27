@@ -748,6 +748,31 @@ class ReplaceTest(Queued, TestCase):
             self.assertNotIn("legacy_", line)
             self.assertNotIn("+00:00", line)
 
+    def test_offsets_of_the_same_gate_are_described_by_their_sum(self):
+        """The flight adds the offsets of a gate up (synthetic_flight), so the summary does too."""
+        task = build_precision()
+        chosen = test_flights._translate_errors(
+            task.navigation_task,
+            [
+                {"key": "time_offset", "gate": "TP1", "seconds": 30},
+                {"key": "wide_of_gate", "gate": "SP", "metres": 200},
+                {"key": "time_offset", "gate": "TP1", "seconds": -10},
+                {"key": "time_offset", "gate": "TP2", "seconds": 30},
+                {"key": "missed_gate", "gate": "FP"},
+                {"key": "time_offset", "gate": "TP2", "seconds": -30},
+                {"key": "wide_of_gate", "gate": "SP", "metres": -200},
+            ],
+        )
+        self.assertEqual(
+            chosen.summary_lines(),
+            [
+                "Crosses TP1 20 seconds late.",
+                "Passes SP through its middle (the offsets chosen for it cancel out).",
+                "Crosses TP2 on time (the offsets chosen for it cancel out).",
+                "Misses FP.",
+            ],
+        )
+
     def test_a_moved_start_is_explained_in_local_time(self):
         task = build_precision()
         Contest.objects.filter(pk=task.navigation_task.contest_id).update(time_zone="Europe/Oslo")

@@ -454,8 +454,43 @@ class _Chosen:
     deviations: list
     options: dict
     include_points: list
-    # Each error in words for the organiser, in the order of the request
+    # Each error in words for the organiser, in the order of the request. The offsets of the same gate add up in the
+    # flight (synthetic_flight.TimeOffset and LateralOffset), so they are described once per gate, by their sum: the
+    # list holds ("time", gate) or ("wide", gate) at the place of the first one, and the sums are below.
     descriptions: list = field(default_factory=list)
+    seconds_late: dict = field(default_factory=dict)
+    metres_right: dict = field(default_factory=dict)
+
+    def add_time_offset(self, gate: str, seconds: float):
+        if gate not in self.seconds_late:
+            self.descriptions.append(("time", gate))
+        self.seconds_late[gate] = self.seconds_late.get(gate, 0.0) + seconds
+
+    def add_lateral_offset(self, gate: str, metres: float):
+        if gate not in self.metres_right:
+            self.descriptions.append(("wide", gate))
+        self.metres_right[gate] = self.metres_right.get(gate, 0.0) + metres
+
+    def summary_lines(self) -> list[str]:
+        lines = []
+        for item in self.descriptions:
+            if isinstance(item, str):
+                lines.append(item)
+            elif item[0] == "time":
+                seconds = self.seconds_late[item[1]]
+                if seconds == 0:
+                    lines.append(f"Crosses {item[1]} on time (the offsets chosen for it cancel out).")
+                else:
+                    lines.append(f"Crosses {item[1]} {_seconds_words(seconds)} {'late' if seconds > 0 else 'early'}.")
+            else:
+                metres = self.metres_right[item[1]]
+                if metres == 0:
+                    lines.append(f"Passes {item[1]} through its middle (the offsets chosen for it cancel out).")
+                else:
+                    lines.append(
+                        f"Passes {item[1]} {_amount(metres)} m to the {'right' if metres > 0 else 'left'} of its middle."
+                    )
+        return lines
 
 
 def _amount(value) -> str:
@@ -495,9 +530,7 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
             gate = _gate(error, "gate", names["timed"], "gate with a time")
             seconds = _number(error, "seconds", "Seconds", nonzero=True, limits=_limits(definition, "seconds"))
             chosen.deviations.append(TimeOffset(gate, seconds))
-            chosen.descriptions.append(
-                f"Crosses {gate} {_seconds_words(seconds)} {'late' if seconds > 0 else 'early'}."
-            )
+            chosen.add_time_offset(gate, seconds)
         elif key == "missed_gate":
             gate = _gate(error, "gate", names["gates"], "gate")
             chosen.deviations.append(MissGate(gate))
@@ -508,9 +541,7 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
             gate = _gate(error, "gate", names["gates"], "gate")
             metres = _number(error, "metres", "Metres", nonzero=True, limits=_limits(definition, "metres"))
             chosen.deviations.append(LateralOffset(gate, metres))
-            chosen.descriptions.append(
-                f"Passes {gate} {_amount(metres)} m to the {'right' if metres > 0 else 'left'} of its middle."
-            )
+            chosen.add_lateral_offset(gate, metres)
             if gate in names["points"]:
                 chosen.include_points.append(gate)
         elif key == "skipped_point":
@@ -563,7 +594,7 @@ def _flight_summary(kind: str, chosen: Optional[_Chosen], flight) -> list[str]:
     if kind == PERFECT:
         lines = ["Flies the task without errors."]
     else:
-        lines = list(chosen.descriptions) if chosen else []
+        lines = chosen.summary_lines() if chosen else []
     if flight.declaration_created is not None:
         lines.append("A declaration was made for the flight.")
     return lines
