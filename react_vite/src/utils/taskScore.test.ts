@@ -230,6 +230,16 @@ describe('replay scores', () => {
         // later in the replay the second penalty has happened
         expect(replayTaskScores(quality, contestants, new Date('2026-01-01T08:59:00Z'))).toEqual({ 1: 1000, 2: 500, 3: 0 });
     });
+    it('adds up what a turnpoint hunt pilot earns, from nothing (2.A6, the achievements the map is now sent)', () => {
+        // Targets, time gates and the sequence bonus: the pilots of the tutorial's hunt, 1250, 1100 and 800 raw points.
+        const hunt = (id: number, ...points: number[]) => ({
+            id, started: true, start: 0, theoretical: null, entries: points.map((p, i) => entry(10 + i, p, 'achievement')),
+        });
+        const contestants = [hunt(1, 200, 100, 200, 100, 200, 200, 250), hunt(2, 200, 100, 200, 100, 200, 300), hunt(3, 200, 200, 200, 200)];
+        expect(replayTaskScores(quality, contestants, new Date('2026-01-01T08:59:00Z'))).toEqual({ 1: 1000, 2: 880, 3: 640 });
+        // Before anything was scored every pilot is at 0, not at the end result.
+        expect(replayTaskScores(quality, contestants, new Date('2026-01-01T08:05:00Z'))).toEqual({ 1: 0, 2: 0, 3: 0 });
+    });
     it('takes percentage penalties off afterwards', () => {
         const contestants = [{ id: 1, started: true, start: 1000, theoretical: 1000, entries: [entry(5, 50, 'percentage_penalty')] }];
         expect(replayTaskScores(quality, contestants, at)).toEqual({ 1: 500 });
