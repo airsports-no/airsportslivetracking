@@ -3969,14 +3969,21 @@ _FORM_DERIVED_FINISH_HOURS = {False: 2, True: 5}
 
 def _finish_the_form_would_send(flight: Contestant, data: dict) -> set:
     """The finishes the contestant form sends without the organiser typing one: the stored finish, or the one it derives
-    from a moved take-off or a changed adaptive start (with and without the take-off's seconds, for older pages)."""
-    candidates = {flight.finished_by_time}
+    from a moved take-off or a changed adaptive start (with and without the take-off's seconds, for older pages).
+
+    Cut to the second, as the form sends times: compare a submitted finish with them cut to the second too (a finish
+    stored with fractional seconds, as older batch updates wrote, comes back from the form without them)."""
+    candidates = {_whole_second(flight.finished_by_time)}
     takeoff = data.get("takeoff_time", flight.takeoff_time)
     adaptive = data.get("adaptive_start", flight.adaptive_start)
-    if takeoff != flight.takeoff_time or adaptive != flight.adaptive_start:
-        derived = takeoff + datetime.timedelta(hours=_FORM_DERIVED_FINISH_HOURS[bool(adaptive)])
-        candidates |= {derived, derived.replace(second=0, microsecond=0)}
+    if _whole_second(takeoff) != _whole_second(flight.takeoff_time) or adaptive != flight.adaptive_start:
+        derived = _whole_second(takeoff + datetime.timedelta(hours=_FORM_DERIVED_FINISH_HOURS[bool(adaptive)]))
+        candidates |= {derived, derived.replace(second=0)}
     return candidates
+
+
+def _whole_second(moment):
+    return moment.replace(microsecond=0) if moment is not None else None
 
 
 def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
@@ -3999,7 +4006,9 @@ def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
             data[name] = getattr(flight, name)
     if not any(name in data and data[name] != getattr(flight, name) for name in _DURATION_FIELDS):
         return
-    if "finished_by_time" in data and data["finished_by_time"] not in _finish_the_form_would_send(flight, data):
+    if "finished_by_time" in data and _whole_second(data["finished_by_time"]) not in _finish_the_form_would_send(
+        flight, data
+    ):
         return  # Typed by the organiser: never overwritten
     if may_not_be_changed(flight, lambda pk: is_calculator_running(pk) or is_dispatch_pending(pk)) is not None:
         return
@@ -4998,7 +5007,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
 
         takeoff_time = starting_point_time - datetime.timedelta(minutes=navigation_task.minutes_to_starting_point)
         tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
-        finished_by_time = starting_point_time + contestant.flight_duration
+        # Whole seconds, as every flight time is (display.services.tracking_window): the duration comes from gate times
+        finished_by_time = tracking_window.whole_seconds(starting_point_time + contestant.flight_duration)
 
         with transaction.atomic():
             original_number = contestant.contestant_number

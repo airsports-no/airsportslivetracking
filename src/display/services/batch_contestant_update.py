@@ -100,6 +100,9 @@ def apply_batch_update(
 ) -> dict:
     from display.contestant_scheduling.schedule_contestants import scheduling_flights
 
+    if shift is not None:
+        # A shift in fractional minutes is made in whole seconds
+        shift = datetime.timedelta(seconds=round(shift.total_seconds()))
     selected = set(contestant_ids)
     skipped = []
     cache = {}
@@ -123,9 +126,10 @@ def apply_batch_update(
                 contestant.wind_direction = wind_direction
                 contestant.predefined_gate_times = None
             if shift is not None:
-                contestant.tracker_start_time += shift
-                contestant.takeoff_time += shift
-                contestant.finished_by_time += shift
+                # Whole seconds, as the finish worked out below and every other flight time (display.services.tracking_window)
+                contestant.tracker_start_time = tracking_window.whole_seconds(contestant.tracker_start_time + shift)
+                contestant.takeoff_time = tracking_window.whole_seconds(contestant.takeoff_time + shift)
+                contestant.finished_by_time = tracking_window.whole_seconds(contestant.finished_by_time + shift)
                 contestant.predefined_gate_times = None
             if update_wind:
                 try:

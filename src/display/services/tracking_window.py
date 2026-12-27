@@ -7,6 +7,10 @@ a margin after the planned landing. The calculator keeps scoring until ``finishe
 is still airborne at that moment is cut off: the margin is the allowance for a flight that runs late, and must not be taken
 out because the landing itself is already in the planned duration (the route's duration includes the task's "minutes to
 landing"; do not add that again).
+
+Both times are whole seconds, as every flight's times are (the scheduler's, the contestant form's): a planned landing worked out
+from gate times or a fractional flight time carries fractional seconds, and a stored time with them is not the one the
+contestant form sends back (seconds only), so a later save would take it for a time the organiser typed.
 """
 
 import datetime
@@ -20,8 +24,13 @@ FINISH_MARGIN_MINUTES = 5
 
 def tracker_start_time(takeoff_time: datetime.datetime, lead_minutes: Optional[float] = None) -> datetime.datetime:
     lead = DEFAULT_TRACKER_LEAD_MINUTES if lead_minutes is None else lead_minutes
-    return takeoff_time - datetime.timedelta(minutes=lead)
+    return whole_seconds(takeoff_time - datetime.timedelta(minutes=lead))
 
 
 def finished_by_time(planned_landing: datetime.datetime) -> datetime.datetime:
-    return planned_landing + datetime.timedelta(minutes=FINISH_MARGIN_MINUTES)
+    return whole_seconds(planned_landing + datetime.timedelta(minutes=FINISH_MARGIN_MINUTES))
+
+
+def whole_seconds(moment: datetime.datetime) -> datetime.datetime:
+    """The moment cut to the second: how flight times are stored and how the contestant form sends them."""
+    return moment.replace(microsecond=0)

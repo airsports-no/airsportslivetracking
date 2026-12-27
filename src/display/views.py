@@ -1669,7 +1669,8 @@ def quick_register(request, pk):
             last_contestant = Contestant.objects.filter(navigation_task=navigation_task).order_by("-contestant_number").first()
             next_number = (last_contestant.contestant_number + 1) if last_contestant else 1
             
-            takeoff_time = timezone.now()
+            # Whole seconds, as every flight time is (display.services.tracking_window)
+            takeoff_time = timezone.now().replace(microsecond=0)
             # Default duration 6 hours
             finished_by_time = takeoff_time + datetime.timedelta(hours=6)
             # Tracker lead time 15 mins

@@ -329,3 +329,88 @@ class TestContestantEdit(Base):
         self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
         flight.refresh_from_db()
         self.assertEqual((typed_takeoff, typed), (flight.takeoff_time, flight.finished_by_time))
+
+    # A finish the batch update stored with fractional seconds (06:45:19.884227) came back from the form as whole seconds,
+    # was taken for a finish typed by hand and kept: an airspeed change after a wind change did not move the finish.
+
+    def batch_wind(self, flights, wind_speed=12, wind_direction=250, **extra):
+        batch_url = reverse(
+            "navigationtasks-batch-update-contestants",
+            kwargs={"contest_pk": self.contest.id, "pk": self.navigation_task.id},
+        )
+        response = self.client.post(
+            batch_url,
+            {
+                "contestant_ids": [flight.pk for flight in flights],
+                "update_wind": True,
+                "wind_speed": wind_speed,
+                "wind_direction": wind_direction,
+                **extra,
+            },
+            format="json",
+        )
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+
+    def whole_second_form_payload(self, flight, **changes):
+        """What the contestant form sends: its time fields hold whole seconds."""
+        data = self.form_payload(flight, **changes)
+        for name in ("takeoff_time", "tracker_start_time", "finished_by_time"):
+            if name not in changes:
+                data[name] = getattr(flight, name).replace(microsecond=0).isoformat()
+        return data
+
+    def test_the_batch_update_stores_whole_seconds(self):
+        flight = self.flights[0]
+        # A shift in fractional minutes too
+        self.batch_wind([flight], shift_times=True, time_shift_minutes=0.123)
+        flight.refresh_from_db()
+        for moment in (flight.takeoff_time, flight.tracker_start_time, flight.finished_by_time):
+            self.assertEqual(0, moment.microsecond, moment)
+
+    def test_a_new_airspeed_after_a_batch_wind_change_recalculates_the_finish(self):
+        flight = self.flights[0]
+        self.batch_wind([flight])
+        flight.refresh_from_db()
+        finish_after_batch = flight.finished_by_time
+
+        response = self.client.put(
+            self.edit_url(flight), self.whole_second_form_payload(flight, air_speed=95), format="json"
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(95, flight.air_speed)
+        self.assertEqual(self.expected_finish(flight, 95, 12, 250), flight.finished_by_time)
+        self.assertLess(flight.finished_by_time, finish_after_batch)
+
+    def test_a_stored_finish_with_fractional_seconds_is_recognised(self):
+        # A finish an older batch update stored with fractional seconds
+        flight = self.flights[0]
+        fractional = flight.finished_by_time + datetime.timedelta(seconds=19, microseconds=884227)
+        Contestant.objects.filter(pk=flight.pk).update(finished_by_time=fractional)
+        flight.refresh_from_db()
+
+        response = self.client.put(
+            self.edit_url(flight), self.whole_second_form_payload(flight, air_speed=95), format="json"
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(self.expected_finish(flight, 95, 0, 0), flight.finished_by_time)
+
+    def test_a_finish_typed_after_a_batch_wind_change_is_kept(self):
+        flight = self.flights[0]
+        self.batch_wind([flight])
+        flight.refresh_from_db()
+        by_hand = flight.finished_by_time.replace(microsecond=0) + datetime.timedelta(minutes=30, seconds=1)
+
+        response = self.client.put(
+            self.edit_url(flight),
+            self.whole_second_form_payload(flight, air_speed=95, finished_by_time=by_hand.isoformat()),
+            format="json",
+        )
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code, response.content)
+        flight.refresh_from_db()
+        self.assertEqual(95, flight.air_speed)
+        self.assertEqual(by_hand, flight.finished_by_time)
