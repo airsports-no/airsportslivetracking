@@ -179,6 +179,32 @@ class TestWhoMayChangeTheDeclaration(PilotDeclarationTestBase):
         self.assertEqual(["Give a time for FP."], pilot)
         self.assertIn("Organiser problem with the route.", organiser)
 
+    def test_a_route_error_in_its_old_wording_stays_with_the_organiser(self):
+        # A configuration compiled before the route requirement messages were reworded keeps the old text while the
+        # task, compiled since, has the new one: the old text is still the organiser's, and the declaration is complete.
+        from display.models import CompiledNavigationTask
+
+        with patch(NOW, return_value=BEFORE_TAKEOFF):
+            self.put(self.pilot, self.full_declaration())
+        compiled = CompiledNavigationTask.objects.get(navigation_task=self.navigation_task)
+        compiled.compiled_payload = {
+            **compiled.compiled_payload,
+            "validation_errors": ["The route needs a route line. Use the Route waypoint tool to place the waypoints."],
+        }
+        compiled.save()
+        config = Contestant.objects.get(pk=self.contestant.pk).contestanttaskconfiguration
+        config.validation_errors = [
+            "Missing required route feature: route_path",
+            "Route feature not allowed for this task type: dummy_waypoint",
+        ]
+        config.save()
+        with patch(NOW, return_value=BEFORE_TAKEOFF):
+            pilot = self.pilot.get(self.url).json()["status"]
+            organiser = self.organiser.get(self.url).json()["status"]["errors"]
+        self.assertEqual([], pilot["errors"])
+        self.assertEqual("complete", pilot["state"])
+        self.assertIn("Missing required route feature: route_path", organiser)
+
 
 class TestCutOff(PilotDeclarationTestBase):
     def test_the_cut_off_is_the_take_off_time(self):
