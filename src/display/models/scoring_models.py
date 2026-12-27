@@ -6,8 +6,6 @@ ANOMALY = "anomaly"
 INFORMATION = "information"
 DEBUG = "debug"
 ANNOTATION_TYPES = [(ANOMALY, "Anomaly"), (INFORMATION, "Information"), (DEBUG, "Debug")]
-# The score kinds (display.calculators.update_score_message) of the entries the live map gets whatever their type.
-MAP_SCORE_KINDS = ("achievement", "percentage_penalty")
 
 
 class ScoreLogEntry(models.Model):
@@ -52,14 +50,12 @@ class ScoreLogEntry(models.Model):
     def shown_on_map(cls, contestant) -> models.QuerySet:
         """
         The contestant's entries the live map gets (its score log, gates table and replay scores, which add them up):
-        the penalties, logged as anomalies, and what a quality task's pilot earns or loses as a percentage, whatever
-        they are logged as. Turnpoint hunt targets, time gates and the sequence bonus, 2.A3's declared points and
-        2.B3's duration are achievements logged as information: without them the replay scored a hunt pilot 0 and the
-        log said nothing had been scored. The same in real time (websocket) and in a replay (score data).
+        the anomalies, and every entry with points whatever it is logged as. Turnpoint hunt targets, time gates and the
+        sequence bonus, 2.A3's declared points, 2.B3's duration and the 2.A7 circle's result ("circle lost ... points")
+        are logged as information: without them the replay scored a hunt pilot 0 and a circle pilot the full 250, and
+        the log said nothing had been scored. The same in real time (websocket) and in a replay (score data).
         """
-        return contestant.scorelogentry_set.filter(
-            models.Q(type=ANOMALY) | models.Q(score_kind__in=MAP_SCORE_KINDS)
-        )
+        return contestant.scorelogentry_set.filter(models.Q(type=ANOMALY) | ~models.Q(points=0))
 
     @classmethod
     def push(cls, entry):

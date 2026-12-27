@@ -5193,6 +5193,7 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 "compiled_fuel_review": compiled_fuel_review,
                 "scoring_model": scoring.model,
                 "qmax_policy": scoring.qmax_policy,
+                "qmax_absolute_reference": scoring.absolute_reference,
                 "task_value": scoring.task_value,
                 "score_measures": score_measures(task_type),
             }
