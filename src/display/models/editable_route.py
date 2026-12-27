@@ -207,6 +207,16 @@ class EditableRoute(models.Model):
             errors.extend(validate_corridor(waypoint_list))
         return errors
 
+    def get_corridor_warnings(self, route, corridor_width: Optional[float] = None) -> list[str]:
+        """
+        The warnings about how the corridor of [route], a route made from this one for a task, will be drawn (sharp turns
+        with a wide corridor). Nothing for a route without a corridor (precision tasks, 2.A1 to 2.A7, poker, landing):
+        its turns draw no corridor, so there is nothing for the organiser to look at.
+        """
+        if not getattr(route, "corridor_polygon", None):
+            return []
+        return self.get_validation_errors(corridor_width=corridor_width)
+
     def get_features_type(self, feature_type: str) -> list[dict]:
         return [
             item for item in self.route["features"] if item.get("properties", {}).get("featureType") == feature_type

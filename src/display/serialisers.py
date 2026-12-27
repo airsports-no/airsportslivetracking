@@ -3329,7 +3329,7 @@ class NavigationTaskEditableRoutReferenceSerialiser(serializers.ModelSerializer)
                 )
             except CoreValidationError as e:
                 raise ValidationError(e)
-            warnings = editable_route.get_validation_errors(corridor_width=corridor_width)
+            warnings = editable_route.get_corridor_warnings(route, corridor_width=corridor_width)
 
             validated_data["contest"] = contest
             validated_data["route"] = route
