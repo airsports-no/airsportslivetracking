@@ -34,7 +34,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | C3 | `task2.a3` | Task 2.A3 Contract navigation with time controls | done (to update: free turn points on the live map) |
 | C4 | `task2.a4` | Task 2.A4 Navigation over a known circuit | draft (awaiting review) (2026-12-27; two pilots fly the same late WP 3, one with a declared time made with the new `--declare-times`; hidden gates unticked from Timing Check so they score Vh 100 as the docs say; three website findings, see site-recipes) |
 | C5 | `task2.a5` | Task 2.A5 Navigation with unknown legs | done |
-| C6 | `task2.a6` | Task 2.A6 Turnpoint hunt | planned |
+| C6 | `task2.a6` | Task 2.A6 Turnpoint hunt | draft (awaiting review) (2026-12-27; three pilots: 1000, 880 with CP2 25 s late, 640 with TP 3 skipped and the 250 sequence bonus lost; no flight order chapter, because the 2.A6 flight order fails; new `--targets`, `<point>:skip` and `tutorial_skip_thumbnail`; website findings, see site-recipes) |
 | C7 | `task2.a7` | Task 2.A7 Circle | planned |
 | C8 | `task2.a8` | Task 2.A8 Precision navigation Air Nav Race | planned |
 | C9 | `task2.b2` | Task 2.B2 Limited fuel turnpoint hunt | planned |

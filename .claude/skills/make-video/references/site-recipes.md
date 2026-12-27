@@ -444,3 +444,46 @@ mechanism; what to know when writing:
 - **Before 08:00 the entry's 06:30 is in the future**: a script that creates its flight for "today 06:30" uses `const DAY = new Date().getHours() < 8 ? -1 : 0` and `day(DAY)` (the site accepts dates in the past), or `tutorial_flights` refuses.
 - **A phone clip now fills the frame's height** (`phoneClipLayout` in `src/shared/clip.ts`): the phone on the right, about 900 px high, and the narration line being said set large on the left (the bottom captions are not drawn meanwhile). Give `says` lines moments of the clip; a line waits for the one before it, so a spoken line longer than its slot pushes the rest later and the lint says `clip-length`: leave about 1 s of slack per line, or cut the footage longer.
 - **The app clip from ONE recording**: `node app/record-app.mjs clip own-flight` (about 80 s: pre-flight, play, Later, Timer, stop and confirm); the status bar clock stays the same through the file, so cuts of it never jump (cuts of several recordings did). Taps on the file land about 1.0 s after their logged time (`"offset": 1.0` in the cut spec). `app/cut-clip.mjs` now cuts several segments of one file.
+
+## 2.A6 Turnpoint hunt (checked 2026-12-27, task2.a6)
+
+- **Guide**: `getByRole("button", { name: /^2\.A6 Turnpoint hunt/ })`. Steps `[data-step="known_time_gate"]` ("1. Compulsory (timed)
+  points": its tool is already on, so click the map straight away; clicking a button inside the active step closes the guide) and
+  `[data-step="catalogue_turnpoint"]` ("2. Free catalogue targets"); the guide moves on by itself after the third point. Points are named
+  CP1, CP2, CP3 (no space) and TP 1, TP 2... Escape ends the tool. A target earns nothing without a Score Value: click it, Edit Point,
+  `getByPlaceholder("Optional")`, close with `button[title="Close"]`.
+- **Geometry that works** (`map.view(60.805, 11.225, 12)`): CP1 60.765,11.11; TP 1 60.805,11.12; CP2 60.84,11.19; TP 2 60.852,11.27;
+  TP 3 60.82,11.335; CP3 60.785,11.33 (a clockwise round). An earlier layout where TP 3 lay off the way to CP3 cost the skipping pilot
+  CP1 too: the gate lines are oriented by the declared sequence, so keep every leg of the round going roughly forward.
+- **Saving the route hangs the local Celery worker** (finding): a route without a route path plots nothing, the thumbnail's axes get the
+  world extent and `ax.add_image` fetches world tiles (10 GB, ignores SIGTERM). Every later Celery task, flight orders included, waits.
+  Run `tutorial_skip_thumbnail --owner ... --route ...` hidden right after Save Route (it SIGKILLs the task; DEBUG only). Screenshot:
+  `tutorials/out/findings/task2.a6-route-thumbnail-hangs-celery-2026-12-27.png`.
+- **Task dialog**: option "2.A6 Turnpoint hunt", scorecard "CIMA Precision 2026", "How this task is scored" box with "Scaled against the
+  best pilot" chosen. No Continue dialog.
+- **Scorecard** (`getByRole("link", { name: "Scorecard" })` on the task page): every hunt setting is under Duration > "Advanced (9)":
+  `getByRole("button", { name: /^Duration/ })`, then `card.locator('.collapse > input[type="checkbox"]').check()`. Fields
+  `#compulsory_timing_tolerance_seconds` (10), `#turnpoint_hunt_time_gate_value` (200), `#turnpoint_hunt_sequence_bonus` (0 by default,
+  so no bonus until the organiser sets one); the field's box is `locator('#id').locator("xpath=..")`. After an edit the card's h3 gets a
+  badge, so find the card with `page.locator(".card").filter({ has: page.locator("h3", { hasText: /^Duration/ }) })`.
+- **Declaration** `/declaration/<contestant>`: cards "Times" (minutes and seconds after the start for each CP) and "Your targets, in
+  order" (lanes "Before CP1", "Between CP1 and CP2", ...), button "Save declaration".
+- **Flights**: `tutorial_flights --flights 3 --recipe paths --paths "CP2:25s;TP 3:skip" --targets "TP 1,TP 2,TP 3"` with a 250 bonus
+  gives 1000 (1250 raw), 880 (1100: 15 s beyond the tolerance, -150) and 640 (800: TP 3's 200 and the bonus lost). Pilot 1 flies CP1
+  06:20:00 to CP3 06:27:14; at speed 8 the round takes about 70 s of video including the approach.
+- **Flight order: cannot be generated** (finding): `generate_flight_orders.py` calls `contestant.starting_point_time_local.strftime`,
+  and `Contestant.starting_point_time` comes from `route.waypoints[0]`, which a hunt route does not have. No flight order chapter.
+  `tutorial_flights`'s flight-order paths for such a task lead nowhere. Screenshot and traceback:
+  `tutorials/out/findings/task2.a6-flight-order-fails-no-starting-point-2026-12-27.*`.
+- **Live map**: targets and CPs are drawn as gate lines with labels such as "CP2 06:23:05". With `&contestant=` the map follows the pilot;
+  hide the side panel with `getByRole("button", { name: "Hide the ranking panel" })` and zoom out once (`.leaflet-container` focus,
+  `keyboard.press("Minus")`) to see the whole round. Without autoplay, press `getByRole("button", { name: "Play", exact: true })` in the
+  first tied line. The Ranking tab exists only once a pilot is selected; the first selection is made from the plain list.
+- **Live map findings**: (1) the ranking and the follow bar show 0 for every hunt pilot after landing, though the gate table summary says
+  "→ 1000/880/640" and `ContestantTrack.score` is right; the log says "Nothing has been scored yet"
+  (`out/findings/task2.a6-live-map-ranking-and-follow-bar-0-log-empty-2026-12-27.png`). (2) In a replay with `&contestant=` the gate table
+  shows every actual time and the total before take-off (`...-gate-table-shows-future-crossings-in-replay-...png`). (3) The sequence
+  bonus is merged into CP3's row: Raw +450 and an orange "+60 s" offset though CP3 was on time (`...-bonus-shown-as-cp3-offset-plus-60s-...png`).
+  The video says (1) honestly in one sentence and uses the gate tables for the result.
+- **Minor**: the General card of a fresh task's scorecard shows the "differs from standard" dot; the task page describes every target as
+  "Every target collected, in the pilot's declared sequence".

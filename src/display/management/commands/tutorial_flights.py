@@ -99,7 +99,15 @@ class Command(BaseCommand):
             "e.g. 'WP 2:700,WP 3:700;WP 2:-700,WP 3:-700;WP 4:800'. The first pilot is perfect, the others have no other error. "
             "For flights that pass through a zone, beside it, or round it. An item can also be '<gate>:<seconds>s' (that many "
             "seconds late at the gate, negative: early) or '<gate>:cut' (the curved leg that ends at the gate flown straight, "
-            "leaving out the curve and its hidden gates), e.g. 'WP 2:14s;WP 3:cut'.",
+            "leaving out the curve and its hidden gates), e.g. 'WP 2:14s;WP 3:cut'. In contract navigation and the turnpoint hunts "
+            "the items are '<gate>:<seconds>s' at a timed point, '<point>:skip' (a declared catalogue point not flown) and "
+            "'<gate>:<metres>', e.g. 'CP 2:25s;TP 3:skip'.",
+        )
+        parser.add_argument(
+            "--targets",
+            metavar="POINTS",
+            help="Contract navigation and the turnpoint hunts: catalogue points that every pilot declares and flies, separated "
+            "by ',', e.g. 'TP 1,TP 2,TP 3' (the generator otherwise picks two or three at random for each pilot).",
         )
         parser.add_argument(
             "--skip-procedure-turns",
@@ -156,6 +164,7 @@ class Command(BaseCommand):
                 skip_gates=tutorial_flights.parse_skip_gates(options["skip_gates"]),
                 reverse_gates=tutorial_flights.parse_places(options["reverse_gates"], "--reverse-gates"),
                 declare_times=tutorial_flights.parse_declare_times(options["declare_times"]),
+                targets=[name.strip() for name in (options["targets"] or "").split(",") if name.strip()],
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error

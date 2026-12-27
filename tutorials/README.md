@@ -328,6 +328,14 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   declaration is optional and a declared time replaces the calculated one at that point only) and 2.A1/2.A2 (the other points get
   their calculated times). `scripts/task2.a4.ts` flies `--recipe paths --paths "WP 3:40s;WP 3:0s" --declare-times "3:WP 3:40s"`: two
   pilots with the same late turn point, one with a declaration and one without.
+- **Hunts and contracts** (2.A6, 2.A3; since 2026-12-27): `--recipe paths` also works for them. Each later pilot's path holds
+  `<point>:<seconds>s` (late at a compulsory point) or `<point>:skip` (a declared target left out); for example
+  `--paths "CP2:25s;TP 3:skip"`. `--targets "TP 1,TP 2,TP 3"` makes every pilot declare and fly those catalogue points (by default the
+  generator picks some at random). `scripts/task2.a6.ts` uses both: 1000, 880 (CP2 25 s late) and 640 (TP 3 and the sequence bonus lost).
+- **A route without a route path** (2.A6, 2.B2, 2.A7, 2.B3): saving it queues a thumbnail that fetches map tiles for the whole world and
+  blocks the only local Celery worker (flight orders included) for good (finding 2026-12-27). Right after Save Route, run
+  `backend("tutorial_skip_thumbnail", ["--owner", account.email, "--route", ROUTE])` in a hidden part: it kills that thumbnail task
+  (development only).
 - **Procedure turns.** Every pilot of a gate-timed task flies the procedure turns its route asks for (a turn of 90 degrees or more at a
   turning point, in a task whose scorecard uses procedure turns, such as FAI Precision 2020): on past the gate, the long way round, and
   back across it onto the next leg. Until 2026-12-27 they flew straight on and every pilot got the missed procedure turn's 200 points.

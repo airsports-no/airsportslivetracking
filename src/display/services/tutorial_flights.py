@@ -124,9 +124,12 @@ RECIPE_WIDE = "wide"
 # (`paths`, "WP 2:700,WP 3:700;WP 4:-800": one path for each pilot after the first, the paths in turn when there are more pilots), and
 # no other error. For a flight that passes beside a zone, through it, or round it (a zone drawn on a leg or at the inside of a turn).
 # An item of a path can also be "<gate>:<seconds>s" (that many seconds late at the gate, negative: early) or "<gate>:cut" (the curved
-# leg that ends at the gate flown as a straight line, which leaves out the curve and the hidden gates on it: 2.A1).
+# leg that ends at the gate flown as a straight line, which leaves out the curve and the hidden gates on it: 2.A1). In a turnpoint hunt
+# or contract navigation the paths' items are the errors of that family: "<gate>:<seconds>s" at a timed point, "<point>:skip" (a
+# declared catalogue point that is not flown) and "<gate>:<metres>" (wide of a gate, missed beyond half its width).
 RECIPE_PATHS = "paths"
 PATH_CUT = "cut"
+PATH_SKIP = "skip"
 RECIPES = (RECIPE_CLEAN, RECIPE_TYPICAL, RECIPE_MIXED, RECIPE_WIDE, RECIPE_PATHS)
 DEFAULT_WIDE_METRES = 700.0
 
@@ -141,7 +144,8 @@ class PathSeconds:
 def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
     """The paths of --paths: pilots separated by ';', the items of one pilot by ',', each item "<gate>:<metres>" (metres to the
     right of the gate centre, negative: to the left), "<gate>:<seconds>s" (late at the gate, negative: early, as a PathSeconds) or
-    "<gate>:cut" (the curved leg to the gate flown straight, as PATH_CUT). Raises FlightsError for what it cannot read."""
+    "<gate>:cut" (the curved leg to the gate flown straight, as PATH_CUT) or "<point>:skip" (hunts and contract: a declared catalogue
+    point not flown, as PATH_SKIP). Raises FlightsError for what it cannot read."""
     paths = []
     for pilot in (text or "").split(";"):
         offsets = []
@@ -151,8 +155,8 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
             gate, separator, raw = item.rpartition(":")
             raw = raw.strip()
             value: object = None
-            if raw.lower() == PATH_CUT:
-                value = PATH_CUT
+            if raw.lower() in (PATH_CUT, PATH_SKIP):
+                value = raw.lower()
             else:
                 seconds = raw.lower().endswith("s")
                 try:
@@ -163,8 +167,8 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
                     value = PathSeconds(number) if seconds else number
             if not separator or not gate.strip() or value is None:
                 raise FlightsError(
-                    f"--paths: {item.strip()!r} is not <gate>:<metres>, <gate>:<seconds>s or <gate>:cut "
-                    "(for example 'WP 3:-700', 'WP 3:15s' or 'WP 3:cut')."
+                    f"--paths: {item.strip()!r} is not <gate>:<metres>, <gate>:<seconds>s, <gate>:cut or <point>:skip "
+                    "(for example 'WP 3:-700', 'WP 3:15s', 'WP 3:cut' or 'TP 2:skip')."
                 )
             offsets.append((gate.strip(), value))
         if offsets:
@@ -586,13 +590,18 @@ def _fly_family(
     clean_seen: int,
     skip_gates: Sequence[str] = (),
     reverse: bool = False,
+    path: Optional[list[tuple[str, object]]] = None,
+    targets: Sequence[str] = (),
 ):
     """The flight of a pilot of a family other than the gate-timed one: the errors of family_errors, and when the generator
     refuses them for this route, the mild ones (timing), and then none. The plan says what was flown. [skip_gates] (poker run):
     gates this pilot leaves out as well, asked for by name, which are never dropped; [reverse] (poker run): the gates are flown from
-    the last to the first."""
+    the last to the first. [path] (contract, hunts; the recipe `paths`): this pilot's errors instead, flown as asked or not at all.
+    [targets] (contract, hunts): catalogue points every pilot declares and flies (more may be chosen besides)."""
     task = contestant.navigation_task
     number = contestant.contestant_number
+    if path is not None:
+        return _fly_family_path(contestant, plan, seed, family, path, targets)
     rng = random.Random(seed * 1000 + number)
     errors = family_errors(task, family, plan.role, rng, clean_seen, contestant)
     if skip_gates or reverse:
@@ -627,11 +636,15 @@ def _fly_family(
     for attempt in attempts:
         try:
             options: dict = {"seed": seed + number}
+            if targets:
+                options["include_points"] = list(targets)
             chosen = None
             if attempt:
                 chosen = _translate_errors(task, attempt)
                 options.update(chosen.options)
-                options.update(deviations=chosen.deviations, include_points=chosen.include_points)
+                options.update(
+                    deviations=chosen.deviations, include_points=list(dict.fromkeys([*targets, *chosen.include_points]))
+                )
             flight = synthetic_flight_for(contestant, **options)
         except (SyntheticFlightError, ValidationError) as error:
             last_error = error
@@ -648,6 +661,42 @@ def _fly_family(
     raise SyntheticFlightError(str(last_error))
 
 
+def _fly_family_path(
+    contestant, plan: Plan, seed: int, family: str, path: list[tuple[str, object]], targets: Sequence[str]
+):
+    """A contract or hunt pilot's flight with exactly the errors of [path] (the recipe `paths`): "<gate>:<seconds>s" late at a
+    timed point, "<point>:skip" a declared catalogue point not flown, "<gate>:<metres>" wide of a gate. No fallback: a path that
+    cannot be flown fails the command rather than become another flight unseen."""
+    if family not in (CONTRACT, HUNT):
+        raise SyntheticFlightError(
+            "--paths is for gate-timed tasks, contract navigation and the turnpoint hunts, not for this task type."
+        )
+    errors: list[dict] = []
+    for gate, value in path:
+        if value == PATH_SKIP:
+            errors.append({"key": "skipped_point", "point": gate})
+        elif value == PATH_CUT:
+            raise SyntheticFlightError("--paths: '<gate>:cut' is for a curved leg of a gate-timed task.")
+        elif isinstance(value, PathSeconds):
+            errors.append({"key": "time_offset", "gate": gate, "seconds": value.seconds})
+        else:
+            errors.append({"key": "wide_of_gate", "gate": gate, "metres": value})
+    try:
+        chosen = _translate_errors(contestant.navigation_task, errors)
+    except ValidationError as error:
+        raise SyntheticFlightError(f"--paths: {' '.join(error.messages)}") from error
+    flight = synthetic_flight_for(
+        contestant,
+        seed=seed + contestant.contestant_number,
+        deviations=chosen.deviations,
+        include_points=list(dict.fromkeys([*targets, *chosen.include_points])),
+        **chosen.options,
+    )
+    plan.deviations = list(chosen.deviations)
+    plan.extra = [describe_error(error) for error in errors if error["key"] not in DEVIATION_KEYS]
+    return flight
+
+
 def make_flight(
     recipe_roles: dict[int, str],
     wide_gate: Optional[str] = None,
@@ -657,6 +706,7 @@ def make_flight(
     skip_gates: Optional[dict[int, list[str]]] = None,
     reverse_gates: frozenset[int] = frozenset(),
     declare_times: Optional[dict[int, dict[str, float]]] = None,
+    targets: Sequence[str] = (),
 ):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
     gates the route has (not the demonstration route's), by the family of the task type (see the module text).
@@ -666,7 +716,8 @@ def make_flight(
     Every pilot flies the procedure turns the route asks for (gate-timed tasks), as a pilot of the task would; the pilots whose
     place among the pilots made (1 = the first) is in [skip_procedure_turns] fly straight on at them instead (a missed procedure
     turn). [declare_times]: the pilots (by place) who declare a time at single gates before they fly, as seconds added to the
-    calculated time (declare_shifted_times); the flight then flies to the declared time."""
+    calculated time (declare_shifted_times); the flight then flies to the declared time. [targets] (contract, hunts): catalogue points
+    every pilot declares and flies, so that the pilots fly the same targets (the generator otherwise picks two or three at random)."""
 
     first_clean = min((number for number, role in recipe_roles.items() if role == ROLE_CLEAN), default=None)
 
@@ -677,6 +728,10 @@ def make_flight(
         family = error_family(contestant.navigation_task)
         place = sorted(recipe_roles).index(number) + 1 if number in recipe_roles else 1
         if family != GATE_TIMED:
+            path = None
+            if paths and plan.role == ROLE_WIDE_TURN:
+                rank = sorted(n for n, role in recipe_roles.items() if role == ROLE_WIDE_TURN).index(number)
+                path = paths[rank % len(paths)]
             return _fly_family(
                 contestant,
                 plan,
@@ -685,7 +740,11 @@ def make_flight(
                 clean_seen,
                 skip_gates=(skip_gates or {}).get(place, ()),
                 reverse=place in reverse_gates,
+                path=path,
+                targets=targets,
             )
+        if targets:
+            raise SyntheticFlightError("--targets is for contract navigation and the turnpoint hunts.")
         if (skip_gates or reverse_gates) and family == GATE_TIMED:
             raise SyntheticFlightError("--skip-gates and --reverse-gates are for a poker run only.")
         declared = (declare_times or {}).get(place)
@@ -706,6 +765,10 @@ def make_flight(
                 if gate not in every_gate:
                     raise SyntheticFlightError(
                         f"--paths: the route has no gate {gate!r} (it has {', '.join(every_gate)})."
+                    )
+                if value == PATH_SKIP:
+                    raise SyntheticFlightError(
+                        "--paths: '<point>:skip' is for contract navigation and the turnpoint hunts."
                     )
                 if value == PATH_CUT:
                     deviations.append(CutCurve(gate, _gate_before_curve(contestant.navigation_task, gate)))
@@ -898,6 +961,7 @@ def add_flights(
     skip_gates: Optional[dict[int, list[str]]] = None,
     reverse_gates: frozenset[int] = frozenset(),
     declare_times: Optional[dict[int, dict[str, float]]] = None,
+    targets: Sequence[str] = (),
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
@@ -972,7 +1036,15 @@ def add_flights(
             with seeded_cards(seed):
                 result.flights, result.scoring_seconds = fly_and_score(
                     contestants, seed, make_flight(
-                        roles, wide_gate, wide_metres, paths, skip_procedure_turns, skip_gates, reverse_gates, declare_times
+                        roles,
+                        wide_gate,
+                        wide_metres,
+                        paths,
+                        skip_procedure_turns,
+                        skip_gates,
+                        reverse_gates,
+                        declare_times,
+                        targets,
                     )
                 )
             time_cards_at_crossings(task)
