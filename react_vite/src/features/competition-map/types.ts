@@ -361,6 +361,7 @@ export interface GateResult {
   time_check: boolean;
   /** A secret or unknown-leg gate: shown only where the task shows secrets and the viewer has them on. */
   hidden: boolean;
+  /** The required time; null at a gate whose time does not score (time_check false). */
   planned: string | null;
   actual: string | null;
   /** Crossing minus required time at a gate with a time check, in seconds (positive is late). */

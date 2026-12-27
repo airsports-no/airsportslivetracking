@@ -83,6 +83,8 @@ class TestGateResults(TestCase):
         self.assertEqual(results["SP"]["points"], 3.0)
         # No time check: crossed, but no offset
         self.assertIsNone(results["TP1"]["offset_seconds"])
+        self.assertIsNone(results["TP1"]["planned"])  # no required time where the time does not score
+        self.assertEqual(results["SP"]["planned"], at(0).isoformat())
         self.assertFalse(results["TP1"]["missed"])
         self.assertIsNotNone(results["TP1"]["actual"])
         # A secret gate is there, marked, for the map to hide
@@ -106,6 +108,7 @@ class TestGateResults(TestCase):
             with self.subTest(task_subtype=task_subtype):
                 results = self.results(planned, actual, entries, task_subtype=task_subtype)
                 self.assertEqual(results["SC1"]["time_check"], timed)
+                self.assertEqual(results["SC1"]["planned"], at(450).isoformat() if timed else None)
                 self.assertTrue(results["SC1"]["missed"])
                 self.assertEqual(results["SC1"]["points"], -250.0)
                 # Only the hidden gates: the other gates keep their own time check.

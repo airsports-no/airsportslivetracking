@@ -56,8 +56,8 @@ def _as_datetime(value) -> Optional[datetime.datetime]:
 def gate_results_for(contestant) -> list[dict]:
     """
     Each gate of the contestant's route in order with how it went, for the live map's flight list, gates table and
-    replay: the planned (required) time, the actual crossing time (ActualGateTime, recorded by the orchestrator), the
-    offset at a gate whose time scores (seconds, positive is late), whether it was missed, and the points of its
+    replay: the planned (required) time and the offset (seconds, positive is late) at a gate whose time scores, the
+    actual crossing time (ActualGateTime, recorded by the orchestrator), whether it was missed, and the points of its
     timing result or of missing it. Secret and unknown-leg gates are included and marked while the task shows secrets
     (so the viewer's own switch can hide them at once); a task that keeps them hidden never sends them at all.
     """
@@ -103,7 +103,9 @@ def gate_results_for(contestant) -> list[dict]:
                 "type": waypoint.type,
                 "time_check": time_check,
                 "hidden": waypoint.type in HIDDEN_GATES,
-                "planned": planned_time.isoformat() if planned_time else None,
+                # The required time: none at a gate whose time does not score (a gate without a time check, a 2.A1
+                # hidden gate), where the plan's time is no requirement. The schedule stays in the contestant's gate_times.
+                "planned": planned_time.isoformat() if planned_time and time_check else None,
                 "actual": actual_time.isoformat() if actual_time else None,
                 "offset_seconds": offset,
                 "missed": actual_time is None and miss is not None,
