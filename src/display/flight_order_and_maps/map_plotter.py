@@ -1871,6 +1871,35 @@ def plot_unknown_legs_segments(
     return new_paths
 
 
+def plot_runway_gates(route: Route, colour: str, line_width: float) -> int:
+    """
+    The take-off and landing gate lines of a task without a route (2.A6, 2.B2, 2.A7, 2.B3), which plot_precision_track
+    only draws along a route: a 2.B3 map with only its gates is framed on them (get_plot_extent) and must show them.
+    Returns the number of gates drawn.
+    """
+    drawn = 0
+    for gate in list(route.takeoff_gates or []) + list(route.landing_gates or []):
+        points = [point for point in (getattr(gate, "gate_line", None) or []) if len(point) == 2]
+        if len(points) < 2:
+            continue
+        latitudes, longitudes = zip(*points)
+        plt.plot(longitudes, latitudes, transform=PSEUDO_MERCATOR_SPHERE, color=colour, linewidth=line_width * 2)
+        name = getattr(gate, "name", "")
+        if name:
+            plt.text(
+                longitudes[-1],
+                latitudes[-1],
+                " " + name,
+                transform=PSEUDO_MERCATOR_SPHERE,
+                color=colour,
+                fontsize=8,
+                verticalalignment="center",
+                clip_on=True,
+            )
+        drawn += 1
+    return drawn
+
+
 def plot_catalogue_targets(targets: list[dict], colour: str, scorecard: Optional["Scorecard"] = None):
     marker_style_by_kind = {
         "catalogue_turnpoint": {"marker": "o", "markersize": 10, "fillstyle": "none"},
@@ -1990,6 +2019,20 @@ def _collect_lon_lat_pairs(coordinates) -> list[tuple[float, float]]:
     return pairs
 
 
+def _unwrapped_longitudes(longitudes: list[float]) -> list[float]:
+    """
+    The longitudes on the shortest arc that holds them all, without a jump at the antimeridian: points at 179.9 and
+    -179.9 become 179.9 and 180.1 (an arc 0.2 degrees wide), not -179.9 and 179.9 (centred on 0 degrees). The arc
+    starts after the largest gap between the sorted longitudes, counting the gap across the antimeridian.
+    """
+    ordered = sorted(longitudes)
+    gaps = [(ordered[index + 1] - ordered[index], index + 1) for index in range(len(ordered) - 1)]
+    gaps.append((ordered[0] + 360 - ordered[-1], 0))
+    _, start_index = max(gaps)
+    start = ordered[start_index]
+    return [longitude + 360 if longitude < start else longitude for longitude in longitudes]
+
+
 def editable_route_thumbnail_extent(editable_route: EditableRoute) -> Optional[tuple[float, float, float, float]]:
     """
     (lon_min, lon_max, lat_min, lat_max) framing every located feature of the route - the route path, but also the
@@ -2005,7 +2048,7 @@ def editable_route_thumbnail_extent(editable_route: EditableRoute) -> Optional[t
                 pairs.append((longitude, latitude))
     if not pairs:
         return None
-    longitudes = [pair[0] for pair in pairs]
+    longitudes = _unwrapped_longitudes([pair[0] for pair in pairs])
     latitudes = [pair[1] for pair in pairs]
     centre_latitude = (min(latitudes) + max(latitudes)) / 2
     centre_longitude = (min(longitudes) + max(longitudes)) / 2
@@ -2021,6 +2064,9 @@ def editable_route_thumbnail_extent(editable_route: EditableRoute) -> Optional[t
     )
     lat_min = max(centre_latitude - latitude_span / 2, -_THUMBNAIL_MAXIMUM_LATITUDE)
     lat_max = min(centre_latitude + latitude_span / 2, _THUMBNAIL_MAXIMUM_LATITUDE)
+    if centre_longitude > 180:
+        centre_longitude -= 360
+    # The map cannot cross the antimeridian: a route over it is framed on the side of its centre.
     lon_min = max(centre_longitude - longitude_span / 2, -180.0)
     lon_max = min(centre_longitude + longitude_span / 2, 180.0)
     if lat_min >= lat_max or lon_min >= lon_max:
@@ -2312,9 +2358,14 @@ def plot_route(
     elif contestant is not None and not task_type.has_backbone:
         # A task without a route (2.A6, 2.B2, 2.A7): the targets the pilot's declared sequence does not visit (all of
         # them where nothing is declared) are still on the pilot's map.
+        # The circle's markers (2.A7) are its geometry - the rings, the entry line and the legs, drawn by
+        # plot_catalogue_targets - and plot_precision_track does not draw the compiled SP, X, CM and WP: they stay
+        # whatever the pilot's route holds. A hunt's targets on the pilot's route are drawn with the route, not twice.
         rendered_names = {waypoint.name for waypoint in render_waypoints}
         task_catalogue_targets = [
-            target for target in get_task_catalogue_targets(task) if target.get("name") not in rendered_names
+            target
+            for target in get_task_catalogue_targets(task)
+            if target.get("name") not in rendered_names or str(target.get("kind") or "").startswith("circle_")
         ]
     if task_type.has_unknown_legs and task_catalogue_targets:
         render_waypoints = []
@@ -2362,6 +2413,8 @@ def plot_route(
         paths = []
     if contestant is None or not task_type.has_backbone:
         plot_catalogue_targets(without_hidden_gate_markers(task_catalogue_targets), colour, task.scorecard)
+    if not task_type.has_backbone:
+        plot_runway_gates(route, colour, line_width)
     plot_prohibited_zones(route, imagery.crs, ax)
     buffer = [patheffects.withStroke(linewidth=3, foreground="w")]
     if contestant is not None:
