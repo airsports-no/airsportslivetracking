@@ -12,6 +12,7 @@ Celery worker grew to 10 GB, ignored SIGTERM, and blocked every task behind it, 
 import itertools
 from unittest.mock import patch
 
+from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase
 from shapely.geometry import box
 
@@ -138,6 +139,18 @@ class TestPlotEditableRouteThumbnail(TestCase):
         editable_route.refresh_from_db()
         self.assertFalse(editable_route.thumbnail)
 
+    def test_update_thumbnail_removes_the_old_thumbnail_when_nothing_is_left_to_frame(self):
+        editable_route = EditableRoute.objects.create(
+            name="Emptied", route={"type": "FeatureCollection", "features": [EMPTY_ROUTE_PATH]}
+        )
+        editable_route.thumbnail.save("Emptied_thumbnail.png", ContentFile(b"old picture"), save=True)
+        self.assertTrue(editable_route.thumbnail)
+
+        editable_route.update_thumbnail()
+
+        editable_route.refresh_from_db()
+        self.assertFalse(editable_route.thumbnail)
+
 
 class TestEditableRouteThumbnailExtent(SimpleTestCase):
     def test_extent_contains_every_feature_with_a_margin(self):
@@ -189,6 +202,21 @@ class TestEditableRouteThumbnailExtent(SimpleTestCase):
 
         self.assertLessEqual(lon_max - lon_min, THUMBNAIL_MAXIMUM_SPAN_DEGREES)
         self.assertLessEqual(lat_max - lat_min, THUMBNAIL_MAXIMUM_SPAN_DEGREES)
+
+    def test_a_route_over_the_antimeridian_is_framed_where_it_is(self):
+        editable_route = _hunt_route(
+            _point("catalogue_turnpoint", "CP1", 179.9, -17.0),
+            _point("catalogue_turnpoint", "CP2", -179.9, -17.1),
+        )
+
+        lon_min, lon_max, lat_min, lat_max = editable_route_thumbnail_extent(editable_route)
+
+        # Near the points (one side of the antimeridian), not centred on 0 degrees nor the maximum span wide
+        self.assertGreater(lon_min, 170)
+        self.assertLessEqual(lon_max, 180)
+        self.assertLess(lon_max - lon_min, 1)
+        self.assertLess(lat_min, -17.1)
+        self.assertGreater(lat_max, -17.0)
 
     def test_no_located_feature_gives_no_extent(self):
         self.assertIsNone(editable_route_thumbnail_extent(_hunt_route()))

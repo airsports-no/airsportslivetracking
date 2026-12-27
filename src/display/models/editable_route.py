@@ -652,6 +652,9 @@ class EditableRoute(models.Model):
                     ContentFile(thumbnail_data.getvalue()),
                     save=True,
                 )
+            elif self.thumbnail:
+                # Nothing located to frame any more (every feature removed): the old picture no longer shows the route.
+                self.thumbnail.delete(save=True)
         except Exception:
             logger.exception(f"Failed updating thumbnail for EditableRoute {self.pk}")
 
