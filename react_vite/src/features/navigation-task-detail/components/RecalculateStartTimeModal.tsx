@@ -75,10 +75,11 @@ const RecalculateStartTimeModal = forwardRef<HTMLDialogElement, RecalculateStart
           </form>
           <h3 className="font-bold text-lg">Recalculate with new start time</h3>
           <p className="py-2 text-sm text-gray-500">
-            Replaces this contestant with a new one sharing the same team, positions and uploaded track, and scores the
-            flight again from them. All current scores are discarded. The field holds the flight's current starting-point
-            time: keep it to score the flight again with its own take-off, tracker start and finish times; a changed time
-            moves them.
+            Replaces this contestant with a new one sharing the same team and uploaded track, and scores the flight again
+            from its uploaded track or, without one, from the tracker's positions in its tracking window. All current
+            scores are discarded. If there are no positions, nothing is changed. The field holds the flight's current
+            starting-point time: keep it to score the flight again with its own take-off, tracker start and finish times;
+            a changed time moves them.
           </p>
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <input

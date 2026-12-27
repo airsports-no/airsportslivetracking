@@ -48,7 +48,7 @@ const ContestantActionsMenu: React.FC<ContestantActionsMenuProps> = ({
 
   const handleRecalculateTrack = async () => {
     if (recalculating || !window.confirm(
-        'Score this flight again from its track loaded again from the tracker? An uploaded track, or a flight the tracker has no positions for, is scored again from its stored positions.'
+        'Score this flight again from its track loaded again from the tracker (or from its uploaded track, if it has one)? If there are no positions, nothing is changed.'
       )) return;
     setRecalculating(true);
     try {
