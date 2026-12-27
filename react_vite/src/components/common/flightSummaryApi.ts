@@ -109,10 +109,17 @@ async function errorDetail(response: Response): Promise<string> {
   }
 }
 
+/**
+ * The summaries are always asked for in the organiser's view: while a task hides its secret gates the server gives them
+ * only to those who may change the contest (anybody else is told there is none), and ignores the request from anybody
+ * else. These answers are private to the user, never cached by the CDN.
+ */
+const ORGANISER_VIEW = 'organiser_view=true';
+
 /** The flight's newest summary, or with a style the newest in that style. */
 export async function fetchFlightSummary(contestantId: number, style: string | null): Promise<FlightSummaryState> {
   const detail = reverse('flight-summaries-detail', contestantId);
-  const url = style === null ? detail : `${detail}?style=${encodeURIComponent(style)}`;
+  const url = style === null ? `${detail}?${ORGANISER_VIEW}` : `${detail}?style=${encodeURIComponent(style)}&${ORGANISER_VIEW}`;
   const response = await fetch(url, {
     headers: { Accept: 'application/json' },
   });
@@ -172,7 +179,7 @@ export function useSummarisableFlights(navigationTaskId: number | undefined): Su
 }
 
 export async function fetchSummarisableFlights(navigationTaskId: number): Promise<SummarisableFlights> {
-  const url = `${reverse('flight-summaries-available')}?navigation_task=${navigationTaskId}`;
+  const url = `${reverse('flight-summaries-available')}?navigation_task=${navigationTaskId}&${ORGANISER_VIEW}`;
   const response = await fetch(url, {
     headers: { Accept: 'application/json' },
   });

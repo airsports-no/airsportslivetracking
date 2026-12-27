@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.test import TestCase, override_settings
+from guardian.shortcuts import assign_perm
 from rest_framework.test import APIClient
 
 from display.default_scorecards.default_scorecard_fai_precision_2020 import get_default_scorecard
@@ -197,6 +198,58 @@ class FlightSummaryTest(TestCase):
             self.assertEqual(self.client.get(url).status_code, 404)
         self.client.force_authenticate(self.superuser)
         self.assertEqual(self.client.get(self.url()).json()["text"], "A fine flight.")
+
+    # A task that hides its secret gates: the summaries only for the organiser view
+
+    def hide_secrets(self, hidden=True):
+        NavigationTask.objects.filter(pk=self.task.pk).update(display_secrets=not hidden)
+
+    def available_url(self, organiser_view=False):
+        url = f"/api/v1/flight_summaries/available/?navigation_task={self.task.pk}"
+        return url + "&organiser_view=true" if organiser_view else url
+
+    def test_nobody_but_the_organiser_view_reads_a_summary_while_the_task_hides_secrets(self):
+        self.client.force_authenticate(None)
+        not_written = self.client.get(self.url()).json()
+        self.done_summary(requested_by=self.superuser)
+        self.hide_secrets()
+        assign_perm("view_contest", self.stranger, self.contest)
+        for user in (None, self.stranger, self.pilot_user):
+            self.client.force_authenticate(user)
+            for organiser_view in (False, True):
+                # Asking for the organiser view does not help those who may not change the contest
+                query = "?organiser_view=true" if organiser_view else ""
+                response = self.client.get(self.url() + query)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), not_written, user)
+                self.assertNotIn("public", response["Cache-Control"])
+                available = self.client.get(self.available_url(organiser_view)).json()
+                self.assertEqual(available["contestant_ids"], [])
+                self.assertFalse(available["all"])
+
+    def test_the_organiser_view_reads_a_summary_while_the_task_hides_secrets(self):
+        self.done_summary(requested_by=self.superuser)
+        self.hide_secrets()
+        organiser = MyUser.objects.create(username="organiser", email="organiser@example.com")
+        assign_perm("change_contest", organiser, self.contest)
+        assign_perm("view_contest", organiser, self.contest)
+        self.client.force_authenticate(organiser)
+        # Not without asking for it: the ordinary answer is the same for everybody
+        self.assertEqual(self.client.get(self.url()).json()["text"], "")
+        response = self.client.get(self.url() + "?organiser_view=true")
+        self.assertEqual(response.json()["text"], "A fine flight.")
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        available = self.client.get(self.available_url(organiser_view=True))
+        self.assertEqual(available.json()["contestant_ids"], [self.contestant.pk])
+        self.assertEqual(available["Cache-Control"], "private, no-store")
+
+    def test_everybody_reads_a_summary_again_once_the_task_displays_secrets(self):
+        self.done_summary(requested_by=self.superuser)
+        self.hide_secrets()
+        self.hide_secrets(hidden=False)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.url()).json()["text"], "A fine flight.")
+        self.assertEqual(self.client.get(self.available_url()).json()["contestant_ids"], [self.contestant.pk])
 
     def test_others_read_the_newest_finished_summary_while_a_newer_one_is_written(self):
         now = datetime.datetime.now(datetime.timezone.utc)
