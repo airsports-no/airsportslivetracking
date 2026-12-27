@@ -48,9 +48,14 @@ class EmailMapLink(models.Model):
         contest_name = navigation_task.contest.name
         # %Z labels the contest timezone so the time is unambiguous for pilots flying away from home
         # A task without a route (turnpoint hunt, circle, duration) has no starting point: its time is the take-off.
+        # With an adaptive start the take-off time is not used: the pilot departs once the tracking window opens, as the
+        # flight order's "Departure: After ..." says.
         starting_point_time_local = self.contestant.starting_point_time_local
         if starting_point_time_local is not None:
             start_label = "Starting point time"
+        elif self.contestant.adaptive_start:
+            starting_point_time_local = self.contestant.tracker_start_time_local
+            start_label = "Departure after"
         else:
             starting_point_time_local = self.contestant.takeoff_time_local
             start_label = "Take-off time"

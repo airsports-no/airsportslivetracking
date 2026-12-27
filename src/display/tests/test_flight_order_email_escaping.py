@@ -71,3 +71,22 @@ class TestFlightOrderEmailWithoutStartingPoint(SimpleTestCase):
         self.assertIn("Take-off time: <strong>2026-05-01 09:30:00 UTC</strong>", html)
         self.assertNotIn("Starting point time", html)
         self.assertIn("exact take-off time 2026-05-01 09:30:00 UTC", plain)
+
+    def test_an_adaptive_start_without_a_route_gives_the_window_opening_not_a_take_off_time(self):
+        takeoff = datetime.datetime(2026, 5, 1, 9, 30, tzinfo=datetime.timezone.utc)
+        window_opens = datetime.datetime(2026, 5, 1, 9, 0, tzinfo=datetime.timezone.utc)
+        link = MagicMock()
+        link.id = uuid.uuid4()
+        link.PLAINTEXT_SIGNATURE = "-- plain"
+        link.HTML_SIGNATURE = "-- html"
+        link.contestant.adaptive_start = True
+        link.contestant.starting_point_time_local = None
+        link.contestant.takeoff_time_local = takeoff
+        link.contestant.tracker_start_time_local = window_opens
+        link.contestant.navigation_task.name = "Circle"
+        link.contestant.navigation_task.contest.name = "Spring Cup"
+        with patch("display.models.email_map_link.send_mail") as send_mail:
+            EmailMapLink.send_email(link, "pilot@example.com", "Eve")
+        html = send_mail.call_args.kwargs["html_message"]
+        self.assertIn("Departure after: <strong>2026-05-01 09:00:00 UTC</strong>", html)
+        self.assertNotIn("Take-off time", html)

@@ -884,9 +884,18 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
     qr.save(qr_file)
     qr_file.seek(0)
 
+    # The adaptive start sets the start time from the crossing of the starting line: a task without a starting point has
+    # none, so its departure is the time the tracking window opens.
+    adaptive_with_starting_point = contestant.adaptive_start and starting_point_time_string is not None
     starting_point_text = starting_point_time_string
-    if contestant.adaptive_start and starting_point_time_string is not None:
+    if adaptive_with_starting_point:
         starting_point_text = f"After {tracking_start_time_string}"
+    if not contestant.adaptive_start:
+        departure_text = contestant.takeoff_time_local.strftime("%H:%M:%S")
+    elif adaptive_with_starting_point:
+        departure_text = "Adaptive"
+    else:
+        departure_text = f"After {tracking_start_time_string}"
     starting_point_row = (
         f"[*Start Point:*], [#({_typst_string(starting_point_text)})]," if starting_point_text is not None else ""
     )
@@ -963,7 +972,7 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
     map_height = flight_order_configuration.page_height_mm - 25
 
     adaptive_start_note = ""
-    if contestant.adaptive_start:
+    if adaptive_with_starting_point:
         adaptive_start_note = (
             "#v(10pt)\n#emph[Adaptive Start: Your start time is set to the nearest whole minute you cross the "
             "starting gate line (within +/- 1 hour).]"
@@ -1051,7 +1060,7 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
         [*Date:*], [#({_typst_string(flight_date_string)})],
         [*Airspeed:*], [#({_typst_string("{:.0f}".format(contestant.air_speed) + " knots")})],
         [*Wind:*], [#({_typst_string("{:03.0f}".format(contestant.wind_direction) + "@" + "{:.0f}".format(contestant.wind_speed))})],
-        [*Departure:*], [#({_typst_string(contestant.takeoff_time.astimezone(contestant.navigation_task.contest.time_zone).strftime("%H:%M:%S") if not contestant.adaptive_start else "Adaptive")})],
+        [*Departure:*], [#({_typst_string(departure_text)})],
         {starting_point_row}
         [*Finish By:*], [#({_typst_string(finish_tracking_time)})],
       )

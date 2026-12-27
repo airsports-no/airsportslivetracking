@@ -27,10 +27,17 @@ from display.calculators.tests.test_simulated_cima_hunt_flights import (
     TARGETS,
     declaration,
 )
+from display.flight_order_and_maps import map_plotter
 from display.flight_order_and_maps.generate_flight_orders import generate_flight_orders
 from display.utilities.task_types import CIRCLE, DURATION, LIMITED_FUEL_TURNPOINT_HUNT, TURNPOINT_HUNT
 
 _compile_typst = typst.compile
+CIRCLE_KINDS = {"circle_start_marker", "circle_center_marker", "circle_entry_marker", "circle_exit_marker"}
+
+
+def drawn_catalogue_targets(plot_catalogue_targets) -> list[list[dict]]:
+    """The targets of every call of a patched plot_catalogue_targets (one call per map drawn)."""
+    return [call.args[0] for call in plot_catalogue_targets.call_args_list]
 
 
 def _fake_tile_response(*args, **kwargs):
@@ -94,6 +101,20 @@ class RouteLessFlightOrderTests(TestCase):
         self.assertIn("Sequence bonus: 250 points", source)
         self.assertIn("Fly the points in the order of your declared sequence.", source)
 
+    def test_a_hunt_pilot_map_draws_the_declared_points_once(self, *_):
+        task = self.hunt(TURNPOINT_HUNT, declared=declaration())
+
+        with patch.object(
+            map_plotter, "plot_catalogue_targets", wraps=map_plotter.plot_catalogue_targets
+        ) as plot_catalogue_targets:
+            self.generate(task.contestant)
+
+        drawn = drawn_catalogue_targets(plot_catalogue_targets)
+        self.assertTrue(drawn)
+        for targets in drawn:
+            # The declared sequence is drawn as the route: its points are not drawn again as catalogue targets
+            self.assertFalse({target["name"] for target in targets} & set(SEQUENCE))
+
     def test_limited_fuel_hunt_without_a_declaration_lists_every_point(self, *_):
         task = self.hunt(LIMITED_FUEL_TURNPOINT_HUNT)
 
@@ -127,8 +148,39 @@ class RouteLessFlightOrderTests(TestCase):
         self.assertNotIn("Start Point:", source)
         self.assertIn('"Circle centre (CM)"', source)
         self.assertIn('"Circle start (SP)"', source)
+        self.assertIn("(the rings on the map)", source)
         self.assertIn("Fly in a straight line over SP and CM and bank left.", source)
         self.assertIn("between 200 m and 750 m from CM", source)
+
+    def test_the_circle_pilot_map_draws_the_four_markers_and_the_rings(self, *_):
+        task = build_task(circle_route_geojson((60.0, 11.0)), task_subtype=CIRCLE, scorecard_shortcut="CIMA Precision")
+
+        with (
+            patch.object(
+                map_plotter, "plot_catalogue_targets", wraps=map_plotter.plot_catalogue_targets
+            ) as plot_catalogue_targets,
+            patch.object(map_plotter, "_build_circle_outline", wraps=map_plotter._build_circle_outline) as rings,
+        ):
+            self.generate(task.contestant)
+
+        drawn = drawn_catalogue_targets(plot_catalogue_targets)
+        self.assertTrue(drawn)
+        for targets in drawn:
+            self.assertEqual(CIRCLE_KINDS, {target["kind"] for target in targets})
+        # The minimum and maximum radius around CM on every map drawn
+        self.assertEqual({200, 750}, {call.args[1] for call in rings.call_args_list})
+
+    def test_an_adaptive_start_without_a_starting_point_departs_after_the_window_opens(self, *_):
+        task = build_task(circle_route_geojson((60.0, 11.0)), task_subtype=CIRCLE, scorecard_shortcut="CIMA Precision")
+        contestant = task.contestant
+        contestant.adaptive_start = True
+        window_opens = contestant.tracker_start_time_local.strftime("%H:%M:%S")
+
+        source = self.generate(contestant)
+
+        self.assertNotIn("Adaptive Start:", source)
+        self.assertNotIn('"Adaptive"', source)
+        self.assertIn(f'"After {window_opens}"', source)
 
     def test_duration_with_take_off_and_landing_gates(self, *_):
         start = (60.0, 11.0)
@@ -149,6 +201,30 @@ class RouteLessFlightOrderTests(TestCase):
 
         self.assertIn('"Takeoff gate", "Take-off", "10:05:00"', source)
         self.assertIn('"Landing gate", "Landing", "-"', source)
+
+    def test_a_gates_only_map_draws_the_take_off_and_landing_gates(self, *_):
+        start = (60.0, 11.0)
+        task = build_task(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    runway_gate_feature("takeoff", start, 0.0),
+                    runway_gate_feature("landing", start, 18000.0),
+                ],
+            },
+            task_subtype=DURATION,
+            scorecard_shortcut="CIMA Duration",
+        )
+        drawn = []
+
+        original = map_plotter.plot_runway_gates
+        with patch.object(
+            map_plotter, "plot_runway_gates", side_effect=lambda *a, **k: drawn.append(original(*a, **k))
+        ):
+            self.generate(task.contestant)
+
+        self.assertTrue(drawn)
+        self.assertTrue(all(count == 2 for count in drawn), drawn)
 
     def test_duration_with_only_a_landing_area_has_no_points_page(self, *_):
         start = (60.0, 11.0)
