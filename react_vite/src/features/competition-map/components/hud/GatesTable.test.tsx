@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import GatesTable from './GatesTable';
-import { GateResult } from '../../types';
+import { GateResult, ScoreLogEntry } from '../../types';
 
 const result = (gate: string, overrides: Partial<GateResult> = {}): GateResult => ({
     gate,
@@ -17,10 +17,15 @@ const result = (gate: string, overrides: Partial<GateResult> = {}): GateResult =
     ...overrides,
 });
 
-const table = (gateResults: GateResult[]) => renderToStaticMarkup(
-    <GatesTable gateResults={gateResults} entries={[]} timeZone="UTC" pointsArePenalties={false}
+const table = (gateResults: GateResult[], entries: ScoreLogEntry[] = []) => renderToStaticMarkup(
+    <GatesTable gateResults={gateResults} entries={entries} timeZone="UTC" pointsArePenalties={false}
         scoring={{ scoring_model: 'quality', task_value: 1000 }} onSelect={() => {}} />,
 );
+
+const logEntry = (id: number, gate: string, points: number, overrides: Partial<ScoreLogEntry> = {}): ScoreLogEntry => ({
+    id, time: '2026-12-27T06:27:14Z', gate, message: '', string: '', points, type: 'information', contestant: 1,
+    score_kind: 'achievement', planned: '2026-12-27T06:27:14Z', actual: '2026-12-27T06:27:14Z', ...overrides,
+});
 
 describe('GatesTable', () => {
     it('totals timed gates as gate timing and shows their required time', () => {
@@ -40,5 +45,28 @@ describe('GatesTable', () => {
         expect(html).not.toContain('Gate timing');
         expect(html).not.toContain('06:31:24');
         expect(html).toContain('Missed');
+    });
+    it('shows the turnpoint hunt sequence bonus as its own row and total, not as the last gate (2.A6)', () => {
+        // The bonus is logged on CP3 at the end of the flight; CP3 itself was crossed on time.
+        const cp3 = result('CP3', { planned: '2026-12-27T06:27:14Z', actual: '2026-12-27T06:27:14Z', offset_seconds: 0, points: 200 });
+        const entries = [
+            logEntry(1, 'CP3', 200, { score_type: 'turnpoint_hunt_time_gate_value', message: 'time gate crossed 0 s late' }),
+            logEntry(2, 'CP3', 250, {
+                score_type: 'turnpoint_hunt_sequence_bonus', message: 'full declared sequence achieved',
+                time: '2026-12-27T06:28:14Z', actual: '2026-12-27T06:28:14Z',
+            }),
+        ];
+        const html = table([cp3], entries);
+        expect(html).toContain('Sequence bonus (raw points)');
+        expect(html).toContain('+250');
+        // The gate timing total is the gate's own 200, and nothing of the bonus is counted as other penalties.
+        expect(html).toContain('>+200<');
+        expect(html).not.toContain('+450');
+        expect(html).not.toContain('+60 s');
+        expect(html).toMatch(/Other penalties \(raw points\)/);
+        expect(html).not.toMatch(/>\+250<\/div><div class="hud-label">Other/);
+    });
+    it('has no bonus row without a bonus', () => {
+        expect(table([result('CP3')])).not.toContain('Sequence bonus');
     });
 });

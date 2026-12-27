@@ -4,6 +4,7 @@ import { GateResult, ScoreAnnotation, ScoreLogEntry, Waypoint } from '../../type
 import { shortScoreText } from '../../utils/scoreText';
 import { logPointsText, TaskScoring } from '../../../../utils/taskScore';
 import { gateStates, inCrossingOrder } from '../../utils/gateStates';
+import { isGateResultEntry } from '../../utils/gateEntries';
 
 interface Props {
     /** Each gate of the route and how it went (the score data's gate_results). */
@@ -59,8 +60,9 @@ export default function FlightTimeline({
         // Penalties that are not a gate's own timing result (corridor, prohibited areas, ...) under the gate they belong to.
         const penaltiesBy = new Map<string, ScoreLogEntry[]>();
         for (const e of entries) {
-            // A gate's own timing result and its miss show on the gate's row.
-            if (e.points === 0 || (e.planned && e.actual) || e.message.startsWith('missing gate')) continue;
+            // A gate's own timing result and its miss show on the gate's row; the hunt's sequence bonus and a deadline
+            // passed at the gate are not the gate's result, so they are listed under it.
+            if (e.points === 0 || isGateResultEntry(e) || e.message.startsWith('missing gate')) continue;
             const list = penaltiesBy.get(e.gate) ?? [];
             list.push(e);
             penaltiesBy.set(e.gate, list);
@@ -88,7 +90,7 @@ export default function FlightTimeline({
                 const next = state === 'next';
                 const required = timesKnown && result.time_check && result.planned ? new Date(result.planned) : null;
                 const offset = crossed ? result.offset_seconds : null;
-                const timing = entries.find(e => e.gate === result.gate && e.planned && e.actual);
+                const timing = entries.find(e => e.gate === result.gate && isGateResultEntry(e));
                 const note = annotations.find(a => a.gate === result.gate);
                 const waypoint = waypoints.find(w => w.name === result.gate);
                 const select = () => {
