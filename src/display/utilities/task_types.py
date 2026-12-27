@@ -392,6 +392,31 @@ class TaskTypeDefinition:
         return self.has_unknown_legs
 
     @property
+    def hidden_gates_untimed(self) -> bool:
+        """
+        The hidden gates are not time gates of the task, so a new hidden gate starts without a time check: 2.A1 (where
+        the scoring ignores the time check of a hidden gate) and 2.A4, 2.A5 (where a hidden gate is worth Vh, and a time
+        check makes it a time gate as well). Elsewhere a hidden gate is timed, as the scorecard's Secret Point says.
+        """
+        if self.catalogue_gate_model is not None:
+            return not self.catalogue_gate_model.hidden_gates_timed
+        return self.hidden_gate_value_field is not None
+
+    @property
+    def timed_hidden_gate_note(self) -> str | None:
+        """What the route editor's guide says about a hidden gate with a time check in a task whose hidden gates are not
+        time gates (see hidden_gates_untimed), None where hidden gates are timed."""
+        if not self.hidden_gates_untimed:
+            return None
+        if self.catalogue_gate_model is not None:
+            return "Hidden gates are not time gates in this task: the scoring ignores their Timing Check."
+        return (
+            "Hidden gates are not time gates in this task: with Timing Check on, a hidden gate is scored as a time gate, "
+            "worth up to Emax (the Secret Point's maximum penalty, typically 180) instead of the Points per hidden gate "
+            "(typically 100). Turn Timing Check off unless the briefing makes it a time gate."
+        )
+
+    @property
     def route_editor_flags(self) -> dict[str, bool]:
         return {
             "three_point_backbone": self.three_point_backbone,
@@ -399,6 +424,7 @@ class TaskTypeDefinition:
             "circle_markers": self.circle_markers,
             "curve_required": self.curve_required,
             "extension_waypoints": self.extension_waypoints,
+            "hidden_gates_untimed": self.hidden_gates_untimed,
         }
 
     @property

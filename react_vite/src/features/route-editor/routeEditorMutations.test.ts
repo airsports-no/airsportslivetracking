@@ -10,6 +10,8 @@ import {
   setWidthOfPoints,
   nauticalMilesToMetres,
   metresToNauticalMiles,
+  secretGateChecks,
+  timedHiddenGateWarnings,
 } from './routeEditorMutations';
 import type { RoutePoint } from '../../types';
 import { planRouteChange } from './routeIntegrity';
@@ -211,6 +213,38 @@ describe('reverseRoutePoints', () => {
     expect(reverseRoutePoints(points, false)).toBe(points);
   });
 
+});
+
+describe('secret gate checks', () => {
+  it('are checked, and timed unless the hidden gates of the task are not time gates', () => {
+    expect(secretGateChecks()).toEqual({ isTiming: true, isPassing: true });
+    expect(secretGateChecks(false)).toEqual({ isTiming: false, isPassing: true });
+  });
+});
+
+describe('timed hidden gate warnings', () => {
+  const note = 'Hidden gates are not time gates in this task.';
+  const points = [
+    makePoint({ id: 'sp', type: 'sp', isTiming: true }),
+    makePoint({ id: 's1', type: 'secret', name: 'Secret 1', isTiming: true }),
+    makePoint({ id: 's2', type: 'secret', name: 'Secret 2', isTiming: false }),
+    makePoint({ id: 'tp', type: 'tp', isTiming: true }),
+    makePoint({ id: 's3', type: 'secret', name: 'Secret 3', isTiming: true }),
+  ];
+
+  it('name the timed hidden gates and say what it means in the task', () => {
+    expect(timedHiddenGateWarnings(points, note)).toEqual([
+      `Timing Check is on for the hidden gates "Secret 1", "Secret 3". ${note}`,
+    ]);
+    expect(timedHiddenGateWarnings(points.slice(0, 4), note)).toEqual([
+      `Timing Check is on for the hidden gate "Secret 1". ${note}`,
+    ]);
+  });
+
+  it('are none where the hidden gates are timed (no note) or no hidden gate is timed', () => {
+    expect(timedHiddenGateWarnings(points, null)).toEqual([]);
+    expect(timedHiddenGateWarnings(points.slice(2, 4), note)).toEqual([]);
+  });
 });
 
 describe('setWidthOfPoints', () => {

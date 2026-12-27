@@ -1167,6 +1167,8 @@ class EditableRouteViewSet(ModelViewSet):
                     "requirements": [requirement.as_dict() for requirement in requirements],
                     # What the route editor reads from the task type instead of testing for one.
                     "flags": definition.route_editor_flags,
+                    # What the guide says about a hidden gate with a time check where hidden gates are not timed
+                    "timed_hidden_gate_note": definition.timed_hidden_gate_note,
                 }
             )
         # Not requirements: the route is still valid for these task types (see display.services.unknown_leg_bend)

@@ -244,6 +244,8 @@ export const drawRouteLine = (
   onConnectClick?: (latlng: LatLng) => void,
   // ... and a click on an unknown leg here (see addChainedPoint)
   onChainClick?: (latlng: LatLng) => void,
+  // Whether a hidden gate placed on a leg starts with a time check (the task's hidden gates are time gates)
+  hiddenGatesTimed = true,
 ) => {
   if (routePoints.length <= 1) return;
 
@@ -270,7 +272,7 @@ export const drawRouteLine = (
   // A click on a leg places a point only when the hidden gate tool (or a guide step) says so; otherwise it is a click on
   // the map
   const clickOnLeg = (e: L.LeafletMouseEvent) => {
-    const action = legClickAction(routePoints, { lat: e.latlng.lat, lng: e.latlng.lng }, legInsertType);
+    const action = legClickAction(routePoints, { lat: e.latlng.lat, lng: e.latlng.lng }, legInsertType, hiddenGatesTimed);
     if (action.kind === 'none') return;
     stopMapEvent(e);
     if (action.kind === 'notice') {
