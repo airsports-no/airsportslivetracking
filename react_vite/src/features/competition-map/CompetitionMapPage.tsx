@@ -14,6 +14,7 @@ import { useCrossingNotices } from './hooks/useCrossingNotices';
 import { useDisplayRotation } from './hooks/useDisplayRotation';
 import { useDisplayKeys } from './hooks/useDisplayKeys';
 import { neighbourGaps } from './utils/neighbours';
+import { gateResultsAt } from './utils/gateStates';
 import { stepThrough } from './utils/displayKeys';
 import DisplayKeysHelp from './components/hud/DisplayKeysHelp';
 import { fetchContestDetails, fetchPhotoObservations, fetchPhotos } from './api';
@@ -1147,6 +1148,15 @@ export default function CompetitionMapPage() {
     </>
   );
 
+  // The gates table's view of the flight: the gates the viewer may see, and in a replay only what had happened by the
+  // replay's time (misses count as the flight list counts them, see gateStates).
+  const missesKnown = mode === 'realtime' || (!!playbackTimeInfo && currentTime >= playbackTimeInfo.end);
+  const gateResultsShown = (results: GateResult[] | undefined) => {
+    const visible = (results ?? []).filter(r => !r.hidden || (staticNavTaskData?.display_secrets && userShowSecrets));
+    return mode === 'playback' ? gateResultsAt(visible, currentTime, missesKnown) : visible;
+  };
+  const logEntriesShown = mode === 'playback' ? visibleLogEntries.filter(e => new Date(e.time) <= currentTime) : visibleLogEntries;
+
   // The followed contestant's flight: under the ranking, or on a phone in its own tab.
   const flightTimeline = selectedContestant && staticNavTaskData ? (
     <FlightTimeline
@@ -1161,7 +1171,7 @@ export default function CompetitionMapPage() {
       onSelectAnnotation={jumpToAnnotation}
       showSecrets={!!(staticNavTaskData.display_secrets && userShowSecrets)}
       now={timelineNow}
-      missesKnown={mode === 'realtime' || (!!playbackTimeInfo && currentTime >= playbackTimeInfo.end)}
+      missesKnown={missesKnown}
       crossingOrder={staticNavTaskData.task_subtype === 'turnpoint_hunt'}
       timeZone={staticNavTaskData.time_zone}
       pointsArePenalties={pointsArePenalties}
@@ -1228,8 +1238,9 @@ export default function CompetitionMapPage() {
             <GatesTable
               scoring={staticNavTaskData}
               pokerRun={isPokerRun(staticNavTaskData?.scorecard?.task_type)}
-              gateResults={(selectedContestant.gate_results ?? []).filter(r => !r.hidden || (staticNavTaskData?.display_secrets && userShowSecrets))}
-              entries={visibleLogEntries}
+              // A replay shows what had happened by the replay's time: the gates crossed by then and the points so far.
+              gateResults={gateResultsShown(selectedContestant.gate_results)}
+              entries={logEntriesShown}
               timeZone={staticNavTaskData?.time_zone}
               pointsArePenalties={pointsArePenalties}
               onSelect={jumpToGate}
@@ -1240,7 +1251,7 @@ export default function CompetitionMapPage() {
               compare={compareId !== null && contestantsById[compareId] ? {
                 id: compareId,
                 name: contestantsById[compareId].team?.crew?.member1?.last_name ?? `#${contestantsById[compareId].contestant_number}`,
-                results: (contestantsById[compareId].gate_results ?? []).filter(r => !r.hidden || (staticNavTaskData?.display_secrets && userShowSecrets)),
+                results: gateResultsShown(contestantsById[compareId].gate_results),
               } : null}
               onCompare={(id) => setCompare(id === null ? null : { forId: selectedContestant.id, id })}
             />

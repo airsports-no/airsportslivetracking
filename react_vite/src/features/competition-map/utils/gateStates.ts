@@ -39,3 +39,14 @@ function gateStatesIn(results: GateResult[], now: Date, missesKnown: boolean, ro
     if (next >= 0) states[next] = 'next';
     return states;
 }
+
+/**
+ * The gates' results as they stood at `now`: a gate not crossed (or known missed, see gateStates) by then has no actual
+ * time, offset or points yet. A replay shows the flight as it was at the replay's time, not how it ended.
+ */
+export function gateResultsAt(results: GateResult[], now: Date, missesKnown = false): GateResult[] {
+    const states = gateStatesIn(results, now, missesKnown, false);
+    return results.map((result, i) => (states[i] === 'crossed' || states[i] === 'missed')
+        ? result
+        : { ...result, actual: null, offset_seconds: null, missed: false, points: 0 });
+}
