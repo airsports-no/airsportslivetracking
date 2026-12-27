@@ -141,6 +141,22 @@ class PathSeconds:
     seconds: float
 
 
+@dataclass(frozen=True)
+class PathRange:
+    """A value "<low>-<high>" of --paths, for the circle (2.A7): "radius:450-550" flies a radius that varies between them."""
+
+    low: float
+    high: float
+
+
+# The circle (2.A7) has no gates to be wide of or late at: its items of --paths are "radius:<Rmin>-<Rmax>" (the radius varies
+# between them over every turn) and "beside:<metres>" (the circle flown round a point that far beyond CM along the run in: CM is
+# outside it when that is more than the radius).
+PATH_CIRCLE_RADIUS = "radius"
+PATH_CIRCLE_BESIDE = "beside"
+_RANGE = re.compile(r"^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$")
+
+
 def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
     """The paths of --paths: pilots separated by ';', the items of one pilot by ',', each item "<gate>:<metres>" (metres to the
     right of the gate centre, negative: to the left), "<gate>:<seconds>s" (late at the gate, negative: early, as a PathSeconds) or
@@ -157,6 +173,9 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
             value: object = None
             if raw.lower() in (PATH_CUT, PATH_SKIP):
                 value = raw.lower()
+            elif _RANGE.match(raw):
+                low, high = _RANGE.match(raw).groups()
+                value = PathRange(float(low), float(high))
             else:
                 seconds = raw.lower().endswith("s")
                 try:
@@ -167,8 +186,9 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
                     value = PathSeconds(number) if seconds else number
             if not separator or not gate.strip() or value is None:
                 raise FlightsError(
-                    f"--paths: {item.strip()!r} is not <gate>:<metres>, <gate>:<seconds>s, <gate>:cut or <point>:skip "
-                    "(for example 'WP 3:-700', 'WP 3:15s', 'WP 3:cut' or 'TP 2:skip')."
+                    f"--paths: {item.strip()!r} is not <gate>:<metres>, <gate>:<seconds>s, <gate>:cut, <point>:skip, "
+                    "radius:<Rmin>-<Rmax> or beside:<metres> (for example 'WP 3:-700', 'WP 3:15s', 'WP 3:cut', 'TP 2:skip', "
+                    "'radius:450-550' or 'beside:1200')."
                 )
             offsets.append((gate.strip(), value))
         if offsets:
@@ -667,12 +687,25 @@ def _fly_family_path(
     """A contract or hunt pilot's flight with exactly the errors of [path] (the recipe `paths`): "<gate>:<seconds>s" late at a
     timed point, "<point>:skip" a declared catalogue point not flown, "<gate>:<metres>" wide of a gate. No fallback: a path that
     cannot be flown fails the command rather than become another flight unseen."""
-    if family not in (CONTRACT, HUNT):
+    if family not in (CONTRACT, HUNT, CIRCLE_FAMILY):
         raise SyntheticFlightError(
-            "--paths is for gate-timed tasks, contract navigation and the turnpoint hunts, not for this task type."
+            "--paths is for gate-timed tasks, contract navigation, the turnpoint hunts and the circle, not for this task type."
         )
     errors: list[dict] = []
     for gate, value in path:
+        if family == CIRCLE_FAMILY:
+            if gate == PATH_CIRCLE_RADIUS and isinstance(value, PathRange):
+                errors.append({"key": "radius_varies", "rmin_m": value.low, "rmax_m": value.high})
+            elif gate == PATH_CIRCLE_BESIDE and isinstance(value, float) and value > 0:
+                errors.append({"key": "circle_beside_centre", "metres": value})
+            else:
+                raise SyntheticFlightError(
+                    "--paths: the circle's items are 'radius:<Rmin>-<Rmax>' and 'beside:<metres>', "
+                    f"e.g. 'radius:450-550;beside:1200', not {gate!r}."
+                )
+            continue
+        if isinstance(value, PathRange):
+            raise SyntheticFlightError("--paths: '<low>-<high>' is only for the circle's 'radius:<Rmin>-<Rmax>'.")
         if value == PATH_SKIP:
             errors.append({"key": "skipped_point", "point": gate})
         elif value == PATH_CUT:

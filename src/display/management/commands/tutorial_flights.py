@@ -101,7 +101,9 @@ class Command(BaseCommand):
             "seconds late at the gate, negative: early) or '<gate>:cut' (the curved leg that ends at the gate flown straight, "
             "leaving out the curve and its hidden gates), e.g. 'WP 2:14s;WP 3:cut'. In contract navigation and the turnpoint hunts "
             "the items are '<gate>:<seconds>s' at a timed point, '<point>:skip' (a declared catalogue point not flown) and "
-            "'<gate>:<metres>', e.g. 'CP 2:25s;TP 3:skip'.",
+            "'<gate>:<metres>', e.g. 'CP 2:25s;TP 3:skip'. In the circle (2.A7) they are 'radius:<Rmin>-<Rmax>' (the radius varies "
+            "between them) and 'beside:<metres>' (the circle flown round a point that far beyond CM), e.g. "
+            "'radius:450-550;beside:1200'.",
         )
         parser.add_argument(
             "--targets",

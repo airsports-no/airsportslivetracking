@@ -332,6 +332,10 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   `<point>:<seconds>s` (late at a compulsory point) or `<point>:skip` (a declared target left out); for example
   `--paths "CP2:25s;TP 3:skip"`. `--targets "TP 1,TP 2,TP 3"` makes every pilot declare and fly those catalogue points (by default the
   generator picks some at random). `scripts/task2.a6.ts` uses both: 1000, 880 (CP2 25 s late) and 640 (TP 3 and the sequence bonus lost).
+- **The circle** (2.A7; since 2026-12-27): `--recipe paths` takes `radius:<Rmin>-<Rmax>` (the radius varies between them over every
+  turn) and `beside:<metres>` (the circle flown round a point that far beyond CM along the run in; CM is outside it when that is more
+  than the radius). `scripts/task2.a7.ts` flies `--paths "radius:450-550;beside:1200"`: 249 (a perfect 500 m circle, Rmin 499 on the
+  one-second samples), 159 and 0 (CM outside the circle, 100%).
 - **A route without a route path** (2.A6, 2.B2, 2.A7, 2.B3): saving it queues a thumbnail that fetches map tiles for the whole world and
   blocks the only local Celery worker (flight orders included) for good (finding 2026-12-27). Right after Save Route, run
   `backend("tutorial_skip_thumbnail", ["--owner", account.email, "--route", ROUTE])` in a hidden part: it kills that thumbnail task
