@@ -178,18 +178,25 @@ def _precision_family_overrides(navigation_task) -> list[str]:
 def _contestant_visible_gates(navigation_task) -> list:
     """
     The route's gates as the contestant is told about them: no dummy points, and no secret or unknown-leg gates while
-    the task hides them (the hidden-route-data rule, see display.services.hidden_route_data). The flight order is
-    handed to the contestant, so nothing about a hidden gate may show in it.
+    the task hides them. Then it is the public route of display.services.hidden_route_data (visible_route_waypoints),
+    whose gates next to a hidden one have their legs and procedure turns recomputed from their visible neighbours. The
+    flight order is handed to the contestant, so nothing about a hidden gate may show in it.
     """
     # Imported here: display.services needs the models, which import this module
     from display.services.gate_results import HIDDEN_GATES, NOT_GATES
-    from display.services.hidden_route_data import hides_secrets
+    from display.services.hidden_route_data import hides_secrets, task_hidden_names, visible_route_waypoints
 
     route = getattr(navigation_task, "route", None)
     if route is None:
         return []
-    hidden = HIDDEN_GATES if hides_secrets(navigation_task) else set()
-    return [waypoint for waypoint in route.waypoints if waypoint.type not in NOT_GATES and waypoint.type not in hidden]
+    waypoints = list(route.waypoints)
+    if hides_secrets(navigation_task):
+        waypoints, _ = visible_route_waypoints(
+            waypoints, task_hidden_names(navigation_task), use_procedure_turns=route.use_procedure_turns
+        )
+        # Also where the route has no coordinates to rebuild from (visible_route_waypoints then only leaves them out)
+        waypoints = [waypoint for waypoint in waypoints if waypoint.type not in HIDDEN_GATES]
+    return [waypoint for waypoint in waypoints if waypoint.type not in NOT_GATES]
 
 
 def _procedure_turn_line(navigation_task) -> list[str]:

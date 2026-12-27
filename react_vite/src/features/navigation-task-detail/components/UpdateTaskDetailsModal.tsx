@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useState } from 'react';
 import { updateNavigationTaskDetails } from '../api';
 import { NavigationTaskDetail } from '../types';
 import { CURVE_NAVIGATION_SUBTYPE, joinTmax, splitTmax } from '../utils';
@@ -38,9 +38,9 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // Reset the form's local state to match the task whenever it changes underneath (e.g. after
-    // a previous save, or if this modal is reused across a refresh).
-    useEffect(() => {
+    // The form shows the task as it is: whenever the task changes underneath (e.g. after a previous save, or a refresh)
+    // and whenever the dialog is closed without saving, so that an abandoned change is not sent with a later save.
+    const resetForm = useCallback(() => {
       setName(task.name);
       setStartTime(toLocalInputValue(task.start_time));
       setFinishTime(toLocalInputValue(task.finish_time));
@@ -55,7 +55,12 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
       setNotifyOnFinish(task.notify_managers_on_finish ?? false);
       setTmaxMinutes(splitTmax(task.task_config?.curve_navigation_tmax_seconds).minutes);
       setTmaxSeconds(splitTmax(task.task_config?.curve_navigation_tmax_seconds).seconds);
+      setError(null);
     }, [task]);
+
+    useEffect(() => {
+      resetForm();
+    }, [resetForm]);
 
     const hasTmax = task.task_subtype === CURVE_NAVIGATION_SUBTYPE;
 
@@ -70,7 +75,8 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
           finish_time: new Date(finishTime).toISOString(),
           wind_speed: Number(windSpeed),
           wind_direction: Number(windDirection),
-          display_secrets: displaySecrets,
+          // Only when changed here: another manager may have changed it since the task was loaded
+          ...(displaySecrets !== task.display_secrets ? { display_secrets: displaySecrets } : {}),
           allow_self_management: allowSelfManagement,
           allow_observation_registration: allowObservationRegistration,
           simulator_policy: simulatorPolicy,
@@ -89,7 +95,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     };
 
     return (
-      <dialog ref={ref} className="modal">
+      <dialog ref={ref} className="modal" onClose={resetForm}>
         <div className="modal-box">
           <form method="dialog">
             <button

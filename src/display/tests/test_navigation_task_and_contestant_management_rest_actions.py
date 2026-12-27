@@ -357,6 +357,17 @@ class TestNavigationTaskAndContestantManagementRestActions(APITestCase):
         self.navigation_task.refresh_from_db()
         self.assertFalse(self.navigation_task.display_secrets)
 
+    def test_update_details_without_display_secrets_leaves_it_unchanged(self, *args):
+        # Another manager turned it off after this one loaded the task: an unrelated edit must not turn it back on
+        NavigationTask.objects.filter(pk=self.navigation_task.pk).update(display_secrets=False)
+
+        response = self.client.post(self._url("update-details"), {"name": "Unrelated edit"}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.navigation_task.refresh_from_db()
+        self.assertEqual(self.navigation_task.name, "Unrelated edit")
+        self.assertFalse(self.navigation_task.display_secrets)
+
     def test_update_details_display_secrets_refused_without_change_contest(self, *args):
         NavigationTask.objects.filter(pk=self.navigation_task.pk).update(display_secrets=False)
         viewer = get_user_model().objects.create(email="task-mgmt-secrets-viewer@example.com")

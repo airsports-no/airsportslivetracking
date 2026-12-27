@@ -19,11 +19,14 @@ from display.utilities.task_information import build_navigation_task_information
 from display.waypoint import Waypoint
 
 
-def make_waypoint(gate_type: str, name: str, width: float = 1.0, procedure_turn: bool = False) -> Waypoint:
+def make_waypoint(
+    gate_type: str, name: str, width: float = 1.0, procedure_turn: bool = False, position=(0.0, 0.0)
+) -> Waypoint:
     waypoint = Waypoint(name)
     waypoint.type = gate_type
     waypoint.width = width
     waypoint.is_procedure_turn = procedure_turn
+    waypoint.latitude, waypoint.longitude = position
     return waypoint
 
 
@@ -76,11 +79,11 @@ class TestFlightOrderRulesProcedureTurnsAndHiddenGates(TestCase):
     def test_hidden_secret_gate_width_does_not_show_in_the_gate_width_range(self):
         navigation_task = self._make_navigation_task(
             [
-                make_waypoint(STARTINGPOINT, "SP", width=1.0),
-                make_waypoint(SECRETPOINT, "SC1", width=0.54),
-                make_waypoint(TURNPOINT, "TP1", width=1.0),
-                make_waypoint(DUMMY, "D1", width=0.0),
-                make_waypoint(FINISHPOINT, "FP", width=1.0),
+                make_waypoint(STARTINGPOINT, "SP", width=1.0, position=(60.0, 10.0)),
+                make_waypoint(SECRETPOINT, "SC1", width=0.54, position=(60.05, 10.1)),
+                make_waypoint(TURNPOINT, "TP1", width=1.0, position=(60.1, 10.0)),
+                make_waypoint(DUMMY, "D1", width=0.0, position=(60.15, 10.0)),
+                make_waypoint(FINISHPOINT, "FP", width=1.0, position=(60.2, 10.0)),
             ],
             display_secrets=False,
         )
@@ -108,11 +111,40 @@ class TestFlightOrderRulesProcedureTurnsAndHiddenGates(TestCase):
     def test_procedure_turn_at_a_hidden_gate_is_not_mentioned(self):
         navigation_task = self._make_navigation_task(
             [
-                make_waypoint(STARTINGPOINT, "SP"),
-                make_waypoint(SECRETPOINT, "SC1", procedure_turn=True),
-                make_waypoint(FINISHPOINT, "FP"),
+                make_waypoint(STARTINGPOINT, "SP", position=(60.0, 10.0)),
+                make_waypoint(SECRETPOINT, "SC1", procedure_turn=True, position=(60.1, 10.0)),
+                make_waypoint(FINISHPOINT, "FP", position=(60.0, 10.1)),
             ],
             display_secrets=False,
         )
 
         self.assertFalse(any("procedure turn" in line for line in self._overrides(navigation_task)))
+
+    def test_procedure_turn_follows_the_public_route_while_secrets_are_hidden(self):
+        # SP -> secret -> TP -> FP: TP keeps the procedure turn of the turn after the secret gate, but the route the
+        # contestant is told of (SP -> TP -> FP) runs straight through TP
+        navigation_task = self._make_navigation_task(
+            [
+                make_waypoint(STARTINGPOINT, "SP", position=(60.0, 10.0)),
+                make_waypoint(SECRETPOINT, "SC1", position=(60.05, 10.3)),
+                make_waypoint(TURNPOINT, "TP1", procedure_turn=True, position=(60.1, 10.0)),
+                make_waypoint(FINISHPOINT, "FP", position=(60.2, 10.0)),
+            ],
+            display_secrets=False,
+        )
+
+        self.assertFalse(any("procedure turn" in line for line in self._overrides(navigation_task)))
+
+    def test_procedure_turn_of_the_public_route_is_named_while_secrets_are_hidden(self):
+        # Without the secret gate the route turns back at TP: a procedure turn the stored flag does not have
+        navigation_task = self._make_navigation_task(
+            [
+                make_waypoint(STARTINGPOINT, "SP", position=(60.0, 10.0)),
+                make_waypoint(SECRETPOINT, "SC1", position=(60.15, 10.3)),
+                make_waypoint(TURNPOINT, "TP1", procedure_turn=False, position=(60.1, 10.0)),
+                make_waypoint(FINISHPOINT, "FP", position=(60.0, 10.05)),
+            ],
+            display_secrets=False,
+        )
+
+        self.assertTrue(any("procedure turn" in line for line in self._overrides(navigation_task)))

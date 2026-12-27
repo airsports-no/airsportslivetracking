@@ -93,4 +93,40 @@ describe('UpdateTaskDetailsModal', () => {
     expect(api.updateNavigationTaskDetails.mock.calls[0][2]).toMatchObject({ display_secrets: false });
     expect(onUpdated).toHaveBeenCalled();
   });
+
+  it('leaves display secrets out of the request when it was not changed', async () => {
+    render(task({ display_secrets: false }));
+
+    const name = container.querySelector('input[type="text"]') as HTMLInputElement;
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setValue.call(name, 'Renamed');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await save();
+
+    expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
+    const payload = api.updateNavigationTaskDetails.mock.calls[0][2];
+    expect(payload).toMatchObject({ name: 'Renamed' });
+    expect(payload).not.toHaveProperty('display_secrets');
+  });
+
+  it('forgets an abandoned change when the dialog is closed without saving', async () => {
+    render(task({ display_secrets: true }));
+
+    act(() => {
+      displaySecretsCheckbox()!.click();
+    });
+    expect(displaySecretsCheckbox()!.checked).toBe(false);
+    // Closed with the X, Escape or the backdrop: the dialog's close event
+    act(() => {
+      container.querySelector('dialog')!.dispatchEvent(new Event('close'));
+    });
+    expect(displaySecretsCheckbox()!.checked).toBe(true);
+
+    await save();
+
+    expect(api.updateNavigationTaskDetails).toHaveBeenCalledTimes(1);
+    expect(api.updateNavigationTaskDetails.mock.calls[0][2]).not.toHaveProperty('display_secrets');
+  });
 });
