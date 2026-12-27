@@ -1,6 +1,6 @@
 import React from 'react';
 import { GateResult, ScoreLogEntry } from '../../types';
-import { isQualityTask, trimmedNumber, TaskScoring } from '../../../../utils/taskScore';
+import { describeQualityLogEntry, isQualityTask, trimmedNumber, TaskScoring } from '../../../../utils/taskScore';
 import { isCardEntry } from '../../utils/pokerRun';
 import { isGateResultEntry, sequenceBonusEntries } from '../../utils/gateEntries';
 
@@ -52,9 +52,19 @@ export default function GatesTable({
     // The turnpoint hunt's sequence bonus is logged on the last gate, but it is not that gate's: its own row and total.
     const bonusEntries = sequenceBonusEntries(entries);
     const bonus = bonusEntries.reduce((sum, e) => sum + e.points, 0);
+    // A measure (2.A3's V, 2.A4's S) is not points of Q: the server turns it into a share of the best flight's. It is
+    // shown on its own as the log shows it, a change summed ("V +3") or the last value ("S = 62.4 kt"), never added up.
+    const measures = scoring?.score_measures ?? {};
+    const isMeasure = (e: ScoreLogEntry) => Boolean(e.score_type && measures[e.score_type]);
+    const measureTotals = Object.entries(measures).flatMap(([scoreType, measure]) => {
+        const of = entries.filter(e => e.score_type === scoreType);
+        if (of.length === 0) return [];
+        const points = measure.is_change ? of.reduce((sum, e) => sum + e.points, 0) : of[of.length - 1].points;
+        return [{ scoreType, text: describeQualityLogEntry({ points, score_type: scoreType }, scoring).text }];
+    });
     const other = entries
         // A percentage penalty is a percentage of the task score, not raw points: it has no place in a sum of them
-        .filter(e => !inGates(e) && !bonusEntries.includes(e) && e.score_kind !== 'percentage_penalty')
+        .filter(e => !inGates(e) && !bonusEntries.includes(e) && !isMeasure(e) && e.score_kind !== 'percentage_penalty')
         .reduce((sum, e) => sum + e.points, 0);
     const colour = (points: number) =>
         points === 0 ? 'var(--hud-muted)' : (quality ? points < 0 : pointsArePenalties ? points > 0 : points < 0) ? 'var(--hud-red)' : 'var(--hud-ok)';
@@ -84,6 +94,12 @@ export default function GatesTable({
                     <div className="hud-figure text-2xl" style={{ color: colour(other) }}>{signed(other)}</div>
                     <div className="hud-label">Other penalties{quality ? ' (raw points)' : ''}</div>
                 </div>
+                {measureTotals.map(({ scoreType, text }) => (
+                    <div key={scoreType} className="col-span-2 rounded-md px-3 py-2" style={{ background: 'var(--hud-raised)' }}>
+                        <div className="hud-figure text-2xl">{text}</div>
+                        <div className="hud-label">Measure, compared with the best flight</div>
+                    </div>
+                ))}
                 {bonusEntries.length > 0 && (
                     <div className="col-span-2 rounded-md px-3 py-2" style={{ background: 'var(--hud-raised)' }}>
                         <div className="hud-figure text-2xl" style={{ color: colour(bonus) }}>{signed(bonus)}</div>

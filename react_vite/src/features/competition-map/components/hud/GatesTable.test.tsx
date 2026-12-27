@@ -28,6 +28,29 @@ const logEntry = (id: number, gate: string, points: number, overrides: Partial<S
 });
 
 describe('GatesTable', () => {
+    it('keeps measures (2.A4 S, 2.A3 V) out of the other penalties and shows them as measures', () => {
+        const scoring = {
+            scoring_model: 'quality', task_value: 1000,
+            score_measures: {
+                speed_term: { symbol: 'S', unit: 'kt', is_change: false },
+                contract_points: { symbol: 'V', unit: '', is_change: true },
+            },
+        };
+        const entries = [
+            logEntry(1, 'FP', 62.4, { score_type: 'speed_term' }),
+            logEntry(2, 'WP 2', 1, { score_type: 'contract_points' }),
+            logEntry(3, 'WP 3', 1, { score_type: 'contract_points' }),
+            logEntry(4, 'WP 3', -12, { score_type: 'backtracking', score_kind: 'penalty' }),
+        ];
+        const html = renderToStaticMarkup(
+            <GatesTable gateResults={[result('WP 2')]} entries={entries} timeZone="UTC" pointsArePenalties={false}
+                scoring={scoring} onSelect={() => {}} />,
+        );
+        // Only the backtracking penalty is raw points of the other penalties, not 62.4 + 2 - 12
+        expect(html).toMatch(/>\u221212<\/div><div class="hud-label">Other penalties/);
+        expect(html).toContain('S = 62.4 kt');
+        expect(html).toContain('V +2');
+    });
     it('totals timed gates as gate timing and shows their required time', () => {
         const html = table([result('WP 2')]);
         expect(html).toContain('Gate timing (raw points)');
