@@ -140,6 +140,26 @@ def public_gate_times(gate_times: Optional[dict], hidden: set[str]) -> Optional[
     return {gate: value for gate, value in gate_times.items() if gate not in hidden}
 
 
+def public_playing_cards(cards: Optional[list], hidden: set[str]) -> Optional[list]:
+    """
+    A poker hand without what would place a hidden gate: a card dealt at a hidden gate keeps its value (the hand, and
+    the score it makes, stay complete and public) but not the gate nor the time it was dealt, which would tell when the
+    track crossed the gate and so where it is. The map shows such a card from the start of a replay. The organiser's
+    Playing cards window (the contestant's playing_cards action) has the full cards.
+    """
+    if not hidden or not isinstance(cards, list):
+        return cards
+    public = []
+    for card in cards:
+        if isinstance(card, dict) and (card.get("gate") in hidden or card.get("waypoint") in hidden):
+            card = {**card, "time": None}
+            for key in ("gate", "waypoint"):
+                if key in card:
+                    card[key] = None
+        public.append(card)
+    return public
+
+
 def _is_hidden_item(item: Any, hidden: set[str]) -> bool:
     if isinstance(item, str):
         return item in hidden

@@ -3765,10 +3765,11 @@ class ContestantTeamIdViewSet(NavigationTaskInContestMixin, ModelViewSet):
 # changing it (2: gate_results; 3: administrative penalties no longer say who applied them; 4: no hidden gates in the
 # compiled route or the track's last gate, no private observation photos; 5: no photo observation errors, nor the misses
 # placed on the photos, while the task hides secrets; 6: no positions of the observation photos while the task hides
-# secrets) is not hidden behind a finished flight's copy
+# secrets; 7: the poker cards carry the time they were dealt, without the gate and time of a hidden gate's card while
+# the task hides secrets) is not hidden behind a finished flight's copy
 # cached before, which the browser and the CDN keep for a year. Raise it whenever the score data gains or changes
 # fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 6
+SCORE_DATA_FORMAT = 7
 
 
 def score_data_version(contestant) -> str:
