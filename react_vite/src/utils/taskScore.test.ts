@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
     didNotFly,
+    RAW_POINTS_LEGEND,
+    rawPointsLegend,
     formatScoreOutOf,
     formatTaskScore,
     isPenaltyEntry,
@@ -230,8 +232,72 @@ describe('replay scores', () => {
         // later in the replay the second penalty has happened
         expect(replayTaskScores(quality, contestants, new Date('2026-01-01T08:59:00Z'))).toEqual({ 1: 1000, 2: 500, 3: 0 });
     });
+    it('adds up what a turnpoint hunt pilot earns, from nothing (2.A6, the achievements the map is now sent)', () => {
+        // Targets, time gates and the sequence bonus: the pilots of the tutorial's hunt, 1250, 1100 and 800 raw points.
+        const hunt = (id: number, ...points: number[]) => ({
+            id, started: true, start: 0, theoretical: null, entries: points.map((p, i) => entry(10 + i, p, 'achievement')),
+        });
+        const contestants = [hunt(1, 200, 100, 200, 100, 200, 200, 250), hunt(2, 200, 100, 200, 100, 200, 300), hunt(3, 200, 200, 200, 200)];
+        expect(replayTaskScores(quality, contestants, new Date('2026-01-01T08:59:00Z'))).toEqual({ 1: 1000, 2: 880, 3: 640 });
+        // Before anything was scored every pilot is at 0, not at the end result.
+        expect(replayTaskScores(quality, contestants, new Date('2026-01-01T08:05:00Z'))).toEqual({ 1: 0, 2: 0, 3: 0 });
+    });
+    it('turns 2.A4 speed measures into a share of Vs as the server does, not raw points', () => {
+        // Two pilots with Q = 1120 without the speed term, Vs = 1: S = 60 and 80 kt are worth 0.75 and 1 point of Q,
+        // P = 1000 x 1120.75 / 1121 = 999.8 -> 1000 and 1000. Added as raw points they would be 1180 and 1200 (983).
+        const speed = { time: '2026-01-01T08:20:00Z', points: 0, score_kind: 'achievement', score_type: 'speed_term' };
+        const a4 = {
+            ...quality,
+            score_measures: { speed_term: { symbol: 'S', unit: 'kt', is_change: false } },
+            relative_term_values: { speed_term: 1 },
+        };
+        const pilots = [
+            { id: 1, started: true, start: 1120, theoretical: 1121, entries: [{ ...speed, points: 60 }] },
+            { id: 2, started: true, start: 1120, theoretical: 1121, entries: [{ ...speed, points: 80 }] },
+        ];
+        expect(replayTaskScores(a4, pilots, at)).toEqual({ 1: 1000, 2: 1000 });
+        // A larger Vs (100): Q = 1020 + 75 and 1020 + 100, P = 1000 x 1095 / 1120 = 977.7 -> 978
+        const pilots100 = pilots.map(p => ({ ...p, start: 1020 }));
+        expect(replayTaskScores({ ...a4, relative_term_values: { speed_term: 100 } }, pilots100, at)).toEqual({ 1: 978, 2: 1000 });
+        // Before the speed is measured, nothing of it counts
+        expect(replayTaskScores(a4, pilots, new Date('2026-01-01T08:10:00Z'))).toEqual({ 1: 1000, 2: 1000 });
+        // Without the values (an older payload) a measure is never added as points
+        expect(replayTaskScores({ ...a4, relative_term_values: undefined }, pilots100, at)).toEqual({ 1: 1000, 2: 1000 });
+    });
+    it('turns 2.A3 declared points (V) into 1000 x V / Vmax', () => {
+        const declared = (points: number) => ({ time: '2026-01-01T08:20:00Z', points, score_kind: 'achievement', score_type: 'contract_points' });
+        const a3 = {
+            ...quality,
+            score_measures: { contract_points: { symbol: 'V', unit: '', is_change: true } },
+            relative_term_values: { contract_points: 1000 },
+        };
+        const pilots = [
+            { id: 1, started: true, start: 540, theoretical: 1540, entries: [declared(1), declared(1), declared(1), declared(1)] },
+            { id: 2, started: true, start: 540, theoretical: 1540, entries: [declared(1), declared(1), declared(-1)] },
+        ];
+        // Q = 540 + 1000 and 540 + 1000 x 1 / 4 = 790: P = 1000 and 513
+        expect(replayTaskScores(a3, pilots, at)).toEqual({ 1: 1000, 2: 513 });
+    });
     it('takes percentage penalties off afterwards', () => {
         const contestants = [{ id: 1, started: true, start: 1000, theoretical: 1000, entries: [entry(5, 50, 'percentage_penalty')] }];
         expect(replayTaskScores(quality, contestants, at)).toEqual({ 1: 500 });
+    });
+});
+
+describe('rawPointsLegend', () => {
+    it('says the score is scaled to the best flight only where the scorecard says so', () => {
+        expect(rawPointsLegend({ scoring_model: 'quality', qmax_policy: 'best_in_task' })).toBe(RAW_POINTS_LEGEND);
+        expect(rawPointsLegend({ scoring_model: 'quality' })).toBe(RAW_POINTS_LEGEND);
+    });
+
+    it('says the circle (absolute without a scale) scores Q itself', () => {
+        const legend = rawPointsLegend({ scoring_model: 'quality', qmax_policy: 'absolute', qmax_absolute_reference: null });
+        expect(legend).not.toMatch(/best flight/);
+        expect(legend).toMatch(/The task score is Q itself/);
+    });
+
+    it('names a fixed scale and the pilot\'s own maximum', () => {
+        expect(rawPointsLegend({ qmax_policy: 'absolute', qmax_absolute_reference: 920 })).toMatch(/fixed 920 raw points/);
+        expect(rawPointsLegend({ qmax_policy: 'theoretical' })).toMatch(/the pilot's own maximum/);
     });
 });

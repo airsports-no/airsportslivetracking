@@ -11,6 +11,22 @@ from display.utilities.task_types import stored_task_type
 NOT_GATES = {DUMMY, CIRCLE_CENTER, "route_to_sp", "route_from_fp"}
 # Gates whose place the contestant is not told about: the map hides them unless the task shows secrets.
 HIDDEN_GATES = {SECRETPOINT, UNKNOWN_LEG}
+# Entries logged on a gate, with a planned and an actual time, that are not the gate's own result: the turnpoint hunt's
+# sequence bonus (logged on the last gate at the end of the flight), its maximum duration and 2.B2's fuel endurance
+# (timed against their deadline). They are not the gate's points nor its offset: the live map shows them apart (the
+# same list is in the map's utils/gateEntries.ts). The score types are display.calculators.gate_calculator's.
+NOT_GATE_RESULT_SCORE_TYPES = frozenset(
+    {
+        "turnpoint_hunt_sequence_bonus",
+        "turnpoint_hunt_maximum_duration_exceeded",
+        "limited_fuel_deadline_exceeded",
+    }
+)
+
+
+def is_gate_result_entry(entry) -> bool:
+    """The entry is a gate's own timing result: it has the gate's planned and actual time and is about the gate."""
+    return bool(entry.planned and entry.actual) and getattr(entry, "score_type", "") not in NOT_GATE_RESULT_SCORE_TYPES
 
 
 # The rehydrated waypoints of a contestant's compiled route, which the live scoring sends gate results for after every
@@ -80,7 +96,7 @@ def gate_results_for(contestant) -> list[dict]:
         entries = entries_by_gate.get(waypoint.name, [])
         # The gate's own timing result carries its planned and actual time; a miss is logged as "missing gate", or as
         # "missed ..." where the miss itself scores nothing (a gate missed while outside the corridor).
-        timings = [e for e in entries if e.planned and e.actual]
+        timings = [e for e in entries if is_gate_result_entry(e)]
         # The latest: the actual time reported is the last crossing (gate_times_actual), and the offset must be its.
         timing = timings[-1] if timings else None
         miss = next((e for e in entries if e.message.startswith(("missing gate", "missed"))), None)

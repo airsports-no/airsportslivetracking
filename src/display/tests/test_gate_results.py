@@ -21,8 +21,10 @@ def waypoint(name, type_, time_check):
     return SimpleNamespace(name=name, type=type_, time_check=time_check, on_curved_segment=False)
 
 
-def entry(gate, message, points=0.0, planned=None, actual=None):
-    return SimpleNamespace(gate=gate, message=message, points=points, planned=planned, actual=actual)
+def entry(gate, message, points=0.0, planned=None, actual=None, score_type=""):
+    return SimpleNamespace(
+        gate=gate, message=message, points=points, planned=planned, actual=actual, score_type=score_type
+    )
 
 
 def contestant(planned, actual, entries):
@@ -138,6 +140,51 @@ class TestGateResults(TestCase):
         results = self.results({"TP1": at(300)}, {}, [entry("TP1", "missed TP1 while outside corridor")])
         self.assertTrue(results["TP1"]["missed"])
         self.assertEqual(results["TP1"]["points"], 0)
+
+    def test_a_hunt_sequence_bonus_is_not_the_last_gates_result(self):
+        # 2.A6: the bonus is logged on the last gate at the end of the flight, with that gate's planned time and the time
+        # of the end. It is not the gate's points nor its offset: CP3 crossed on time is +200 and 0 s, not +450 and +60 s.
+        planned = {"SP": at(0), "FP": at(600)}
+        actual = {"SP": at(0), "FP": at(600)}
+        entries = [
+            entry(
+                "FP",
+                "time gate crossed 0 s late",
+                200.0,
+                planned=at(600),
+                actual=at(600),
+                score_type="turnpoint_hunt_time_gate_value",
+            ),
+            entry(
+                "FP",
+                "full declared sequence achieved",
+                250.0,
+                planned=at(600),
+                actual=at(660),
+                score_type="turnpoint_hunt_sequence_bonus",
+            ),
+        ]
+        finish = self.results(planned, actual, entries)["FP"]
+        self.assertEqual(0, finish["offset_seconds"])
+        self.assertEqual(200.0, finish["points"])
+
+    def test_a_deadline_penalty_on_a_gate_is_not_the_gates_offset(self):
+        planned = {"SP": at(0), "FP": at(600)}
+        actual = {"SP": at(0), "FP": at(605)}
+        entries = [
+            entry("FP", "passing gate (+5 s)", 0.0, planned=at(600), actual=at(605)),
+            entry(
+                "FP",
+                "fuel endurance exceeded",
+                -100.0,
+                planned=at(300),
+                actual=at(605),
+                score_type="limited_fuel_deadline_exceeded",
+            ),
+        ]
+        finish = self.results(planned, actual, entries)["FP"]
+        self.assertEqual(5, finish["offset_seconds"])
+        self.assertEqual(0.0, finish["points"])
 
 
 class TestScoreLogBroadcast(TestCase):

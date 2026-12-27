@@ -7,7 +7,7 @@ import {
   removeScoreLogEntry,
 } from '../api';
 import { formatTimeInZone } from '../utils';
-import { describeQualityLogEntry, isQualityTask, penaltyConsequence, PenaltyMode, RAW_POINTS_LEGEND } from '../../../utils/taskScore';
+import { describeQualityLogEntry, isQualityTask, penaltyConsequence, PenaltyMode, rawPointsLegend } from '../../../utils/taskScore';
 
 export interface GateTimesModalHandle {
   open: () => void;
@@ -139,7 +139,7 @@ const GateTimesModal = forwardRef<GateTimesModalHandle, GateTimesModalProps>(
               <p className="text-sm text-gray-500 mb-3">
                 Total distance: {data.total_distance.toFixed(1)} NM
               </p>
-              {quality && <p className="text-xs text-gray-500 mb-3">{RAW_POINTS_LEGEND}</p>}
+              {quality && <p className="text-xs text-gray-500 mb-3">{rawPointsLegend(data)}</p>}
               <div className="overflow-x-auto">
                 <table className="table table-xs w-full">
                   <thead>

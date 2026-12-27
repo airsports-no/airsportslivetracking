@@ -75,6 +75,7 @@ import {
   unknownLegBends,
   unknownLegBendWarnings,
 } from '../unknownLegBend';
+import { circleEntryWarnings } from '../circleEntryPlacement';
 import {
   addChainedPoint,
   asSegmentStart,
@@ -1173,10 +1174,19 @@ export default function RouteEditor() {
     () => timedHiddenGateWarnings(routePoints, timedHiddenGateNote),
     [routePoints, timedHiddenGateNote],
   );
-  const validationWarnings = useMemo(() => unknownLegWarnings.concat(hiddenGateWarnings), [unknownLegWarnings, hiddenGateWarnings]);
+  // 2.A7: an entry marker X where pilots may not be able to fly the straight entry (circleEntryPlacement.ts). A circle
+  // marker loaded without its point type is among the route points.
+  const circleEntryWarningList = useMemo(
+    () => circleEntryWarnings([...routePoints, ...standalonePoints]),
+    [routePoints, standalonePoints],
+  );
+  const validationWarnings = useMemo(
+    () => [...unknownLegWarnings, ...hiddenGateWarnings, ...circleEntryWarningList],
+    [unknownLegWarnings, hiddenGateWarnings, circleEntryWarningList],
+  );
   const stepWarnings = useMemo(
-    () => ({ unknown_leg_point: unknownLegWarnings, hidden_gate: hiddenGateWarnings }),
-    [unknownLegWarnings, hiddenGateWarnings],
+    () => ({ unknown_leg_point: unknownLegWarnings, hidden_gate: hiddenGateWarnings, circle_entry: circleEntryWarningList }),
+    [unknownLegWarnings, hiddenGateWarnings, circleEntryWarningList],
   );
 
   const handleSave = async () => {

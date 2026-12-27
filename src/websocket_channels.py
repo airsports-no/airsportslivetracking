@@ -622,7 +622,9 @@ class WebsocketFacade:
         group_key = "tracking_{}".format(contestant.navigation_task.pk)
         from display.services.gate_results import gate_results_for
 
-        log_entries = [serialize_score_log_entry(e) for e in contestant.scorelogentry_set.filter(type=ANOMALY)]
+        from display.models import ScoreLogEntry
+
+        log_entries = [serialize_score_log_entry(e) for e in ScoreLogEntry.shown_on_map(contestant)]
         channel_data = generate_contestant_data_block(contestant, log_entries=log_entries)
         # Every new entry (a crossing without a time check too) brings the gates' results up to date on the map. They
         # are only an addition: if they cannot be built, the log entries still go out, and the score update that

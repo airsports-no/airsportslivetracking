@@ -56,7 +56,6 @@ from display.flight_order_and_maps.map_plotter_shared_utilities import (
     source_definition_from_user_uploaded_map,
 )
 from display.models import (
-    ANOMALY,
     Aeroplane,
     Club,
     ClubManagerMembership,
@@ -3768,10 +3767,11 @@ class ContestantTeamIdViewSet(NavigationTaskInContestMixin, ModelViewSet):
 # compiled route or the track's last gate, no private observation photos; 5: no photo observation errors, nor the misses
 # placed on the photos, while the task hides secrets; 6: no positions of the observation photos while the task hides
 # secrets; 7: the poker cards carry the time they were dealt, without the gate and time of a hidden gate's card while
-# the task hides secrets) is not hidden behind a finished flight's copy
+# the task hides secrets; 8: the entries with points of every type in the score log, see ScoreLogEntry.shown_on_map) is
+# not hidden behind a finished flight's copy
 # cached before, which the browser and the CDN keep for a year. Raise it whenever the score data gains or changes
 # fields; the map's api.ts has the same number.
-SCORE_DATA_FORMAT = 7
+SCORE_DATA_FORMAT = 8
 
 
 def score_data_version(contestant) -> str:
@@ -3816,7 +3816,7 @@ def generate_score_data(contestant_pk, display_secrets: Optional[bool] = None):
         )
 
     log_entries = []
-    for entry in contestant.scorelogentry_set.filter(type=ANOMALY):
+    for entry in ScoreLogEntry.shown_on_map(contestant):
         log_entries.append(
             {
                 "id": entry.id,
@@ -5193,6 +5193,7 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 "compiled_fuel_review": compiled_fuel_review,
                 "scoring_model": scoring.model,
                 "qmax_policy": scoring.qmax_policy,
+                "qmax_absolute_reference": scoring.absolute_reference,
                 "task_value": scoring.task_value,
                 "score_measures": score_measures(task_type),
             }

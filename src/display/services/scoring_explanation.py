@@ -154,8 +154,32 @@ def _config_value(scorecard, name: str, default):
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def _hunt_targets(navigation_task) -> list[tuple[str, Optional[float]]]:
+    """The targets of a turnpoint hunt's route: each catalogue turn point's name and Score Value (None where none is set)."""
+    editable_route = getattr(navigation_task, "editable_route", None)
+    if editable_route is None:
+        return []
+    targets = []
+    for feature in editable_route.get_catalogue_turnpoints():
+        properties = feature.get("properties", {})
+        if not properties.get("name"):
+            continue
+        value = properties.get("scoreValue")
+        try:
+            targets.append((properties["name"], float(value) if value not in (None, "") else None))
+        except (TypeError, ValueError):
+            targets.append((properties["name"], None))
+    return targets
+
+
 def _route_counts(definition: TaskTypeDefinition, scorecard, navigation_task) -> dict:
-    """The number of hidden gates of the task's route (what each is worth depends on it), empty with no route to count."""
+    """
+    What the explanation reads from the task's route, empty with no route to read: the number of hidden gates (what each
+    is worth depends on it), or a turnpoint hunt's targets and their values.
+    """
+    if navigation_task is not None and definition.scores_turnpoint_hunt_targets:
+        targets = _hunt_targets(navigation_task)
+        return {"targets": targets} if targets else {}
     if navigation_task is None or definition.catalogue_gate_model is None:
         return {}
     try:
@@ -288,15 +312,31 @@ def _flat_gate_lines(definition: TaskTypeDefinition, scorecard) -> list[str]:
     return lines
 
 
-def _hunt_lines(definition: TaskTypeDefinition, scorecard) -> list[str]:
+def _hunt_lines(definition: TaskTypeDefinition, scorecard, counts: dict) -> list[str]:
     config = CimaScoringConfig.from_scorecard(scorecard)
     lines = []
-    if definition.free_order_gate_matching:
+    # What a target is: a catalogue turn point with its own value. Only the route says which there are and what each is
+    # worth; without a route the text stays general.
+    targets = counts.get("targets") or []
+    if targets:
+        described = _join(
+            [
+                f"{name} {_points(value)}" if value is not None else f"{name} (no value set, earns nothing)"
+                for name, value in targets
+            ]
+        )
         lines.append(
-            "Every target collected earns its published value, in whatever order and direction the targets are flown."
+            f"The targets are the route's catalogue turn points, each worth its own value when it is crossed: {described}."
         )
     else:
-        lines.append("Every target collected, in the pilot's declared sequence, earns its published value.")
+        lines.append(
+            "The targets are the route's catalogue turn points, each worth its own value (set on the point in the route) "
+            "when it is crossed. A target without a value earns nothing."
+        )
+    if definition.free_order_gate_matching:
+        lines.append("The targets and the compulsory timing gates may be flown in any order and direction.")
+    else:
+        lines.append("The targets and the compulsory timing gates are flown in the pilot's declared sequence.")
     lines.append(
         f"Each compulsory timing gate crossed is worth {_points(config.turnpoint_hunt_time_gate_value)}; errors of up "
         f"to {_num(config.compulsory_timing_tolerance_seconds)} seconds cost nothing, and every second beyond that "
@@ -364,7 +404,7 @@ def _raw_points(definition: TaskTypeDefinition, scorecard, parameters, counts: d
     elif definition.has_auxiliary_route_checks:
         lines.extend(_anr_lines(definition, scorecard))
     elif definition.scores_turnpoint_hunt_targets:
-        lines.extend(_hunt_lines(definition, scorecard))
+        lines.extend(_hunt_lines(definition, scorecard, counts))
     elif definition.scores_duration:
         lines.append(
             "The pilot's raw result is the time spent in the air, from take-off to landing. The longest flight earns the "
