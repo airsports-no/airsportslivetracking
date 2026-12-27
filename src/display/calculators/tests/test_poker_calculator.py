@@ -288,6 +288,6 @@ class TestPokerCalculator(TransactionTestCase):
         from display.models import ScoreLogEntry
 
         before = datetime.datetime.now(datetime.timezone.utc)
-        PlayingCard.add_contestant_card(self.contestant, "as", "WP1", 0)
+        PlayingCard.add_contestant_card(self.contestant, "As", "WP1", 0)
         entry = ScoreLogEntry.objects.get(contestant=self.contestant, gate="WP1")
         self.assertGreaterEqual(entry.time, before)
