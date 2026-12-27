@@ -13,6 +13,10 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-27
+#### Backend
+- **Task rules name the procedure turn penalty and keep hidden gates out (no app release needed):** the flight order's rules box and the task information (`task_information` on the navigation task, also behind the live map's task info) say what an incorrect procedure turn costs when the route has procedure turns, and the gate width range counts only the gates the pilot is told of: no secret or unknown-leg gate while the task hides secrets.
+
 ### 2026-12-24
 #### Backend
 - **The API needs a signed-in user unless an endpoint is public on purpose (no app release needed; nothing the app calls changes):** a REST endpoint that does not name its own permissions now answers 401/403 to an anonymous caller instead of being open; the public contest, task, results, tracking and score endpoints, the scorecards and the newsletter sign-up stay open as before. `POST /api/v1/contestant/` and `/api/v1/contestant/create_with_team/` (no task in the URL) answer 403; contestants are created through `contests/<id>/navigationtasks/<id>/contestants/`. The actions on one contestant at `/api/v1/contestant/<id>/...` (the app's `photo_observations` and `observation_photos`) are unchanged.

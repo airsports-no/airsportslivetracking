@@ -171,7 +171,58 @@ def _precision_family_overrides(navigation_task) -> list[str]:
             f"{_format_float(scorecard.backtracking_grace_time_seconds)} s with "
             f"{_format_float(scorecard.backtracking_penalty)} points."
         )
+    overrides.extend(_procedure_turn_line(navigation_task))
     return _clean_lines(overrides)
+
+
+def _contestant_visible_gates(navigation_task) -> list:
+    """
+    The route's gates as the contestant is told about them: no dummy points, and no secret or unknown-leg gates while
+    the task hides them (the hidden-route-data rule, see display.services.hidden_route_data). The flight order is
+    handed to the contestant, so nothing about a hidden gate may show in it.
+    """
+    # Imported here: display.services needs the models, which import this module
+    from display.services.gate_results import HIDDEN_GATES, NOT_GATES
+    from display.services.hidden_route_data import hides_secrets
+
+    route = getattr(navigation_task, "route", None)
+    if route is None:
+        return []
+    hidden = HIDDEN_GATES if hides_secrets(navigation_task) else set()
+    return [waypoint for waypoint in route.waypoints if waypoint.type not in NOT_GATES and waypoint.type not in hidden]
+
+
+def _procedure_turn_line(navigation_task) -> list[str]:
+    """
+    The procedure turn penalty, when the route has procedure turns the contestant knows of. A procedure turn is scored
+    at a gate that is not secret (BacktrackingAndProcedureTurnsCalculator), with the penalty of that gate's type.
+    """
+    from display.utilities.gate_definitions import SECRETPOINT
+
+    definition = getattr(navigation_task, "subtype_definition", None)
+    if definition is not None and not definition.has_backtracking_detection:
+        return []
+    gate_types = {
+        waypoint.type
+        for waypoint in _contestant_visible_gates(navigation_task)
+        if getattr(waypoint, "is_procedure_turn", False) and waypoint.type != SECRETPOINT
+    }
+    if not gate_types:
+        return []
+    try:
+        penalties = sorted(
+            {navigation_task.scorecard.get_procedure_turn_penalty_for_gate_type(gate_type) for gate_type in gate_types}
+        )
+    except Exception:
+        return []
+    if len(penalties) == 1:
+        penalty_text = f"{_format_float(penalties[0])} points"
+    else:
+        penalty_text = f"between {_format_float(penalties[0])} and {_format_float(penalties[-1])} points"
+    return [
+        "The route has procedure turns - not flying a procedure turn correctly currently gives a penalty of "
+        f"{penalty_text}."
+    ]
 
 
 def _anr_family_overrides(navigation_task) -> list[str]:
@@ -191,8 +242,8 @@ def _anr_family_overrides(navigation_task) -> list[str]:
     return _clean_lines(overrides)
 
 
-def _gate_width_range_line(route) -> list[str]:
-    widths = [waypoint.width for waypoint in route.waypoints]
+def _gate_width_range_line(navigation_task) -> list[str]:
+    widths = [waypoint.width for waypoint in _contestant_visible_gates(navigation_task)]
     if not widths:
         return []
     low, high = min(widths), max(widths)
@@ -230,9 +281,8 @@ def _takeoff_landing_gate_overrides(navigation_task) -> list[str]:
 
 def _legacy_precision_overrides(navigation_task) -> list[str]:
     scorecard = navigation_task.scorecard
-    route = navigation_task.route
     overrides = list(_precision_family_overrides(navigation_task))
-    overrides.extend(_gate_width_range_line(route))
+    overrides.extend(_gate_width_range_line(navigation_task))
     try:
         overrides.append(
             "Crossing the extended starting line "
@@ -266,8 +316,7 @@ def _legacy_anr_corridor_overrides(navigation_task) -> list[str]:
 
 def _legacy_airsports_family_overrides(navigation_task) -> list[str]:
     scorecard = navigation_task.scorecard
-    route = navigation_task.route
-    overrides = _gate_width_range_line(route)
+    overrides = _gate_width_range_line(navigation_task)
     overrides.append(
         "Leaving the corridor currently gives a penalty of "
         f"{_format_float(scorecard.corridor_outside_penalty)} point(s) per second beyond the first "
