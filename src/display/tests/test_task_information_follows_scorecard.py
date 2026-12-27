@@ -4,6 +4,7 @@ scorecard, not the catalogue's defaults: an organiser who briefs a 30% altitude 
 """
 
 from display.calculators.tests.test_score_message_kinds import MessageTestCase
+from display.models import EditableRoute
 from display.utilities.task_information import build_navigation_task_information
 from display.utilities.task_types import (
     ANR_CATALOGUE,
@@ -73,3 +74,49 @@ class TestTaskInformationFollowsTheScorecard(MessageTestCase):
         changed = self.information(ANR_CATALOGUE, self.anr_original, backtracking_penalty=150, task_value=800)
         self.assertIn("gives 150 points each", changed)
         self.assertIn("(0-800)", changed)
+
+
+class TestTaskInformationNamesOnlyTheRoutePathsTheRouteHas(MessageTestCase):
+    """
+    2.A8 checks the route to SP and the route from FP only when the route has them, and the route editor cannot draw
+    them, so the rules must not tell the pilot to fly them unless the task's route actually has them.
+    """
+
+    @staticmethod
+    def path(feature_type):
+        return {
+            "type": "Feature",
+            "geometry": {"type": "LineString", "coordinates": [[11.0, 60.0], [11.1, 60.1]]},
+            "properties": {"featureType": feature_type},
+        }
+
+    def text(self, *feature_types):
+        task = self.make_task(ANR_CATALOGUE, self.anr_original)
+        if feature_types:
+            task.editable_route = EditableRoute.objects.create(
+                name="auxiliary", route={"features": [self.path(feature_type) for feature_type in feature_types]}
+            )
+        info = build_navigation_task_information(task)
+        return "\n".join([info["objective"]] + info["summary"] + info["scoring"] + info["penalties"])
+
+    def test_a_route_without_the_paths_does_not_mention_them(self):
+        text = self.text()
+        self.assertNotIn("route to SP", text)
+        self.assertNotIn("from FP", text)
+        self.assertNotIn("route-to-SP", text)
+        self.assertNotIn("route-from-FP", text)
+        self.assertIn("Fly the published ANR corridor at the briefed speed and timing, while avoiding", text)
+        self.assertIn("receive the route corridor and SP/FP timings.", text)
+
+    def test_a_route_with_both_paths_names_both(self):
+        text = self.text("route_to_sp_path", "route_from_fp_path")
+        self.assertIn("including the route to SP and the route from FP", text)
+        self.assertIn("the route to SP and from FP back to the airfield", text)
+        self.assertIn("route-to-SP / route-from-FP violations", text)
+
+    def test_a_route_with_only_a_route_to_sp_names_only_that(self):
+        text = self.text("route_to_sp_path")
+        self.assertIn("including the route to SP,", text)
+        self.assertIn("route-to-SP violations", text)
+        self.assertNotIn("from FP", text)
+        self.assertNotIn("route-from-FP", text)
