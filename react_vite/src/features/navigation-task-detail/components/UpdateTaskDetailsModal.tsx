@@ -1,9 +1,10 @@
-import React, { forwardRef, useEffect, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useState } from 'react';
 import { updateNavigationTaskDetails } from '../api';
 import { NavigationTaskDetail } from '../types';
 import { CURVE_NAVIGATION_SUBTYPE, joinTmax, splitTmax } from '../utils';
 import SimulatorPolicyChoice from '../../../components/common/SimulatorPolicyChoice';
 import { SimulatorPolicy } from '../../../utils/simulatorPolicy';
+import HelpIcon from '../../../components/common/HelpIcon';
 
 interface UpdateTaskDetailsModalProps {
   contestId: number;
@@ -25,6 +26,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     const [finishTime, setFinishTime] = useState(toLocalInputValue(task.finish_time));
     const [windSpeed, setWindSpeed] = useState(String(task.wind_speed));
     const [windDirection, setWindDirection] = useState(String(task.wind_direction));
+    const [displaySecrets, setDisplaySecrets] = useState(task.display_secrets);
     const [allowSelfManagement, setAllowSelfManagement] = useState(task.allow_self_management);
     const [allowObservationRegistration, setAllowObservationRegistration] = useState(task.allow_observation_registration);
     const [simulatorPolicy, setSimulatorPolicy] = useState<SimulatorPolicy>(task.simulator_policy ?? 'not_allowed');
@@ -36,14 +38,15 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // Reset the form's local state to match the task whenever it changes underneath (e.g. after
-    // a previous save, or if this modal is reused across a refresh).
-    useEffect(() => {
+    // The form shows the task as it is: whenever the task changes underneath (e.g. after a previous save, or a refresh)
+    // and whenever the dialog is closed without saving, so that an abandoned change is not sent with a later save.
+    const resetForm = useCallback(() => {
       setName(task.name);
       setStartTime(toLocalInputValue(task.start_time));
       setFinishTime(toLocalInputValue(task.finish_time));
       setWindSpeed(String(task.wind_speed));
       setWindDirection(String(task.wind_direction));
+      setDisplaySecrets(task.display_secrets);
       setAllowSelfManagement(task.allow_self_management);
       setAllowObservationRegistration(task.allow_observation_registration);
       setSimulatorPolicy(task.simulator_policy ?? 'not_allowed');
@@ -52,7 +55,12 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
       setNotifyOnFinish(task.notify_managers_on_finish ?? false);
       setTmaxMinutes(splitTmax(task.task_config?.curve_navigation_tmax_seconds).minutes);
       setTmaxSeconds(splitTmax(task.task_config?.curve_navigation_tmax_seconds).seconds);
+      setError(null);
     }, [task]);
+
+    useEffect(() => {
+      resetForm();
+    }, [resetForm]);
 
     const hasTmax = task.task_subtype === CURVE_NAVIGATION_SUBTYPE;
 
@@ -67,6 +75,8 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
           finish_time: new Date(finishTime).toISOString(),
           wind_speed: Number(windSpeed),
           wind_direction: Number(windDirection),
+          // Only when changed here: another manager may have changed it since the task was loaded
+          ...(displaySecrets !== task.display_secrets ? { display_secrets: displaySecrets } : {}),
           allow_self_management: allowSelfManagement,
           allow_observation_registration: allowObservationRegistration,
           simulator_policy: simulatorPolicy,
@@ -85,7 +95,7 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
     };
 
     return (
-      <dialog ref={ref} className="modal">
+      <dialog ref={ref} className="modal" onClose={resetForm}>
         <div className="modal-box">
           <form method="dialog">
             <button
@@ -175,6 +185,18 @@ const UpdateTaskDetailsModal = forwardRef<HTMLDialogElement, UpdateTaskDetailsMo
                 </div>
               </fieldset>
             )}
+            <label className="label cursor-pointer justify-start gap-2">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm"
+                checked={displaySecrets}
+                onChange={(e) => setDisplaySecrets(e.target.checked)}
+              />
+              <span className="label-text inline-flex items-center">
+                Display secrets
+                <HelpIcon text="Show secret gates (and their annotations) on the tracking map. Untick to show only the gates that are not secret." />
+              </span>
+            </label>
             <label className="label cursor-pointer justify-start gap-2">
               <input
                 type="checkbox"

@@ -12,6 +12,14 @@ from display.models import Contestant, NavigationTask
 from display.permissions import IsSuperUser
 from display.services import flight_summaries
 from display.services.contest_visibility import can_view_navigation_task
+from display.services.hidden_route_data import organiser_view_requested
+
+
+def _private(response: Response, request, navigation_task) -> Response:
+    """Never cached by the CDN: the answer depends on who asks; the organiser's view is not stored at all."""
+    organiser = organiser_view_requested(request, navigation_task.contest)
+    response["Cache-Control"] = "private, no-store" if organiser else "private, no-cache"
+    return response
 
 
 class FlightSummaryViewSet(ViewSet):
@@ -49,13 +57,16 @@ class FlightSummaryViewSet(ViewSet):
         navigation_task = get_object_or_404(NavigationTask.objects.select_related("contest"), pk=navigation_task_id)
         if not request.user.is_superuser and not can_view_navigation_task(request.user, navigation_task):
             raise Http404
-        return Response(
+        # While the task hides its secrets nobody but the organiser view is told of a summary (summaries_withheld)
+        withheld = flight_summaries.summaries_withheld(request, navigation_task)
+        response = Response(
             {
                 "enabled": flight_summaries.is_enabled(),
-                "all": flight_summaries.may_generate(request.user),
-                "contestant_ids": flight_summaries.summarised_contestant_ids(navigation_task_id),
+                "all": flight_summaries.may_generate(request.user) and not withheld,
+                "contestant_ids": [] if withheld else flight_summaries.summarised_contestant_ids(navigation_task_id),
             }
         )
+        return _private(response, request, navigation_task)
 
     def _style(self, value, default: str | None = flight_summaries.DEFAULT_STYLE) -> str | None:
         if value in (None, ""):
@@ -70,7 +81,10 @@ class FlightSummaryViewSet(ViewSet):
         for superusers), and whether the user may ask for one.
         """
         style = self._style(request.query_params.get("style"), default=None)
-        return Response(flight_summaries.summary_state(request.user, self._contestant(pk), style))
+        contestant = self._contestant(pk)
+        withheld = flight_summaries.summaries_withheld(request, contestant.navigation_task)
+        response = Response(flight_summaries.summary_state(request.user, contestant, style, withheld=withheld))
+        return _private(response, request, contestant.navigation_task)
 
     @action(detail=True, methods=["post"])
     def generate(self, request, pk=None):
@@ -86,4 +100,6 @@ class FlightSummaryViewSet(ViewSet):
             flight_summaries.request_summary(request.user, contestant, regenerate=regenerate, style=style)
         except flight_summaries.FlightSummaryRefused as e:
             return Response({"detail": str(e)}, status=e.status_code)
-        return Response(flight_summaries.summary_state(request.user, contestant, style), status=202)
+        # Superusers only, who may change every contest: a POST is the organiser view (organiser_view_requested)
+        response = Response(flight_summaries.summary_state(request.user, contestant, style), status=202)
+        return _private(response, request, contestant.navigation_task)

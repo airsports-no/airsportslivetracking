@@ -80,6 +80,7 @@ export interface NavigationTaskDetail {
   minutes_to_landing: number;
   wind_speed: number;
   wind_direction: number;
+  display_secrets: boolean;
   allow_self_management: boolean;
   allow_observation_registration: boolean;
   simulator_policy: 'not_allowed' | 'allowed' | 'simulator_only';

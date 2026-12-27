@@ -204,6 +204,18 @@ def may_view(user, contestant: Contestant) -> bool:
     return user.is_superuser or can_view_navigation_task(user, contestant.navigation_task)
 
 
+def summaries_withheld(request, navigation_task) -> bool:
+    """
+    Whether the flights' summaries are kept from this request: while the task hides its secret gates
+    (display.services.hidden_route_data), for everybody but the organiser view (?organiser_view=true from someone who may
+    change the contest). A summary is written from the whole score log and route, hidden gates included, so it may
+    name them or tell when they were crossed.
+    """
+    from display.services.hidden_route_data import hides_secrets, organiser_view_requested
+
+    return hides_secrets(navigation_task) and not organiser_view_requested(request, navigation_task.contest)
+
+
 def may_generate(user) -> bool:
     return user.is_authenticated and user.is_superuser
 
@@ -303,13 +315,18 @@ def _written_styles(contestant: Contestant) -> set[str]:
     return set(_summaries_for_scores(contestant).filter(status=FlightSummary.STATUS_DONE).values_list("style", flat=True))
 
 
-def summary_state(user, contestant: Contestant, style: str | None = None) -> dict:
+def summary_state(user, contestant: Contestant, style: str | None = None, withheld: bool = False) -> dict:
     """
     What the website shows for the flight: the newest summary written (in the style, which superusers choose to have one
     written in), and whether the user may ask for one. Anybody but a superuser sees only finished summaries.
+
+    withheld: answer as if no summary had been written, the same as for anybody but a superuser of a flight without one
+    (see summaries_withheld).
     """
-    superuser = may_generate(user)
-    if superuser:
+    superuser = may_generate(user) and not withheld
+    if withheld:
+        summary = None
+    elif superuser:
         summary = current_summary(contestant, style)
     else:
         # The newest finished one, also while a superuser has a newer one written
