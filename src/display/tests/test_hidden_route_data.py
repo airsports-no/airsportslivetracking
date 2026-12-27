@@ -543,7 +543,7 @@ class HiddenRouteDataEndpointsTest(TestCase):
         PlayingCard.objects.create(contestant=self.contestant, card="As", waypoint_name="SP", time=dealt)
         data = self.get(f"{self.contestant_url}score_data/").json()
         self.assertNoSecrets(json.dumps(data["playing_cards"]))
-        by_card = {card["card"]: card for card in data["playing_cards"]}
+        by_card = {card["rank"] + card["suit"]: card for card in data["playing_cards"]}
         self.assertEqual(set(by_card), {"Kh", "As"})
         self.assertIsNone(by_card["Kh"]["waypoint"])
         self.assertIsNone(by_card["Kh"]["time"])
