@@ -93,7 +93,7 @@ As a Contest Manager, you can customize almost every aspect of the scoring.
 1.  **Global Defaults:** ASLT includes "Original" scorecards based on FAI and national rules.
 2.  **Navigation Task Override:** When you create a task, the system creates a **copy** of the scorecard specifically for that task.
 3.  **Modification:** You can edit the parameters of this copy without affecting other tasks. For example, you can double the "TP Missed" penalty for a difficult leg.
-4.  **Field Visibility:** To keep the interface clean, you can select which scorecard fields are visible to the pilots, allowing you to hide complex backend parameters while showing the key rules they need to follow.
+4.  **Saving:** Open the copy with **Scorecard** on the task's page, change the values and press **Save changes**. A changed value is marked with a yellow dot on its label and on its group's heading. Flights that have already been scored keep their scores: to score one with the new values, use **Recalculate live track** or **Recalculate with new start time** in the flight's **Actions** menu on the task's page (see the Contest Manager Guide, "Recalculation"). A changed **Initial score** is the exception: it is applied to every flight at once.
 
 ### Resetting
-If you make a mistake while customizing a scorecard, you can always use the **"Restore from Original"** button to reset the task's rules to the standard template.
+If you make a mistake while customizing a scorecard, the **Reset to standard** button at the top of the editor resets the task's rules to the standard template. To undo a single change, use the reset arrow next to the field, or **Reset gate** in a gate's group.

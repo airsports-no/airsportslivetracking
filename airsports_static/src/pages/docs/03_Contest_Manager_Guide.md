@@ -193,10 +193,12 @@ If a delay or a change of the teams makes a new plan necessary: lock every fligh
 ## 5. Operational Controls
 
 ### Recalculation
-Mistakes happen. If a pilot flies a task but later it is discovered that the wind was 10 knots instead of 5, or if a judge wants to re-run the numbers with a different scorecard:
-1.  Navigate to the **Contestant Track**.
-2.  Adjust the task parameters (e.g., update the Wind Speed).
-3.  Click **"Recalculate"**. The system re-processes the entire raw GPS track against the new rules without requiring a re-flight.
+Mistakes happen. If a pilot flies a task but later it is discovered that the wind was 10 knots instead of 5, or if a judge changes the task's scorecard, the flight can be scored again without a re-flight. Saving the scorecard does not do it by itself: flights already scored keep their scores until they are recalculated.
+1.  Make the change: edit the contestant (click the team name in the task's list of contestants, for example to update the wind speed), or change the task's **Scorecard** and press **Save changes**.
+2.  Open the flight's **Actions** menu in the task's list of contestants and choose one of the two recalculations:
+    *   **Recalculate live track** loads the flight's track from the tracker again and scores it from the start. A flight whose track was uploaded as a GPX file, or that the tracker has no positions for, is scored again from the positions stored for it instead; its track is kept. Nothing is deleted until the new positions have been loaded.
+    *   **Recalculate with new start time** asks for the starting-point time and scores the flight again from its stored positions, with the take-off, tracker start and finish times worked out from that time. The field opens with the flight's current starting-point time: keep it to score the flight again with its own times, or change it when the pilot flew to a different start time.
+3.  The new score appears after a few seconds. **Recalculate live track** is refused while the flight's calculator is running: stop it first if the flight is still live.
 
 ### Test flights
 Before the day, you can see how a task will be scored without anybody flying it. Open the task, **Manage → Test flights…**, and ASLT makes up flights along the task's route and scores them like real ones:
