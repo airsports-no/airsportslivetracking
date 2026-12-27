@@ -119,7 +119,8 @@ class TestNavigationTaskAndContestantManagementRestActions(APITestCase):
         self.assertEqual(response.data["updated"], 2)
         c1.refresh_from_db()
         c2.refresh_from_db()
-        self.assertEqual(c1.takeoff_time, original_takeoff + datetime.timedelta(minutes=15))
+        # Shifted times are stored in whole seconds (the fixture's take-off has fractional seconds)
+        self.assertEqual(c1.takeoff_time, (original_takeoff + datetime.timedelta(minutes=15)).replace(microsecond=0))
         self.assertEqual(c1.wind_speed, 12.5)
         self.assertEqual(c1.wind_direction, 270)
 

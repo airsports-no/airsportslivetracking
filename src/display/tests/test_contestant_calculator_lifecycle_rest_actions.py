@@ -372,7 +372,10 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
             new_contestant.takeoff_time,
             starting_point_time - datetime.timedelta(minutes=self.navigation_task.minutes_to_starting_point),
         )
-        self.assertEqual(new_contestant.finished_by_time, starting_point_time + datetime.timedelta(hours=1))
+        # The finish is stored in whole seconds (the task's start time has fractional seconds)
+        self.assertEqual(
+            new_contestant.finished_by_time, (starting_point_time + datetime.timedelta(hours=1)).replace(microsecond=0)
+        )
         self.assertEqual(new_contestant.contestantreceivedposition_set.count(), 1)
         self.assertEqual(new_contestant.contestantreceivedposition_set.first().time, position_time)
         mock_recalculate.delay.assert_called_once_with(new_pk)
