@@ -26,6 +26,8 @@ const modal = () => page.locator("#app-portal-root");
 const schedulingForm = () => page.locator("form.space-y-4");
 // The batch update window, a native dialog of the task page
 const batch = () => page.locator("dialog", { has: page.getByRole("heading", { name: "Batch update contestants" }) });
+// The answer of Clear contestants when it kept a flown flight
+const cleared = () => page.locator("dialog", { has: page.getByRole("heading", { name: "Contestants cleared" }) });
 const editDialog = () => page.locator("dialog", { has: page.getByRole("heading", { name: "Edit contestant" }) });
 const row = (name: string) => page.locator("tbody tr", { hasText: name }).first();
 // Columns of the contestants table: #, Team, Live, Tracking, Timing, AS, Wind, State, Actions
@@ -53,24 +55,25 @@ const closeBatch = async () => {
 
 export default defineTutorial({
   title: "Changing many contestants at once",
-  subtitle: "When the weather changes the plan: a new wind for every flight, the whole field moved later, one flight's airspeed, and clearing the task's flights.",
+  subtitle: "When the plan changes: one flight's airspeed, a new wind for every flight, the whole field moved later, and clearing the flights that have not flown.",
   series: "For organisers",
   next: "Flight orders",
   description: [
     "Each flight on a navigation task is a contestant: a team with its own take-off time, airspeed and wind. When the forecast changes or fog holds everybody on the ground, " +
       "you do not have to open every flight. Batch update gives the flights you choose a new wind, works out their finish times again, and can shift all their times by the " +
       "same number of minutes. A flight that has already started, or has a track or a score, is left as it is and named.",
-    "This video is for an organiser with a scheduled start list. It gives the whole field a new wind, then moves the field 45 minutes later for a weather delay, keeping " +
-      "the order and the gaps. It changes one pilot's airspeed in the flight's own form, which batch update does not do, and ends by clearing all the flights of the task.",
+    "This video is for an organiser with a scheduled start list. It changes one pilot's airspeed in the flight's own form, which works out her finish again, gives " +
+      "the whole field a new wind, then moves the field 45 minutes later for a weather delay, keeping the order and the gaps. It ends by clearing the flights that have " +
+      "not flown, while the flight that has flown keeps its track and score.",
     "The change is made for all the chosen flights or for none, so a wind that one aircraft cannot fly in never leaves half the field changed.",
   ],
   learn: [
+    "Change one flight's airspeed in its own form, with the finish worked out again",
     "Open batch update and choose the flights it changes",
     "Give many flights a new wind and see their finish times worked out again",
-    "Move the whole field later or earlier and keep the gaps between take-offs",
     "Understand which flights are skipped, and why",
-    "Change one flight's airspeed in its own form",
-    "Clear all the flights of a task, and know what that removes",
+    "Move the whole field later or earlier and keep the gaps between take-offs",
+    "Clear the flights that have not flown, and know which choice deletes flown flights too",
   ],
   links: [
     { label: "Your contests", url: "/?tab=editorContests" },
@@ -172,13 +175,44 @@ export default defineTutorial({
     await endHidden();
 
     // ── Introduction: the task's start list ──
-    await say("The start list is made, and the forecast changes. You can change many flights in one go instead of opening each one.", { aside: true });
+    await say("The start list is made, and then the plans change. You can change many flights in one go instead of opening each one.", { aside: true });
     await narrate("{This task} has ten flights. One pilot flew this morning, and nine take off tomorrow.", async () => {
       await highlight(contestantsTable(), { durationMs: 4500 });
     });
 
+    // ── Phase: One flight's airspeed ──
+    // Before the batch update on purpose: a finish the batch update worked out has fractions of a second, the form sends
+    // whole seconds, and saving then takes the finish for one typed by hand and does not work it out again (a finding)
+    await chapter("One flight's airspeed");
+    await say("First, one pilot has borrowed a faster aircraft. Airspeed belongs to each flight, so it is changed in the flight's own form.", { aside: true });
+    await narrate("Note {her finish time} before the change.", async () => {
+      await highlight(cell(EDITED, 4), { durationMs: 2500 });
+    });
+    await narrate("Click {the pilot's name} to open her flight.", async () => {
+      await row(EDITED).getByRole("button", { name: new RegExp(EDITED) }).click();
+      await editDialog().getByRole("heading", { name: "Edit contestant" }).waitFor();
+      await editDialog().getByLabel("Air speed").waitFor();
+      await page.waitForTimeout(800);
+    });
+    await narrate("Type {the new speed}, ninety-five knots.", async () => {
+      await editDialog().getByLabel("Air speed").fill(NEW_AIRSPEED);
+    });
+    await narrate("Press {Save}.", async () => {
+      await editDialog().getByRole("button", { name: "Save", exact: true }).click();
+      await editDialog().waitFor({ state: "hidden" });
+      await page.waitForTimeout(1200);
+    });
+    await narrate("{Her airspeed} is changed on this flight only. The team's own value is a default for flights added later.", async () => {
+      await highlight(cell(EDITED, 5), { durationMs: 3000 });
+    });
+    await narrate("Saving worked out {her finish} again for the faster speed.", async () => {
+      await highlight(cell(EDITED, 4), { durationMs: 3000 });
+    });
+    await say("A finish you have typed yourself is kept, and a flight that has flown is left as it is.", { aside: true });
+
     // ── Phase: A new wind for every flight ──
     await chapter("A new wind for every flight");
+    await say("Now the forecast changes. Batch update gives many flights a new wind and new times, but not a new airspeed.", { aside: true });
     await narrate("Open {Manage}.", async () => {
       await openManage();
     });
@@ -217,20 +251,18 @@ export default defineTutorial({
 
     // ── Phase: Moving the whole field ──
     await chapter("Moving the whole field");
-    await say("Now fog holds everybody on the ground for three quarters of an hour.", { aside: true });
-    await narrate("Open {the same window} again.", async () => {
+    await say("Later, fog holds everybody on the ground for three quarters of an hour.", { aside: true });
+    await narrate("Open {Manage} again.", async () => {
       await openManage();
+    });
+    await narrate("{Batch update contestants} opens empty each time, so nothing of the last change is carried over.", async () => {
       await page.getByRole("button", { name: "Batch update contestants" }).click();
       await batch().getByRole("heading", { name: "Batch update contestants" }).waitFor();
     });
-    // The window keeps its ticks and the last result when it is opened again (a finding): say so, as it is on screen
-    await narrate("It keeps {your ticks and the last result} until you press Update again.", async () => {
-      await highlight(batch().getByText(/^Updated \d+ of \d+/), { durationMs: 2500 });
+    await narrate("{Select all} once more.", async () => {
+      await batch().getByLabel("Select all").check();
     });
-    await narrate("This time {leave the wind} as it is.", async () => {
-      await batch().getByLabel("Update wind speed/direction").uncheck();
-    });
-    await narrate("Tick {Shift contestant times}.", async () => {
+    await narrate("This time tick {Shift contestant times}, and leave the wind as it is.", async () => {
       await batch().getByLabel("Shift contestant times").check();
     });
     await narrate("Type {forty-five} minutes. A negative number moves the flights earlier.", async () => {
@@ -247,50 +279,38 @@ export default defineTutorial({
     });
     await say("The order and the gaps between take-offs stay exactly as the scheduler made them. If one flight cannot take a change, nothing is changed at all.", { aside: true });
 
-    // ── Phase: One flight's airspeed ──
-    await chapter("One flight's airspeed");
-    await say("Batch update changes the wind and the times, not the airspeed. Airspeed belongs to each flight.", { aside: true });
-    await narrate("Click {the pilot's name} to open her flight.", async () => {
-      await row(EDITED).getByRole("button", { name: new RegExp(EDITED) }).click();
-      await editDialog().getByRole("heading", { name: "Edit contestant" }).waitFor();
-      await editDialog().getByLabel("Air speed").waitFor();
-      await page.waitForTimeout(800);
-    });
-    await narrate("Type {the new air speed}.", async () => {
-      await editDialog().getByLabel("Air speed").fill(NEW_AIRSPEED);
-    });
-    await narrate("Press {Save}.", async () => {
-      await editDialog().getByRole("button", { name: "Save", exact: true }).click();
-      await editDialog().waitFor({ state: "hidden" });
-      await page.waitForTimeout(1200);
-    });
-    await narrate("{Her airspeed} is changed on this flight only. The team's own value is a default for flights added later.", async () => {
-      await highlight(cell(EDITED, 5), { durationMs: 3000 });
-    });
-    // The form does not work out the finish again for the new speed (a finding): say so honestly
-    await narrate("{The finish time} is not worked out again here, so check it when a flight becomes slower.", async () => {
-      await highlight(cell(EDITED, 4), { durationMs: 3000 });
-    });
-
     // ── Phase: Clearing contestants ──
     await chapter("Clearing contestants");
     await say("Sometimes it is quicker to start the start list again.", { aside: true });
     await narrate("Open {Manage}.", async () => {
       await openManage();
     });
-    await narrate("{Clear contestants} removes every flight of the task.", async () => {
+    await narrate("{Clear contestants} removes the flights that have not flown.", async () => {
       await highlight(page.getByRole("button", { name: "Clear contestants" }), { durationMs: 2500 });
     });
+    await narrate("{The choice below it} deletes flown flights too, with their tracks and scores, and has its own warning.", async () => {
+      await highlight(page.getByRole("button", { name: "Delete all contestants, flown ones too…" }), { durationMs: 3500 });
+    });
     // The browser's own confirmation is not drawn in the recording: the card shows its question
-    await narrate("{The site asks once}, then removes them all, also flights that have flown, with their tracks and scores.", async () => {
-      await overlay("Remove all contestants from this navigation task?", { title: "The site asks", position: "center", durationMs: 3000, wait: true });
+    await narrate("{The site asks once} before it removes anything.", async () => {
+      await overlay("Remove the contestants that have not flown from this navigation task?\nFlights that have flown are kept, with their tracks and scores.", {
+        title: "The site asks", position: "center", durationMs: 3500, wait: true,
+      });
       await page.getByRole("button", { name: "Clear contestants" }).click();
-      await page.getByText("Contestants (0)").waitFor();
-      await page.waitForTimeout(1000);
+      await cleared().getByRole("heading", { name: "Contestants cleared" }).waitFor();
+      await page.waitForTimeout(800);
     });
-    await narrate("{The task is empty.} The teams stay registered in the contest.", async () => {
-      await highlight(page.getByText("No contestants yet").locator("xpath=.."), { durationMs: 3500 });
+    await narrate("{Nine flights are removed.} The flight that has flown is kept, and the window says why.", async () => {
+      await highlight(cleared().locator(".modal-box"), { durationMs: 4000 });
     });
-    await say("Run the scheduler again to give them new times. The flight orders the pilots receive are the next video.", { aside: true });
+    await narrate("{Close} the window.", async () => {
+      await cleared().getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByText("Contestants (1)").waitFor();
+      await page.waitForTimeout(800);
+    });
+    await narrate("{The flown flight} keeps its track and score, and every team stays registered in the contest.", async () => {
+      await highlight(row(FLOWN), { durationMs: 3500 });
+    });
+    await say("Run the scheduler again to give the others new times. The flight orders the pilots receive are the next video.", { aside: true });
   },
 });
