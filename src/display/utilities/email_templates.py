@@ -160,7 +160,7 @@ FLIGHT_ORDER_EMAIL = f"""
 
 <p>Here are the flight orders for <strong>{{{{ task }}}}</strong> in <strong>{{{{ contest }}}}</strong>.</p>
 
-<div {_STEP}>Starting point time: <strong>{{{{ start_time }}}}</strong> ({{{{ time_kind }}}}){{% if adaptive %}}<br>
+<div {_STEP}>{{{{ start_label }}}}: <strong>{{{{ start_time }}}}</strong> ({{{{ time_kind }}}}){{% if adaptive %}}<br>
 Adaptive start: you choose your start in the app, no earlier than {{{{ tracking_start }}}}{{% endif %}}<br>
 Tracking window opens: <strong>{{{{ tracking_start }}}}</strong></div>
 

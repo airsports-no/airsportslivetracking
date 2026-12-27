@@ -1,7 +1,5 @@
-from django.core.files.base import ContentFile
-
 from display.models import EditableRoute
 
+# update_thumbnail leaves a route with nothing located to frame (create_thumbnail returns None) without a thumbnail.
 for e in EditableRoute.objects.all():
-    e.thumbnail.save(e.name + "_thumbnail.png",
-                     ContentFile(e.create_thumbnail().getvalue()), save=True)
+    e.update_thumbnail()

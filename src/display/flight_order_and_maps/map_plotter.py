@@ -1,5 +1,6 @@
 import gc
 import io
+import itertools
 import logging
 import sqlite3
 import threading
@@ -8,6 +9,13 @@ from io import BytesIO
 
 class MemoryEstimationExceededError(ValueError):
     pass
+
+
+class TileCountLimitExceededError(MemoryEstimationExceededError):
+    """
+    A single tile mosaic would need more than MAX_TILES_PER_IMAGE tiles. A subclass of MemoryEstimationExceededError, so
+    plot_route_within_memory_limit steps the zoom level down for it as well.
+    """
 
 
 def memory_estimation_exceeded_message(estimated_mb, final_image_mb, tiles_mb, threshold_mb, zoom_level) -> str:
@@ -68,6 +76,12 @@ TILE_MEMORY_OVERHEAD_MULTIPLIER = 5.5
 # under tracker-celery's 3Gi pod memory limit (--concurrency 1, so no concurrent task shares
 # that headroom while a map renders).
 MEMORY_THRESHOLD_MB = 1500
+# Hard backstop, independent of any caller's own estimate: no single tile mosaic (one ax.add_image) may fetch more than
+# this many tiles. MEMORY_THRESHOLD_MB already keeps a flight order map at ~1100 tiles, so this never limits a map that
+# passes that check; it exists for callers that make no estimate at all. A route thumbnail framed at world extent once
+# asked for every zoom 11 tile in the world (~4 million): the Celery worker grew to 10 GB, ignored SIGTERM, and blocked
+# every task behind it.
+MAX_TILES_PER_IMAGE = 2000
 # plot_route_within_memory_limit never goes below this zoom level: the map would be too coarse to
 # navigate by, so the configuration has to change (smaller scale or page) instead.
 MINIMUM_FALLBACK_ZOOM_LEVEL = 9
@@ -442,7 +456,14 @@ def get_plot_extent(
             latitudes.append(control[1])
 
     if not latitudes or not longitudes:
-        return route.get_extent()
+        # A task without a route and without targets or zones (2.B3 with only its take-off and landing gates)
+        for gate in list(route.takeoff_gates or []) + list(route.landing_gates or []):
+            for point in getattr(gate, "gate_line", []) or []:
+                if len(point) == 2:
+                    latitudes.append(point[0])
+                    longitudes.append(point[1])
+    if not latitudes or not longitudes:
+        raise ValueError(f"Route {route.pk} has nothing located to put on a map")
 
     return min(latitudes), max(latitudes), min(longitudes), max(longitudes)
 
@@ -472,6 +493,13 @@ class TileDownsamplingMixin:
     target_pixel_size: Optional[Tuple[int, int]] = None
 
     def image_for_domain(self, target_domain, target_z):
+        # Counting stops one past the limit, so even a world-sized domain is refused straight away.
+        tile_count = sum(1 for _ in itertools.islice(self.find_images(target_domain, target_z), MAX_TILES_PER_IMAGE + 1))
+        if tile_count > MAX_TILES_PER_IMAGE:
+            raise TileCountLimitExceededError(
+                f"The map would need more than {MAX_TILES_PER_IMAGE} tiles at zoom level {target_z}. "
+                "Please lower the map zoom level or choose a smaller map area."
+            )
         img, extent, origin = super().image_for_domain(target_domain, target_z)
         target = self.target_pixel_size
         if target is not None:
@@ -1843,6 +1871,35 @@ def plot_unknown_legs_segments(
     return new_paths
 
 
+def plot_runway_gates(route: Route, colour: str, line_width: float) -> int:
+    """
+    The take-off and landing gate lines of a task without a route (2.A6, 2.B2, 2.A7, 2.B3), which plot_precision_track
+    only draws along a route: a 2.B3 map with only its gates is framed on them (get_plot_extent) and must show them.
+    Returns the number of gates drawn.
+    """
+    drawn = 0
+    for gate in list(route.takeoff_gates or []) + list(route.landing_gates or []):
+        points = [point for point in (getattr(gate, "gate_line", None) or []) if len(point) == 2]
+        if len(points) < 2:
+            continue
+        latitudes, longitudes = zip(*points)
+        plt.plot(longitudes, latitudes, transform=PSEUDO_MERCATOR_SPHERE, color=colour, linewidth=line_width * 2)
+        name = getattr(gate, "name", "")
+        if name:
+            plt.text(
+                longitudes[-1],
+                latitudes[-1],
+                " " + name,
+                transform=PSEUDO_MERCATOR_SPHERE,
+                color=colour,
+                fontsize=8,
+                verticalalignment="center",
+                clip_on=True,
+            )
+        drawn += 1
+    return drawn
+
+
 def plot_catalogue_targets(targets: list[dict], colour: str, scorecard: Optional["Scorecard"] = None):
     marker_style_by_kind = {
         "catalogue_turnpoint": {"marker": "o", "markersize": 10, "fillstyle": "none"},
@@ -1938,12 +1995,117 @@ def plot_catalogue_targets(targets: list[dict], colour: str, scorecard: Optional
 #     # Create meshgrid from geotiff
 #     nx, ny = da.sizes['x'], da.sizes['y']
 #     x, y = np.meshgrid(np.arange(nx), np.arange(ny)) * transform
-def plot_editable_route(editable_route: EditableRoute) -> BytesIO:
+# The route thumbnail is a 3x3 inch figure at 100 dpi (300 px): a few tiles across are plenty.
+THUMBNAIL_ZOOM_LEVEL = 11
+THUMBNAIL_MAX_TILES = 36
+# Pad a single point, or a cluster of close points, out to at least this ground span so the thumbnail shows some
+# surroundings instead of one tile's worth of a street map.
+THUMBNAIL_MINIMUM_SPAN_METRES = 5000
+# A route larger than this (degrees of latitude or longitude) is framed around its centre at this size instead.
+THUMBNAIL_MAXIMUM_SPAN_DEGREES = 10.0
+THUMBNAIL_MARGIN_FRACTION = 0.1
+_THUMBNAIL_MAXIMUM_LATITUDE = 80.0
+
+
+def _collect_lon_lat_pairs(coordinates) -> list[tuple[float, float]]:
+    """Every (lon, lat) pair in a GeoJSON coordinates value of any nesting depth (Point, LineString, Polygon...)."""
+    if not isinstance(coordinates, (list, tuple)) or len(coordinates) == 0:
+        return []
+    if len(coordinates) >= 2 and all(isinstance(value, (int, float)) for value in coordinates[:2]):
+        return [(float(coordinates[0]), float(coordinates[1]))]
+    pairs = []
+    for item in coordinates:
+        pairs.extend(_collect_lon_lat_pairs(item))
+    return pairs
+
+
+def _unwrapped_longitudes(longitudes: list[float]) -> list[float]:
+    """
+    The longitudes on the shortest arc that holds them all, without a jump at the antimeridian: points at 179.9 and
+    -179.9 become 179.9 and 180.1 (an arc 0.2 degrees wide), not -179.9 and 179.9 (centred on 0 degrees). The arc
+    starts after the largest gap between the sorted longitudes, counting the gap across the antimeridian.
+    """
+    ordered = sorted(longitudes)
+    gaps = [(ordered[index + 1] - ordered[index], index + 1) for index in range(len(ordered) - 1)]
+    gaps.append((ordered[0] + 360 - ordered[-1], 0))
+    _, start_index = max(gaps)
+    start = ordered[start_index]
+    return [longitude + 360 if longitude < start else longitude for longitude in longitudes]
+
+
+def editable_route_thumbnail_extent(editable_route: EditableRoute) -> Optional[tuple[float, float, float, float]]:
+    """
+    (lon_min, lon_max, lat_min, lat_max) framing every located feature of the route - the route path, but also the
+    catalogue points, zones, take-off and landing gates of a route without a path (turnpoint hunt and the other
+    catalogue task types) - with a margin, at least THUMBNAIL_MINIMUM_SPAN_METRES and at most
+    THUMBNAIL_MAXIMUM_SPAN_DEGREES across. None when the route has nothing located to frame.
+    """
+    pairs = []
+    for feature in (editable_route.route or {}).get("features", []) if isinstance(editable_route.route, dict) else []:
+        geometry = feature.get("geometry") or {}
+        for longitude, latitude in _collect_lon_lat_pairs(geometry.get("coordinates")):
+            if -180 <= longitude <= 180 and -90 <= latitude <= 90:
+                pairs.append((longitude, latitude))
+    if not pairs:
+        return None
+    longitudes = _unwrapped_longitudes([pair[0] for pair in pairs])
+    latitudes = [pair[1] for pair in pairs]
+    centre_latitude = (min(latitudes) + max(latitudes)) / 2
+    centre_longitude = (min(longitudes) + max(longitudes)) / 2
+    minimum_latitude_span = THUMBNAIL_MINIMUM_SPAN_METRES / 111_320
+    minimum_longitude_span = minimum_latitude_span / max(math.cos(math.radians(centre_latitude)), 0.1)
+    latitude_span = min(
+        max((max(latitudes) - min(latitudes)) * (1 + 2 * THUMBNAIL_MARGIN_FRACTION), minimum_latitude_span),
+        THUMBNAIL_MAXIMUM_SPAN_DEGREES,
+    )
+    longitude_span = min(
+        max((max(longitudes) - min(longitudes)) * (1 + 2 * THUMBNAIL_MARGIN_FRACTION), minimum_longitude_span),
+        THUMBNAIL_MAXIMUM_SPAN_DEGREES,
+    )
+    lat_min = max(centre_latitude - latitude_span / 2, -_THUMBNAIL_MAXIMUM_LATITUDE)
+    lat_max = min(centre_latitude + latitude_span / 2, _THUMBNAIL_MAXIMUM_LATITUDE)
+    if centre_longitude > 180:
+        centre_longitude -= 360
+    # The map cannot cross the antimeridian: a route over it is framed on the side of its centre.
+    lon_min = max(centre_longitude - longitude_span / 2, -180.0)
+    lon_max = min(centre_longitude + longitude_span / 2, 180.0)
+    if lat_min >= lat_max or lon_min >= lon_max:
+        return None
+    return lon_min, lon_max, lat_min, lat_max
+
+
+def tile_count_for_extent(extent: tuple[float, float, float, float], zoom: int) -> int:
+    lon_min, lon_max, lat_min, lat_max = extent
+    left, top = deg2num(lat_max, lon_min, zoom)
+    right, bottom = deg2num(lat_min, lon_max, zoom)
+    return (abs(right - left) + 1) * (abs(bottom - top) + 1)
+
+
+def thumbnail_zoom_level(extent: tuple[float, float, float, float]) -> int:
+    """The highest zoom level, at most THUMBNAIL_ZOOM_LEVEL, at which the extent needs at most THUMBNAIL_MAX_TILES."""
+    for zoom in range(THUMBNAIL_ZOOM_LEVEL, 0, -1):
+        if tile_count_for_extent(extent, zoom) <= THUMBNAIL_MAX_TILES:
+            return zoom
+    return 0
+
+
+def plot_editable_route(editable_route: EditableRoute) -> Optional[BytesIO]:
+    """
+    The route's thumbnail, framed on the route's own features (see editable_route_thumbnail_extent), or None when the
+    route has nothing to frame - an axes without an extent would show the whole world and fetch its every tile.
+    """
+    extent = editable_route_thumbnail_extent(editable_route)
+    if extent is None:
+        logger.info(f"EditableRoute {editable_route.pk} has nothing located to frame, no thumbnail is made")
+        return None
+    zoom_level = thumbnail_zoom_level(extent)
     fig = plt.figure(figsize=(3, 3))
     try:
         imagery = AirsportsOSM(user_agent="airsports.no, support@airsports.no")
+        imagery.target_pixel_size = (330, 330)
         ax = plt.axes(projection=imagery.crs)
-        editable_track = editable_route.get_feature_type("route_path")
+        ax.set_extent(extent, crs=PSEUDO_MERCATOR_SPHERE)
+        editable_track = editable_route.get_track()
         if editable_track is not None:
             tracks = [[]]
             coordinates = editable_route.get_feature_coordinates(editable_track)
@@ -1975,40 +2137,57 @@ def plot_editable_route(editable_route: EditableRoute) -> BytesIO:
                 if path.size > 0:
                     ys, xs = path.T
                     plt.plot(xs, ys, transform=PSEUDO_MERCATOR_SPHERE, color="blue", linewidth=1)
-        takeoff_gates = editable_route.get_features_type("to")
-        for takeoff_gate in takeoff_gates:
-            takeoff_gate_line = editable_route.get_feature_coordinates(takeoff_gate)
-            path = np.array(takeoff_gate_line)
-            if path.size > 0:
-                ys, xs = path.T
-                plt.plot(xs, ys, transform=PSEUDO_MERCATOR_SPHERE, color="green", linewidth=1)
-        landing_gates = editable_route.get_features_type("ldg")
-        for landing_gate in landing_gates:
-            landing_gate_line = editable_route.get_feature_coordinates(landing_gate)
-            path = np.array(landing_gate_line)
-            if path.size > 0:
-                ys, xs = path.T
-                plt.plot(xs, ys, transform=PSEUDO_MERCATOR_SPHERE, color="red", linewidth=1)
-        # for zone_type in ("info", "penalty", "prohibited", "gate"):
+        for gates, colour in ((editable_route.get_takeoff_gates(), "green"), (editable_route.get_landing_gates(), "red")):
+            for gate in gates:
+                path = np.array(editable_route.get_feature_coordinates(gate))
+                if path.size > 0:
+                    ys, xs = path.T
+                    plt.plot(xs, ys, transform=PSEUDO_MERCATOR_SPHERE, color=colour, linewidth=1)
+        # The points of a route without a path (catalogue points, known time gates, circle markers...); the route's
+        # own waypoints are labelled along the path above.
+        for feature in editable_route.route["features"]:
+            properties = feature.get("properties", {})
+            geometry = feature.get("geometry") or {}
+            if geometry.get("type") != "Point" or properties.get("featureType") == "route_waypoint":
+                continue
+            point = _collect_lon_lat_pairs(geometry.get("coordinates"))
+            if not point:
+                continue
+            longitude, latitude = point[0]
+            plt.plot(longitude, latitude, "o", transform=PSEUDO_MERCATOR_SPHERE, color="red", markersize=3)
+            if properties.get("name"):
+                plt.text(
+                    longitude,
+                    latitude,
+                    " " + str(properties["name"]),
+                    verticalalignment="center",
+                    color="red",
+                    horizontalalignment="left",
+                    transform=PSEUDO_MERCATOR_SPHERE,
+                    fontsize=8,
+                    family="monospace",
+                    clip_on=True,
+                )
         for feature in editable_route.route["features"]:
             f_type = feature.get("properties", {}).get("featureType")
             if f_type in ("zone", "waypoint_polygon"):
                 fill_colour, line_colour, font_size = PROHIBITED_COLOURS.get(
-                    feature["properties"].get("polygonType", "waypoint" if f_type == "waypoint_polygon" else ""), 
-                    ("blue", "darkblue", 4)
+                    feature["properties"].get("polygonType", "waypoint" if f_type == "waypoint_polygon" else ""),
+                    ("blue", "darkblue", 4),
                 )
+                # plot_prohibited_polygon takes (lon, lat) pairs, as Prohibited.path stores them.
                 plot_prohibited_polygon(
                     imagery.crs,
                     ax,
-                    editable_route.get_feature_coordinates(feature, flip=True),
+                    editable_route.get_feature_coordinates(feature, flip=False),
                     fill_colour,
                     line_colour,
                     font_size,
-                    feature["properties"]["name"],
+                    feature["properties"].get("name", ""),
                 )
-        ax.add_image(imagery, 11)
+        ax.add_image(imagery, zoom_level)
         figdata = BytesIO()
-        plt.savefig(figdata, format="png", dpi=100, transparent=True)  # , bbox_inches="tight", pad_inches=margin_inches/2)
+        plt.savefig(figdata, format="png", dpi=100, transparent=True)
         figdata.seek(0)
         return figdata
     finally:
@@ -2176,6 +2355,18 @@ def plot_route(
             task_catalogue_targets = get_task_catalogue_targets(task)
     elif contestant is None and not is_contract_navigation_general_view:
         task_catalogue_targets = get_task_catalogue_targets(task)
+    elif contestant is not None and not task_type.has_backbone:
+        # A task without a route (2.A6, 2.B2, 2.A7): the targets the pilot's declared sequence does not visit (all of
+        # them where nothing is declared) are still on the pilot's map.
+        # The circle's markers (2.A7) are its geometry - the rings, the entry line and the legs, drawn by
+        # plot_catalogue_targets - and plot_precision_track does not draw the compiled SP, X, CM and WP: they stay
+        # whatever the pilot's route holds. A hunt's targets on the pilot's route are drawn with the route, not twice.
+        rendered_names = {waypoint.name for waypoint in render_waypoints}
+        task_catalogue_targets = [
+            target
+            for target in get_task_catalogue_targets(task)
+            if target.get("name") not in rendered_names or str(target.get("kind") or "").startswith("circle_")
+        ]
     if task_type.has_unknown_legs and task_catalogue_targets:
         render_waypoints = []
     if PRECISION in task.scorecard.task_type or POKER in task.scorecard.task_type:
@@ -2220,8 +2411,10 @@ def plot_route(
         )
     else:
         paths = []
-    if contestant is None:
+    if contestant is None or not task_type.has_backbone:
         plot_catalogue_targets(without_hidden_gate_markers(task_catalogue_targets), colour, task.scorecard)
+    if not task_type.has_backbone:
+        plot_runway_gates(route, colour, line_width)
     plot_prohibited_zones(route, imagery.crs, ax)
     buffer = [patheffects.withStroke(linewidth=3, foreground="w")]
     if contestant is not None:
