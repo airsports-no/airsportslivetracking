@@ -35,6 +35,8 @@ export interface ContestantRow {
   tracker_start_time: string;
   takeoff_time: string;
   finished_by_time: string;
+  /** The flight's own minutes from take-off to the starting point. */
+  minutes_to_starting_point: number;
   adaptive_start: boolean;
   has_crossed_starting_line: boolean;
   air_speed: number;

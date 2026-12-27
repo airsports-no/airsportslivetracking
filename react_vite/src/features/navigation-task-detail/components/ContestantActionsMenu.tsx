@@ -18,8 +18,6 @@ interface ContestantActionsMenuProps {
   isPokerRun?: boolean;
   canManage: boolean;
   timeZone: string;
-  /** The task's minutes from take-off to the starting point, for the start time "Recalculate with new start time" opens with. */
-  minutesToStartingPoint: number;
   onRefresh: () => void;
   /** Renders the trigger as a vertical-ellipsis icon button (mobile) instead of the text "Actions" button (desktop). */
   iconTrigger?: boolean;
@@ -36,7 +34,6 @@ const ContestantActionsMenu: React.FC<ContestantActionsMenuProps> = ({
   isPokerRun,
   canManage,
   timeZone,
-  minutesToStartingPoint,
   onRefresh,
   iconTrigger,
 }) => {
@@ -209,7 +206,7 @@ const ContestantActionsMenu: React.FC<ContestantActionsMenuProps> = ({
             navigationTaskId={navigationTaskId}
             contestantId={contestant.pk}
             takeoffTime={contestant.takeoff_time}
-            minutesToStartingPoint={minutesToStartingPoint}
+            minutesToStartingPoint={contestant.minutes_to_starting_point}
             onRecalculated={onRefresh}
           />
           {isPokerRun && (

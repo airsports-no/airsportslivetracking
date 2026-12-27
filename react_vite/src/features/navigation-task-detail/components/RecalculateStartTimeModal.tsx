@@ -1,14 +1,14 @@
 import React, { forwardRef, useState } from 'react';
 import { recalculateWithStartTime } from '../api';
-import { currentStartingPointValue } from '../utils';
+import { currentStartingPointValue, scheduledStartingPoint } from '../utils';
 
 interface RecalculateStartTimeModalProps {
   contestId: number;
   navigationTaskId: number;
   contestantId: number;
-  /** The flight's take-off time (ISO): with the task's minutes to the starting point it gives the time the field opens with. */
+  /** The flight's take-off time (ISO): with its minutes to the starting point it gives the time the field opens with. */
   takeoffTime: string;
-  /** The task's minutes from take-off to the starting point: the server derives the new take-off time with them. */
+  /** The flight's own minutes from take-off to the starting point: the server derives a new take-off time with them. */
   minutesToStartingPoint: number;
   onRecalculated: () => void;
 }
@@ -37,7 +37,10 @@ const RecalculateStartTimeModal = forwardRef<HTMLDialogElement, RecalculateStart
     const handleSubmit = async (event: React.FormEvent) => {
       event.preventDefault();
       if (!value) return;
-      const startingPointTime = new Date(value);
+      // Unchanged: the exact instant, which the server recognises and keeps the flight's own times for. A wall-clock
+      // round trip could move it (by an hour in the hour repeated when daylight saving time ends) or lose milliseconds.
+      const unchanged = value === currentValue ? scheduledStartingPoint(takeoffTime, minutesToStartingPoint) : null;
+      const startingPointTime = unchanged ?? new Date(value);
       if (Number.isNaN(startingPointTime.getTime())) {
         setError('Enter a valid date and time');
         return;
@@ -72,10 +75,10 @@ const RecalculateStartTimeModal = forwardRef<HTMLDialogElement, RecalculateStart
           </form>
           <h3 className="font-bold text-lg">Recalculate with new start time</h3>
           <p className="py-2 text-sm text-gray-500">
-            Replaces this contestant with a new one sharing the same team, positions and uploaded track, using this
-            starting-point time to derive the takeoff/tracker-start/finish times, and scores the flight again from its stored
-            positions. All current scores are discarded. The field holds the flight's current starting-point time: keep it
-            to score the flight again without moving it.
+            Replaces this contestant with a new one sharing the same team, positions and uploaded track, and scores the
+            flight again from them. All current scores are discarded. The field holds the flight's current starting-point
+            time: keep it to score the flight again with its own take-off, tracker start and finish times; a changed time
+            moves them.
           </p>
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <input

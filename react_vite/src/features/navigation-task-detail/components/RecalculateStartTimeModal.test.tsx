@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act, createRef } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import RecalculateStartTimeModal from './RecalculateStartTimeModal';
 import { currentStartingPointValue } from '../utils';
 
@@ -29,7 +29,7 @@ describe('RecalculateStartTimeModal', () => {
   const ref = createRef<HTMLDialogElement>();
   const onRecalculated = vi.fn();
 
-  const render = (takeoffTime: string) =>
+  const render = (takeoffTime: string, minutesToStartingPoint = 5) =>
     act(() =>
       root.render(
         <RecalculateStartTimeModal
@@ -38,7 +38,7 @@ describe('RecalculateStartTimeModal', () => {
           navigationTaskId={9}
           contestantId={11}
           takeoffTime={takeoffTime}
-          minutesToStartingPoint={5}
+          minutesToStartingPoint={minutesToStartingPoint}
           onRecalculated={onRecalculated}
         />
       )
@@ -84,5 +84,48 @@ describe('RecalculateStartTimeModal', () => {
     render(new Date(takeoff.getTime() + 60 * 60_000).toISOString());
 
     expect(field().value).toMatch(/^2026-12-27T07:25:30/);
+  });
+
+  const type = (value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      setter.call(field(), value);
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  it('sends a changed time as typed, in browser time', async () => {
+    act(() => ref.current!.showModal());
+    type('2026-12-27T07:00:00');
+    await act(async () => submit().click());
+
+    expect(api.recalculateWithStartTime).toHaveBeenCalledWith(7, 9, 11, new Date(2026, 11, 27, 7, 0, 0).toISOString());
+  });
+
+  it('sends the unchanged time to the millisecond (fractional minutes to the starting point)', async () => {
+    render(takeoff.toISOString(), 5.0125);
+    act(() => ref.current!.showModal());
+    await act(async () => submit().click());
+
+    expect(api.recalculateWithStartTime).toHaveBeenCalledWith(7, 9, 11, new Date(takeoff.getTime() + 300_750).toISOString());
+  });
+
+  describe('in the hour repeated when daylight saving time ends', () => {
+    beforeAll(() => {
+      vi.stubEnv('TZ', 'Europe/Oslo');
+    });
+    afterAll(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('sends the exact instant, not the first 02:30 of the night', async () => {
+      // Starting point 01:30 UTC: 02:30 CET, the second 02:30 in Oslo that night (the first is 00:30 UTC, CEST)
+      render('2026-10-25T01:25:00.000Z', 5);
+      act(() => ref.current!.showModal());
+      expect(field().value).toMatch(/^2026-10-25T02:30/);
+      await act(async () => submit().click());
+
+      expect(api.recalculateWithStartTime).toHaveBeenCalledWith(7, 9, 11, '2026-10-25T01:30:00.000Z');
+    });
   });
 });
