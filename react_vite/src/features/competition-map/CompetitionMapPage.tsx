@@ -1306,6 +1306,7 @@ export default function CompetitionMapPage() {
             scorecard={staticNavTaskData?.scorecard}
             taskType={staticNavTaskData?.scorecard?.task_type ?? null}
             taskSubtype={staticNavTaskData?.task_subtype ?? null}
+            hiddenGatesTimed={staticNavTaskData?.hidden_gates_timed ?? true}
             navTaskDisplaySecrets={staticNavTaskData?.display_secrets ?? false}
             displaySecrets={userShowSecrets}
             contestants={contestantsById}

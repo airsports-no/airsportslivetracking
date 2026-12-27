@@ -148,7 +148,7 @@ def duplicate_navigation_task(
         )
         _copy_scorecard(source, task)
         _copy_flight_order_configuration(source, task)
-    task._creation_warnings = editable_route.get_validation_errors(corridor_width=source.route.corridor_width)
+    task._creation_warnings = editable_route.get_corridor_warnings(route, corridor_width=source.route.corridor_width)
     return task
 
 

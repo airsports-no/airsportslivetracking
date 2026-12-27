@@ -418,6 +418,29 @@ class TestTheGapsThisSliceCloses(TestCase):
             [],
         )
 
+    def test_hidden_gates_on_a_curve_leave_it_one_curved_leg(self):
+        # Two hidden gates on the curved leg TP1-TP2 split its curve into three curved segments: still one curved leg,
+        # which the guide counts as 1 (not 3) and names by the waypoint that ends it.
+        geojson = precision_route_geojson(hidden_gates={1: [0.3, 0.6]}, curved=["HG1", "HG2", "TP2"])
+        route = route_of(geojson)
+        self.assertEqual([item["properties"]["name"] for item in route.get_curved_leg_waypoints()], ["TP2"])
+        definition = TASK_TYPE_REGISTRY[CURVE_NAVIGATION_TIME_ESTIMATION]
+        results = evaluate_route_requirements(extract_route_primitives(route), definition, route)
+        curved = next(result for result in results if result.key == rr.CURVED_LEG)
+        self.assertEqual((curved.found, curved.satisfied), (1, True))
+
+    def test_a_hidden_gate_does_not_join_two_curved_legs(self):
+        # Curves on both legs either side of TP1 are two curved legs, whether or not a hidden gate splits one of them,
+        # and only the curved part of a leg with a hidden gate on it is needed for the leg to be curved.
+        two_legs = precision_route_geojson(hidden_gates={0: [0.5]}, curved=["HG1", "TP1", "TP2"])
+        self.assertEqual(
+            [item["properties"]["name"] for item in route_of(two_legs).get_curved_leg_waypoints()], ["TP1", "TP2"]
+        )
+        part_curved = precision_route_geojson(hidden_gates={1: [0.5]}, curved=["HG1"])
+        self.assertEqual(
+            [item["properties"]["name"] for item in route_of(part_curved).get_curved_leg_waypoints()], ["TP2"]
+        )
+
     def test_the_circle_needs_exactly_one_of_each_marker(self):
         self.assertIn(CIRCLE, get_compatible_task_subtypes(route_of(CIRCLE_ROUTE)))
         for feature_type in (

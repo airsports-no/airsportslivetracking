@@ -32,6 +32,9 @@ export default function GatesTable({
 }: Props) {
     if (gateResults.length === 0) return null;
     const timing = gateResults.reduce((sum, r) => sum + r.points, 0);
+    // Where a gate's time does not score (a 2.A1 hidden gate earns its share for being crossed), its points are not
+    // gate timing: the total is then the gates' points.
+    const gatesLabel = gateResults.every(r => r.time_check) ? 'Gate timing' : 'Gates';
     // Only the gates shown count as gate timing: a hidden gate's points stay in the other penalties, so the two add up
     // to the whole score.
     const shown = new Set(gateResults.map(r => r.gate));
@@ -63,7 +66,7 @@ export default function GatesTable({
             <div className="grid grid-cols-2 gap-2 mb-3">
                 <div className="rounded-md px-3 py-2" style={{ background: 'var(--hud-raised)' }}>
                     <div className="hud-figure text-2xl" style={{ color: colour(timing) }}>{signed(timing)}</div>
-                    <div className="hud-label">Gate timing{quality ? ' (raw points)' : ''}</div>
+                    <div className="hud-label">{gatesLabel}{quality ? ' (raw points)' : ''}</div>
                 </div>
                 <div className="rounded-md px-3 py-2" style={{ background: 'var(--hud-raised)' }}>
                     <div className="hud-figure text-2xl" style={{ color: colour(other) }}>{signed(other)}</div>

@@ -207,6 +207,16 @@ class EditableRoute(models.Model):
             errors.extend(validate_corridor(waypoint_list))
         return errors
 
+    def get_corridor_warnings(self, route, corridor_width: Optional[float] = None) -> list[str]:
+        """
+        The warnings about how the corridor of [route], a route made from this one for a task, will be drawn (sharp turns
+        with a wide corridor). Nothing for a route without a corridor (precision tasks, 2.A1 to 2.A7, poker, landing):
+        its turns draw no corridor, so there is nothing for the organiser to look at.
+        """
+        if not getattr(route, "corridor_polygon", None):
+            return []
+        return self.get_validation_errors(corridor_width=corridor_width)
+
     def get_features_type(self, feature_type: str) -> list[dict]:
         return [
             item for item in self.route["features"] if item.get("properties", {}).get("featureType") == feature_type
@@ -314,16 +324,28 @@ class EditableRoute(models.Model):
 
     def get_curved_leg_waypoints(self) -> list[dict]:
         """
-        The route waypoints that end a curved leg: not the first waypoint, which ends no leg, and only those whose curve
-        has a control point (the route builder draws no curve without one).
+        The route waypoints that end a curved leg, one per leg. A leg runs from one route waypoint that is not a hidden
+        gate to the next: the hidden gates on it split its curve into several curved segments, which are still one
+        curved leg (as the route editor's guide counts them, routeLegs in routeIntegrity.ts). A segment is curved when
+        the waypoint ending it says so and has a control point (the route builder draws no curve without one); the
+        first waypoint ends no segment.
         """
-        return [
-            item
-            for item in self.get_ordered_track_waypoints()[1:]
-            if item["properties"].get("segmentType") == "curved"
-            and item["properties"].get("controlLat") is not None
-            and item["properties"].get("controlLng") is not None
-        ]
+        curved_legs = []
+        leg_is_curved = False
+        for item in self.get_ordered_track_waypoints()[1:]:
+            properties = item["properties"]
+            if (
+                properties.get("segmentType") == "curved"
+                and properties.get("controlLat") is not None
+                and properties.get("controlLng") is not None
+            ):
+                leg_is_curved = True
+            if properties.get("pointType") == SECRETPOINT:
+                continue
+            if leg_is_curved:
+                curved_legs.append(item)
+            leg_is_curved = False
+        return curved_legs
 
     def get_takeoff_gates(self) -> list:
         return self.get_features_type("takeoff_gate")
