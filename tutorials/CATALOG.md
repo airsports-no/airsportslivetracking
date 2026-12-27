@@ -55,7 +55,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | O2 | `teams` | Teams and pilots | adding a team, importing a list, pilots registering themselves, aircraft and clubs | done |
 | O3 | `scheduling` | Scheduling the start list | the scheduling tool: its parameters, running it, adjusting the result, Quick Add for one pilot | done |
 | O4 | `batch-editing` | Changing many contestants at once | batch update (times, wind, speed), moving the whole field, clearing contestants | draft (awaiting review) (re-made 2026-12-27 after #890; airspeed is changed in the flight's own form before the batch update, see site-recipes) |
-| O5 | `flight-orders` | Flight orders | the configuration, maps and photos, generating for everyone, what the pilot receives | planned |
+| O5 | `flight-orders` | Flight orders | the configuration, maps and photos, generating for everyone, what the pilot receives | draft (awaiting review) (2026-12-27; precision task, 1:150,000 and turning point photo pages; Broadcast shown but not pressed; the app part reuses the sign-up clip; two website findings, see site-recipes) |
 | O6 | `scorecards` | Scorecards | what a scorecard is, changing values for one task, what a change does to scores already given | planned |
 | O7 | `contest-day` | On the day and after | test flights, the live map, recalculation, calculation delay, e-mail when pilots start and finish, results | planned |
 
