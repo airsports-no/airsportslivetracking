@@ -124,7 +124,7 @@ CONTESTANT_STARTED_EMAIL = f"""
 <p><strong>{{{{ contestant }}}}</strong>{{% if aircraft %}} in {{{{ aircraft }}}}{{% endif %}} has started <strong>{{{{ task }}}}</strong> in
 <strong>{{{{ contest }}}}</strong>. Their flight is being tracked and scored now.</p>
 
-<div {_STEP}>{{{{ start_label }}}}: <strong>{{{{ start_time }}}}</strong><br>
+<div {_STEP}>Starting point time: <strong>{{{{ start_time }}}}</strong><br>
 Tracking window ends: <strong>{{{{ finish_time }}}}</strong></div>
 
 <p style="margin:22px 0;"><a href="{{{{ url }}}}" style="padding:10px 18px;background:#4f55c7;color:#ffffff;border-radius:6px;text-decoration:none;font-weight:bold;">Follow the flight</a></p>
@@ -160,7 +160,7 @@ FLIGHT_ORDER_EMAIL = f"""
 
 <p>Here are the flight orders for <strong>{{{{ task }}}}</strong> in <strong>{{{{ contest }}}}</strong>.</p>
 
-<div {_STEP}>Starting point time: <strong>{{{{ start_time }}}}</strong> ({{{{ time_kind }}}}){{% if adaptive %}}<br>
+<div {_STEP}>{{{{ start_label }}}}: <strong>{{{{ start_time }}}}</strong> ({{{{ time_kind }}}}){{% if adaptive %}}<br>
 Adaptive start: you choose your start in the app, no earlier than {{{{ tracking_start }}}}{{% endif %}}<br>
 Tracking window opens: <strong>{{{{ tracking_start }}}}</strong></div>
 
