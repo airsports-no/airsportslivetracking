@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 from display.services.gate_results import gate_results_for
+from display.utilities.task_types import CURVE_NAVIGATION_TIME_ESTIMATION, PRECISION_NAVIGATION
 
 T0 = datetime.datetime(2026, 10, 24, 12, 0, tzinfo=datetime.timezone.utc)
 
@@ -43,9 +44,10 @@ ROUTE = [
 
 
 class TestGateResults(TestCase):
-    def results(self, planned, actual, entries, display_secrets=True):
+    def results(self, planned, actual, entries, display_secrets=True, task_subtype=None):
         c = contestant(planned, actual, entries)
         c.navigation_task.display_secrets = display_secrets
+        c.navigation_task.task_subtype = task_subtype
         with patch("display.services.gate_results.get_effective_route_waypoints", return_value=ROUTE):
             return {r["gate"]: r for r in gate_results_for(c)}
 
@@ -89,6 +91,35 @@ class TestGateResults(TestCase):
         self.assertTrue(results["TP2"]["missed"])
         self.assertEqual(results["TP2"]["points"], 100.0)
         self.assertEqual(results["FP"]["offset_seconds"], -30)
+
+    def test_a_hidden_gate_whose_time_never_scores_has_no_time_check(self):
+        # 2.A1: a hidden gate only earns its share of Qh, its time does not score although the gate has a time check.
+        # It shows no required time and no offset, and a missed one is still missed and keeps its points.
+        planned = {"SP": at(0), "SC1": at(450), "FP": at(900)}
+        actual = {"SP": at(0), "FP": at(901)}
+        entries = [entry("SC1", "missing gate", -250.0)]
+        for task_subtype, timed in (
+            (CURVE_NAVIGATION_TIME_ESTIMATION, False),
+            (PRECISION_NAVIGATION, True),
+            (None, True),
+        ):
+            with self.subTest(task_subtype=task_subtype):
+                results = self.results(planned, actual, entries, task_subtype=task_subtype)
+                self.assertEqual(results["SC1"]["time_check"], timed)
+                self.assertTrue(results["SC1"]["missed"])
+                self.assertEqual(results["SC1"]["points"], -250.0)
+                # Only the hidden gates: the other gates keep their own time check.
+                self.assertTrue(results["FP"]["time_check"])
+                self.assertEqual(results["FP"]["offset_seconds"], 1)
+
+        crossed = self.results(
+            planned,
+            {"SC1": at(452)},
+            [entry("SC1", "passing gate (no time check)", planned=at(450), actual=at(452))],
+            task_subtype=CURVE_NAVIGATION_TIME_ESTIMATION,
+        )["SC1"]
+        self.assertIsNone(crossed["offset_seconds"])
+        self.assertIsNotNone(crossed["actual"])
 
     def test_adaptive_start_is_on_time_by_definition(self):
         # The crossing sets the start minute: the result's own times say 0 s, whatever the plan said before.
@@ -170,3 +201,18 @@ class TestWaypointCache(TestCase):
             config.updated_at = "v2"
             gate_results.effective_waypoints_for(c)
             self.assertEqual(rehydrate.call_count, 2)
+
+
+class TestNavigationTaskSaysWhetherHiddenGatesAreTimed(TestCase):
+    def test_the_map_is_told_when_hidden_gate_times_never_score(self):
+        from display.serialisers import NavigationTaskNestedTeamRouteSerialiser
+
+        serialiser = NavigationTaskNestedTeamRouteSerialiser()
+        for task_subtype, timed in (
+            (CURVE_NAVIGATION_TIME_ESTIMATION, False),
+            (PRECISION_NAVIGATION, True),
+            (None, True),
+        ):
+            with self.subTest(task_subtype=task_subtype):
+                task = SimpleNamespace(task_subtype=task_subtype)
+                self.assertEqual(serialiser.get_hidden_gates_timed(task), timed)

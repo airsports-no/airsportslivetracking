@@ -93,6 +93,7 @@ from display.services.contestant_persistence import (
     create_contestant_with_related_state,
     update_contestant_with_related_state,
 )
+from display.services.catalogue_gate_quality import hidden_gates_are_timed
 from display.services.contestant_task_compiler import ContestantTaskCompiler
 from display.services.declaration_access import declaration_status
 from display.services.flight_order_status import flight_order_status
@@ -3071,6 +3072,11 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
     score_scale = serializers.SerializerMethodField()
     score_measures = serializers.SerializerMethodField()
     scoring_explanation = serializers.SerializerMethodField()
+    # False where a hidden gate's time never scores (2.A1), so the live map shows no required time at hidden gates
+    hidden_gates_timed = serializers.SerializerMethodField()
+
+    def get_hidden_gates_timed(self, obj) -> bool:
+        return hidden_gates_are_timed(stored_task_type(obj))
 
     def get_scoring_explanation(self, obj) -> dict:
         """How the task is scored, in plain language, for the organiser and for the "Provisional" explanation."""

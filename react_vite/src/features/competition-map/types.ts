@@ -244,6 +244,8 @@ export interface NavigationTask extends TaskScoring {
   scorecard: Scorecard;
   contestant_set: Contestant[];
   task_subtype?: string | null;
+  /** False where a hidden gate's time never scores (2.A1): no required time is shown at hidden gates. */
+  hidden_gates_timed?: boolean;
   task_config?: Record<string, any>;
   task_information?: {
     family_display_name: string;
@@ -355,6 +357,7 @@ export interface ScoreLogEntry {
 export interface GateResult {
   gate: string;
   type: string;
+  /** Whether the gate's crossing time scores (not a 2.A1 hidden gate): only then has it a required time and an offset. */
   time_check: boolean;
   /** A secret or unknown-leg gate: shown only where the task shows secrets and the viewer has them on. */
   hidden: boolean;

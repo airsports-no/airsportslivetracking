@@ -159,3 +159,13 @@ def flat_hidden_gate_value(definition: TaskTypeDefinition, scorecard) -> Optiona
         return None
     value = getattr(scorecard, definition.hidden_gate_value_field, None)
     return None if value is None else abs(float(value))
+
+
+def hidden_gates_are_timed(definition: TaskTypeDefinition) -> bool:
+    """
+    Whether the crossing time of a hidden gate with a time check can score in the task: not in a task whose catalogue
+    formulas leave the hidden gates untimed (2.A1, where a hidden gate only earns its share of Qh), whatever the gate's
+    own time check says. The displays ask this, so they show no required time and no offset where the time never scores.
+    """
+    model = definition.catalogue_gate_model
+    return model is None or model.hidden_gates_timed

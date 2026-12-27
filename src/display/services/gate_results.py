@@ -3,7 +3,9 @@ from collections import OrderedDict
 from typing import Optional
 
 from display.flight_order_and_maps.effective_route_rendering import get_effective_route_waypoints
+from display.services.catalogue_gate_quality import hidden_gates_are_timed
 from display.utilities.gate_definitions import CIRCLE_CENTER, DUMMY, SECRETPOINT, UNKNOWN_LEG
+from display.utilities.task_types import stored_task_type
 
 # Route points that are never crossed as gates.
 NOT_GATES = {DUMMY, CIRCLE_CENTER, "route_to_sp", "route_from_fp"}
@@ -55,11 +57,13 @@ def gate_results_for(contestant) -> list[dict]:
     """
     Each gate of the contestant's route in order with how it went, for the live map's flight list, gates table and
     replay: the planned (required) time, the actual crossing time (ActualGateTime, recorded by the orchestrator), the
-    offset at a gate with a time check (seconds, positive is late), whether it was missed, and the points of its
+    offset at a gate whose time scores (seconds, positive is late), whether it was missed, and the points of its
     timing result or of missing it. Secret and unknown-leg gates are included and marked while the task shows secrets
     (so the viewer's own switch can hide them at once); a task that keeps them hidden never sends them at all.
     """
     show_secrets = contestant.navigation_task.display_secrets
+    # A hidden gate of 2.A1 has a time check but its time never scores: it has no required time and no offset to show.
+    hidden_gates_timed = hidden_gates_are_timed(stored_task_type(contestant.navigation_task))
     waypoints = effective_waypoints_for(contestant)
     planned = contestant.gate_times
     actual = contestant.gate_times_actual
@@ -84,7 +88,8 @@ def gate_results_for(contestant) -> list[dict]:
         actual_time = actual.get(waypoint.name)
         # The timing result's own times where there is one: with an adaptive start the crossing sets the start minute,
         # so the starting point's result is 0 s whatever the plan said before.
-        if not waypoint.time_check:
+        time_check = bool(waypoint.time_check) and (waypoint.type != SECRETPOINT or hidden_gates_timed)
+        if not time_check:
             offset = None
         elif timing:
             offset = round((timing.actual - timing.planned).total_seconds())
@@ -96,7 +101,7 @@ def gate_results_for(contestant) -> list[dict]:
             {
                 "gate": waypoint.name,
                 "type": waypoint.type,
-                "time_check": waypoint.time_check,
+                "time_check": time_check,
                 "hidden": waypoint.type in HIDDEN_GATES,
                 "planned": planned_time.isoformat() if planned_time else None,
                 "actual": actual_time.isoformat() if actual_time else None,

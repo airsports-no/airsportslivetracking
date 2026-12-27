@@ -4,20 +4,14 @@ import type { NavigationTask, Waypoint, Contestant, RouteData, NavigationTaskCat
 import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, routeLinePoints } from './routeSelection';
 import './WaypointLabel.css';
 import { textLabel } from './textLabel';
-
-function formatTime(dt: Date): string {
-  const hh = String(dt.getHours()).padStart(2, '0');
-  const mm = String(dt.getMinutes()).padStart(2, '0');
-  const ss = String(dt.getSeconds()).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
-}
+import { waypointLabelText } from './waypointLabel';
 
 function renderWaypointLabels(
     map: L.Map,
     waypoints: Waypoint[],
     contestants: Record<number, Contestant>,
     selectedContestantId: number | null,
-    options: { labelAllVisible?: boolean } = {}
+    hiddenGatesTimed: boolean = true,
 ): L.Layer[] {
     const layers: L.Layer[] = [];
     const emptyIcon = L.divIcon({
@@ -28,13 +22,8 @@ function renderWaypointLabels(
     });
 
     waypoints.forEach((waypoint: Waypoint) => {
-        let label = waypoint.name; // Initialize label with waypoint name
-
-        // Logic to add expected gate time
-        if (selectedContestantId !== null && contestants[selectedContestantId]?.gate_times && contestants[selectedContestantId].gate_times![waypoint.name]) {
-            const expectedTime = new Date(contestants[selectedContestantId].gate_times![waypoint.name]);
-            label = `${waypoint.name} ${formatTime(expectedTime)}`;
-        }
+        const gateTimes = selectedContestantId !== null ? contestants[selectedContestantId]?.gate_times : null;
+        const label = waypointLabelText(waypoint, gateTimes, hiddenGatesTimed);
 
         const anyWaypoint = waypoint as any;
         let position: L.LatLngExpression = [waypoint.latitude, waypoint.longitude]; // Fallback position
@@ -86,6 +75,8 @@ interface Props {
   scorecard?: Scorecard;
   taskType: string[] | null;
   taskSubtype?: string | null;
+  // False where a hidden gate's time never scores (2.A1): its label then shows no required time
+  hiddenGatesTimed?: boolean;
   navTaskDisplaySecrets: boolean;
   displaySecrets: boolean; // User preference
   contestants: Record<number, Contestant>; // Add this
@@ -546,7 +537,7 @@ function renderCircleTaskGeometry(map: L.Map, targets: NavigationTaskCatalogueTa
   return layers;
 }
 
-export default function RouteRenderer({ map, route, taskCatalogueTargets, scorecard, taskType, taskSubtype, navTaskDisplaySecrets, displaySecrets, contestants, selectedContestantId, isInitialLoad, onMapFit }: Props) {
+export default function RouteRenderer({ map, route, taskCatalogueTargets, scorecard, taskType, taskSubtype, hiddenGatesTimed = true, navTaskDisplaySecrets, displaySecrets, contestants, selectedContestantId, isInitialLoad, onMapFit }: Props) {
   const layersRef = useRef<L.Layer[]>([]);
 
   useEffect(() => {
@@ -626,7 +617,7 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
         const showUnknownLegOverlays = canSeeSecrets;
         return (w.gate_check || w.time_check) && ((canSeeSecrets && (showUnknownLegOverlays || !isUnknownLeg)) || (w.type !== 'secret' && !isUnknownLeg)) && w.type !== "dummy";
     });
-    layers = layers.concat(renderWaypointLabels(map, waypointsToLabel, contestants, selectedContestantId));
+    layers = layers.concat(renderWaypointLabels(map, waypointsToLabel, contestants, selectedContestantId, hiddenGatesTimed));
 
     layersRef.current = layers;
 
@@ -686,7 +677,7 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
       pendingFitCleanup?.();
       map.getContainer().classList.remove('hide-waypoint-labels');
     };
-  }, [map, route, taskCatalogueTargets, scorecard, taskType, taskSubtype, navTaskDisplaySecrets, displaySecrets, contestants, selectedContestantId, isInitialLoad, onMapFit]);
+  }, [map, route, taskCatalogueTargets, scorecard, taskType, taskSubtype, hiddenGatesTimed, navTaskDisplaySecrets, displaySecrets, contestants, selectedContestantId, isInitialLoad, onMapFit]);
 
   return null;
 }
