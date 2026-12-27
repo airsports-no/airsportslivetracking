@@ -120,7 +120,6 @@ import six
 import datetime
 import os
 import sys
-import re
 import textwrap
 from typing import Optional, Tuple, List
 
@@ -2196,10 +2195,11 @@ def plot_editable_route(editable_route: EditableRoute) -> Optional[BytesIO]:
         plt.close(fig)
 
 
-def map_heading(route_name: str, contestant: Contestant, name_contestant: bool = True) -> str:
+def map_heading_parts(route_name: str, contestant: Contestant, name_contestant: bool = True) -> list[list[str]]:
     """
-    The heading of a contestant's map: the track, the contestant, and the air speed and wind the map is made for. The
-    speed and wind are on a line of their own when the contestant is named, whose crew and aeroplane can make a long line.
+    The heading of a contestant's map as lines of parts: the track, the contestant, and the air speed and wind the map is
+    made for. The speed and wind are on a line of their own when the contestant is named, whose crew and aeroplane can
+    make a long line. The parts are built from the fields, so a name containing " - " is never split into parts.
     """
     track = [f"Track: '{route_name}'"]
     if name_contestant:
@@ -2209,28 +2209,31 @@ def map_heading(route_name: str, contestant: Contestant, name_contestant: bool =
         f"Wind: {contestant.wind_direction:03.0f}/{contestant.wind_speed:02.0f} kt",
     ]
     if not name_contestant:
-        return " - ".join(track + conditions)
-    return " - ".join(track) + "\n" + " - ".join(conditions)
+        return [track + conditions]
+    return [track, conditions]
+
+
+def map_heading(route_name: str, contestant: Contestant, name_contestant: bool = True) -> str:
+    """The heading of a contestant's map as unwrapped text (see map_heading_parts)."""
+    return "\n".join(" - ".join(line) for line in map_heading_parts(route_name, contestant, name_contestant))
 
 
 # A generous average glyph width of the bold heading font (DejaVu Sans Bold) in ems, so the estimate of how many
 # characters fit on a line errs towards wrapping a little early rather than running off the page.
 HEADING_AVERAGE_CHARACTER_WIDTH_EM = 0.65
-HEADING_PART_SEPARATOR = re.compile(r" - (?=[A-Z][a-z]+: )")
 
 
-def wrap_heading_to_width(heading: str, width_inches: float, fontsize: float) -> str:
+def wrap_heading_to_width(lines: list[list[str]], width_inches: float, fontsize: float) -> str:
     """
-    Wraps a map heading so that no line is wider than the printable width of the map. Each line is broken between its
-    " - " separated parts ("Track: ...", "Contestant: ...", "Speed: ...") where possible, and only within a part when
-    that part alone is too long. A " - " inside a part, such as the one in "Contestant: 1 - Pi Lot", does not separate
-    parts.
+    Joins the lines of parts of a map heading (["Track: ...", "Contestant: ..."], ["Speed: ...", ...]) with " - " so
+    that no line is wider than the printable width of the map: a line is broken between its parts where possible, and
+    only within a part when that part alone is too long. The text inside a part, such as a name, is never parsed.
     """
     max_characters = max(10, int(width_inches * 72 * 0.92 / (fontsize * HEADING_AVERAGE_CHARACTER_WIDTH_EM)))
     wrapped_lines = []
-    for line in heading.split("\n"):
+    for parts in lines:
         current = ""
-        for part in HEADING_PART_SEPARATOR.split(line):
+        for part in parts:
             candidate = f"{current} - {part}" if current else part
             if len(candidate) <= max_characters:
                 current = candidate
@@ -2452,7 +2455,7 @@ def plot_route(
     buffer = [patheffects.withStroke(linewidth=3, foreground="w")]
     if contestant is not None:
         heading = wrap_heading_to_width(
-            map_heading(route.name, contestant, name_contestant_in_title), fig.get_figwidth(), fontsize=11
+            map_heading_parts(route.name, contestant, name_contestant_in_title), fig.get_figwidth(), fontsize=11
         )
         plt.title(
             heading,
@@ -2466,7 +2469,7 @@ def plot_route(
         )
     else:
         track_heading = wrap_heading_to_width(
-            "Track: {}".format(route.navigationtask.name), fig.get_figwidth(), fontsize=12
+            [["Track: {}".format(route.navigationtask.name)]], fig.get_figwidth(), fontsize=12
         )
         plt.title(
             track_heading,
