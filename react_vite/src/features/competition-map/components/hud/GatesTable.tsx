@@ -1,6 +1,7 @@
 import React from 'react';
 import { GateResult, ScoreLogEntry } from '../../types';
 import { isQualityTask, trimmedNumber, TaskScoring } from '../../../../utils/taskScore';
+import { isCardEntry } from '../../utils/pokerRun';
 
 interface Props {
     /** The gates the viewer may see, in route order (gate_results). */
@@ -16,6 +17,11 @@ interface Props {
     compareOptions?: { id: number; name: string }[];
     compare?: { id: number; name: string; results: GateResult[] } | null;
     onCompare?: (id: number | null) => void;
+    /**
+     * A poker run: its gates deal cards and have no times, so no gate list, only the value of the hand and the
+     * penalties (zones, organiser).
+     */
+    pokerRun?: boolean;
 }
 
 function clock(iso: string | null, timeZone?: string) {
@@ -29,7 +35,9 @@ function clock(iso: string | null, timeZone?: string) {
  */
 export default function GatesTable({
     gateResults, entries, timeZone, pointsArePenalties, scoring, onSelect, compareOptions = [], compare = null, onCompare,
+    pokerRun = false,
 }: Props) {
+    if (pokerRun) return <PokerTotals entries={entries} pointsArePenalties={pointsArePenalties} />;
     if (gateResults.length === 0) return null;
     const timing = gateResults.reduce((sum, r) => sum + r.points, 0);
     // Where a gate's time does not score (a 2.A1 hidden gate earns its share for being crossed), its points are not
@@ -137,6 +145,31 @@ export default function GatesTable({
                     ))}
                 </tbody>
             </table>
+        </section>
+    );
+}
+
+/** A poker run's totals: the value of the hand (the cards' points), and every other penalty. */
+function PokerTotals({ entries, pointsArePenalties }: { entries: ScoreLogEntry[]; pointsArePenalties: boolean }) {
+    const counted = entries.filter(e => e.score_kind !== 'percentage_penalty');
+    const hand = counted.filter(isCardEntry).reduce((sum, e) => sum + e.points, 0);
+    const penalties = counted.filter(e => !isCardEntry(e)).reduce((sum, e) => sum + e.points, 0);
+    const signed = (points: number) => `${points > 0 ? '+' : ''}${points.toFixed(0)}`;
+    // The hand is never a penalty; the other points are penalties when they make the score worse.
+    const penaltyColour = (points: number) =>
+        points === 0 ? 'var(--hud-muted)' : (pointsArePenalties ? points > 0 : points < 0) ? 'var(--hud-red)' : 'var(--hud-ok)';
+    return (
+        <section className="px-3 pt-2 pb-3 border-b hud-divider" aria-label="Hand and penalties">
+            <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-md px-3 py-2" style={{ background: 'var(--hud-raised)' }}>
+                    <div className="hud-figure text-2xl" style={{ color: hand === 0 ? 'var(--hud-muted)' : 'var(--hud-ok)' }}>{signed(hand)}</div>
+                    <div className="hud-label">Hand</div>
+                </div>
+                <div className="rounded-md px-3 py-2" style={{ background: 'var(--hud-raised)' }}>
+                    <div className="hud-figure text-2xl" style={{ color: penaltyColour(penalties) }}>{signed(penalties)}</div>
+                    <div className="hud-label">Penalties</div>
+                </div>
+            </div>
         </section>
     );
 }

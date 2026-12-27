@@ -26,6 +26,7 @@ import RankingList from './components/hud/RankingList';
 import { useMapClock } from './utils/mapClock';
 import NavLog from './components/hud/NavLog';
 import GatesTable from './components/hud/GatesTable';
+import { isPokerRun } from './utils/pokerRun';
 import FlightTimeline from './components/hud/FlightTimeline';
 import FollowBar from './components/hud/FollowBar';
 import MapControls from './components/hud/MapControls';
@@ -1226,6 +1227,7 @@ export default function CompetitionMapPage() {
           <>
             <GatesTable
               scoring={staticNavTaskData}
+              pokerRun={isPokerRun(staticNavTaskData?.scorecard?.task_type)}
               gateResults={(selectedContestant.gate_results ?? []).filter(r => !r.hidden || (staticNavTaskData?.display_secrets && userShowSecrets))}
               entries={visibleLogEntries}
               timeZone={staticNavTaskData?.time_zone}
