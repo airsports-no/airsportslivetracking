@@ -272,18 +272,37 @@ def debug():
 
 @app.task
 def recalculate_live_data_for_contestant(contestant_pk: int):
+    """
+    The name the web pods sent "Recalculate live track" under before it kept the stored positions (they reset the
+    flight themselves before sending it). Kept, doing the same as recalculate_contestant_keeping_stored_positions, for
+    the messages sent under it while a deploy rolls out.
+    """
+    _recalculate_live_data(contestant_pk)
+
+
+@app.task
+def recalculate_contestant_keeping_stored_positions(contestant_pk: int):
+    """
+    "Recalculate live track" (playback_tools.playback.recalculate_live_contestant), which deletes nothing before the
+    replacement positions are in hand. A name of its own so that, while a deploy rolls out, a worker still running the
+    old code (which deleted the uploaded track and loaded from Traccar) cannot take it: it does not know the name.
+    """
+    _recalculate_live_data(contestant_pk)
+
+
+def _recalculate_live_data(contestant_pk: int):
     try:
         contestant = Contestant.objects.get(pk=contestant_pk)
     except ObjectDoesNotExist:
         logger.exception("Could not find contestant for contestant key {}".format(contestant_pk))
         return
-    logger.info(f"{contestant}: About recalculate traccar track")
+    logger.info(f"{contestant}: About to recalculate the track")
     try:
         from playback_tools.playback import recalculate_live_contestant
 
         recalculate_live_contestant(contestant)
     except:
-        logger.exception("Exception in revert_gpx_track_to_traccar")
+        logger.exception("Exception in recalculate_live_contestant")
 
 
 @app.task

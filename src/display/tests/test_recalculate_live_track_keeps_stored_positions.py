@@ -1,12 +1,14 @@
 """
 "Recalculate live track" (playback_tools.playback.recalculate_live_contestant) used to delete the stored positions and
 the uploaded track before loading the track from Traccar again: a flight whose track was uploaded, or that Traccar had
-no positions for, was left without a track. Nothing stored is deleted now before the replacement positions are in hand.
+no positions for, was left without a track. Nothing stored is deleted now before the replacement positions are in hand,
+and a replay of the stored positions is staged until it has finished.
 """
 
 import datetime
 from unittest.mock import MagicMock, patch
 
+from django.core.cache import caches
 from rest_framework.test import APITestCase
 
 from display.default_scorecards.default_scorecard_fai_precision_2020 import get_default_scorecard
@@ -62,12 +64,16 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
             contestant_number=1,
         )
         preserve_termination_request(self, self.contestant.pk)
+        # The durable cache is shared with the dev site, whose contestants can have the test database's pks
+        self.staged_key = f"recalculation_input_{self.contestant.pk}"
+        caches["durable"].delete(self.staged_key)
+        self.addCleanup(caches["durable"].delete, self.staged_key)
         self.stored_time = now - datetime.timedelta(minutes=90)
         ContestantReceivedPosition.objects.create(
             contestant=self.contestant, time=self.stored_time, latitude=60.5, longitude=11.5
         )
 
-    def recalculate(self, traccar_track=None, traccar_error=None):
+    def recalculate(self, traccar_track=None, traccar_error=None, run_error=None):
         """
         Runs the recalculation with the calculator and its queue replaced: returns the positions given to the
         calculator (None when it was not started) and the mock of the Traccar fetch.
@@ -78,9 +84,11 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
         get_traccar_track = MagicMock(return_value=traccar_track or [], side_effect=traccar_error)
         with (
             patch.object(playback, "ContestantProcessor") as processor_class,
+            patch.object(playback, "cancel_termination_request"),
             patch.object(playback, "RedisQueue", return_value=queue),
             patch.object(Contestant, "get_traccar_track", get_traccar_track),
         ):
+            processor_class.return_value.run.side_effect = run_error
             contestant = Contestant.objects.get(pk=self.contestant.pk)
             playback.recalculate_live_contestant(contestant)
         if not processor_class.called:
@@ -88,17 +96,8 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
         self.assertTrue(processor_class.call_args.kwargs["recalculate"])
         return [position for position in queued if position is not None], get_traccar_track
 
-    def test_an_uploaded_track_is_recalculated_from_the_stored_positions_and_kept(self, *args):
-        ContestantUploadedTrack.objects.create(contestant=self.contestant, track=[{"latitude": 1, "longitude": 2}])
-
-        queued, get_traccar_track = self.recalculate(traccar_track=[{"latitude": 70, "longitude": 20}])
-
-        get_traccar_track.assert_not_called()
-        self.assertEqual([(60.5, 11.5)], [(p["latitude"], p["longitude"]) for p in queued])
-        self.assertTrue(ContestantUploadedTrack.objects.filter(contestant=self.contestant).exists())
-
-    def test_an_uploaded_track_without_stored_positions_is_recalculated_from_the_upload(self, *args):
-        ContestantReceivedPosition.objects.filter(contestant=self.contestant).delete()
+    def test_an_uploaded_track_is_recalculated_from_the_upload_and_kept(self, *args):
+        # The upload is complete by definition; the stored positions may be only a part of it
         ContestantUploadedTrack.objects.create(contestant=self.contestant, track=[{"latitude": 1, "longitude": 2}])
 
         queued, get_traccar_track = self.recalculate(traccar_track=[{"latitude": 70, "longitude": 20}])
@@ -112,6 +111,22 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
 
         get_traccar_track.assert_called_once()
         self.assertEqual([(60.5, 11.5)], [(p["latitude"], p["longitude"]) for p in queued])
+        # Staged only while the replay runs
+        self.assertIsNone(caches["durable"].get(self.staged_key))
+
+    def test_a_replay_of_stored_positions_that_did_not_finish_is_replayed_whole_next_time(self, *args):
+        with self.assertRaises(RuntimeError):
+            self.recalculate(traccar_track=[], run_error=RuntimeError("worker lost"))
+        # The calculator had deleted the stored positions and stored only some of them again
+        ContestantReceivedPosition.objects.filter(contestant=self.contestant).delete()
+        ContestantReceivedPosition.objects.create(
+            contestant=self.contestant, time=self.stored_time, latitude=61.0, longitude=12.0
+        )
+
+        queued, _ = self.recalculate(traccar_track=[])
+
+        self.assertEqual([(60.5, 11.5)], [(p["latitude"], p["longitude"]) for p in queued])
+        self.assertIsNone(caches["durable"].get(self.staged_key))
 
     def test_a_failed_fetch_from_the_tracker_deletes_nothing(self, *args):
         with self.assertRaises(ConnectionError):

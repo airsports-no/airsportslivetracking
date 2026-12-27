@@ -18,6 +18,7 @@ from display.utilities.coordinate_utilities import (
     calculate_speed_between_points,
 )
 
+from django.core.cache import caches
 from django.db import transaction
 from django.db.models import F
 from display.models import Contest, Contestant, ContestantUploadedTrack
@@ -126,21 +127,16 @@ def recalculate_live_contestant(contestant: "Contestant"):
     "Recalculate live track": scores the flight again from its tracker's positions, loaded again from Traccar (or
     Flymaster). Nothing stored is deleted before the replacement positions are in hand:
 
-    - a flight whose track was uploaded (a GPX file) is recalculated from its stored positions; the tracker has none of
-      them, so loading from it would leave the flight without a track;
-    - when the tracker returns no positions for the flight's window the stored positions are used as well;
+    - a flight whose track was uploaded (a GPX file) is recalculated from the upload, which is kept; the tracker has
+      none of its positions, so loading from it would leave the flight without a track;
+    - when the tracker returns no positions for the flight's window, the flight is recalculated from what is stored
+      (recalculate_from_existing_positions_sync);
     - otherwise the stored positions are replaced by the tracker's when the calculator starts (ContestantProcessor with
       recalculate=True resets the track), after the track has been fetched and queued.
     """
     if has_uploaded_track(contestant):
-        if contestant.contestantreceivedposition_set.filter(interpolated=False).exists():
-            logger.info(f"{contestant}: The track was uploaded, recalculating from the stored positions")
-            recalculate_from_existing_positions_sync(contestant)
-        else:
-            # Lost earlier (this action used to delete them before loading from the tracker): the upload holds them
-            logger.info(f"{contestant}: Uploaded track, no stored positions: recalculating from the upload")
-            _recalculate_from_positions(contestant, contestant.contestantuploadedtrack.track)
-            Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
+        logger.info(f"{contestant}: The track was uploaded, recalculating from the upload")
+        recalculate_from_existing_positions_sync(contestant)
         return
     now = datetime.datetime.now(datetime.timezone.utc)
     if contestant.finished_by_time > now:
@@ -156,6 +152,8 @@ def recalculate_live_contestant(contestant: "Contestant"):
         recalculate_from_existing_positions_sync(contestant)
         return
     _recalculate_from_positions(contestant, track)
+    # The tracker's positions are the flight's now: an input kept from an interrupted replay is out of date
+    caches["durable"].delete(_staged_input_key(contestant.pk))
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
 
 
@@ -184,43 +182,66 @@ def has_uploaded_track(contestant: "Contestant") -> bool:
     return hasattr(contestant, "contestantuploadedtrack")
 
 
+def _staged_input_key(contestant_pk: int) -> str:
+    return f"recalculation_input_{contestant_pk}"
+
+
+def move_staged_recalculation_input(from_contestant_pk: int, to_contestant_pk: int):
+    """The flight was replaced by a new contestant ("Recalculate with new start time"): its staged input goes along."""
+    durable = caches["durable"]
+    staged = durable.get(_staged_input_key(from_contestant_pk))
+    if staged is not None:
+        durable.set(_staged_input_key(to_contestant_pk), staged, timeout=None)
+        durable.delete(_staged_input_key(from_contestant_pk))
+
+
+def _stored_positions(contestant: "Contestant") -> list[dict]:
+    return [
+        {
+            "id": pos.position_id,
+            "deviceId": pos.device_id,
+            "attributes": {"course": pos.course, "batteryLevel": pos.battery_level},
+            "device_time": pos.time,
+            "latitude": pos.latitude,
+            "longitude": pos.longitude,
+            "altitude": pos.altitude,
+            "speed": pos.speed,
+            "time": pos.time.isoformat(),
+            "server_time": pos.server_time,
+        }
+        for pos in contestant.contestantreceivedposition_set.filter(interpolated=False).order_by("time")
+    ]
+
+
 def recalculate_from_existing_positions_sync(contestant: "Contestant"):
-    positions = contestant.contestantreceivedposition_set.filter(interpolated=False).order_by("time")
-    if positions.exists():
-        queue_name, q = recalculation_queue(contestant.pk)
-        try:
-            for pos in positions:
-                data = {
-                    "id": pos.position_id,
-                    "deviceId": pos.device_id,
-                    "attributes": {"course": pos.course, "batteryLevel": pos.battery_level},
-                    "device_time": pos.time,
-                    "latitude": pos.latitude,
-                    "longitude": pos.longitude,
-                    "altitude": pos.altitude,
-                    "speed": pos.speed,
-                    "time": pos.time.isoformat(),
-                    "server_time": pos.server_time,
-                }
-                q.append(data)
-            q.append(None)
+    """
+    Scores the flight again from what is stored for it, without loading anything from its tracker:
 
-            logger.info(f"Loaded {positions.count()} existing positions for recalculation")
-            cancel_termination_request(contestant.pk)
-
-            # We must clear existing scores and interpolated positions before starting
-            contestant.reset_track_and_score()
-            # Wait, reset_track_and_score might delete the positions we just read if we are not careful.
-            # But we already read them into memory (or at least the QuerySet was evaluated if we iterated).
-            # Actually, let's be safe and evaluate the list.
-
-            contestant_processor = ContestantProcessor(
-                contestant, live_processing=False, queue_name_override=queue_name, recalculate=True
-            )
-            contestant_processor.run()
-        finally:
-            # Also when filling the queue or the run fails
-            q.clear()
+    - an uploaded track (a GPX file) is replayed from the upload, which is complete and is kept;
+    - otherwise from the stored positions. The calculator deletes them when it starts and stores them again as it
+      replays them, so a replay that is interrupted (a worker killed, a failure) would leave only part of them. They
+      are therefore staged first, in the durable Redis cache without expiry, and the staged copy is removed only after
+      the replay has finished; a later recalculation of the flight replays the staged copy instead of the part.
+    """
+    staged = False
+    if has_uploaded_track(contestant):
+        positions = list(contestant.contestantuploadedtrack.track)
+    else:
+        durable = caches["durable"]
+        key = _staged_input_key(contestant.pk)
+        positions = durable.get(key)
+        if positions is not None:
+            logger.info(f"{contestant}: Replaying the positions staged by an earlier recalculation that did not finish")
+        else:
+            positions = _stored_positions(contestant)
+            if positions:
+                durable.set(key, positions, timeout=None)
+        staged = bool(positions)
+    if positions:
+        logger.info(f"{contestant}: Loaded {len(positions)} existing positions for recalculation")
+        _recalculate_from_positions(contestant, positions)
+        if staged:
+            caches["durable"].delete(_staged_input_key(contestant.pk))
     else:
         logger.warning(f"No existing positions found for contestant {contestant}")
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)

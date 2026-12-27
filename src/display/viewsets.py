@@ -293,8 +293,8 @@ from display.tasks import (
     prepared_pdf_cache_key,
     import_gpx_track,
     person_picture_background_cache_key,
+    recalculate_contestant_keeping_stored_positions,
     recalculate_existing_positions,
-    recalculate_live_data_for_contestant,
     remove_person_picture_background_task,
 )
 from display.utilities.calculator_running_utilities import is_calculator_running, is_dispatch_pending
@@ -310,7 +310,12 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import has_uploaded_track, summarise_gpx_points, validate_gpx_file
+from playback_tools.playback import (
+    has_uploaded_track,
+    move_staged_recalculation_input,
+    summarise_gpx_points,
+    validate_gpx_file,
+)
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
 
@@ -4035,6 +4040,11 @@ def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
         data["finished_by_time"] = finish
 
 
+# A starting-point time this close to the flight's current one is the one "Recalculate with new start time" opened with,
+# sent back unchanged (the page sends it to the millisecond; a changed time differs by at least a second)
+UNCHANGED_STARTING_POINT_TOLERANCE = datetime.timedelta(milliseconds=500)
+
+
 @extend_schema_view(
     **{
         action_name: extend_schema(parameters=_NAVIGATION_TASK_NESTED_PATH_PARAMETERS)
@@ -4802,10 +4812,10 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 {"detail": "Calculator is running, terminate it or wait until it is terminated."},
                 status=status.HTTP_409_CONFLICT,
             )
-        recalculate_live_data_for_contestant.apply_async((contestant.pk,))
+        recalculate_contestant_keeping_stored_positions.apply_async((contestant.pk,))
         if has_uploaded_track(contestant):
             return Response(
-                {"detail": "The track of this flight was uploaded: it is recalculated from its stored positions."}
+                {"detail": "The track of this flight was uploaded: it is recalculated from the uploaded track."}
             )
         return Response(
             {
@@ -5024,12 +5034,23 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         serialiser.is_valid(raise_exception=True)
         starting_point_time = serialiser.validated_data["starting_point_time"]
         navigation_task = contestant.navigation_task
+        # The flight's own minutes from take-off to the starting point (the task's are only the default of new flights)
+        minutes_to_starting_point = contestant.minutes_to_starting_point
+        current_starting_point_time = contestant.takeoff_time + datetime.timedelta(minutes=minutes_to_starting_point)
 
-        takeoff_time = starting_point_time - datetime.timedelta(minutes=navigation_task.minutes_to_starting_point)
-        tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
-        # Whole seconds, rounded up as every finish is (display.services.tracking_window): the duration comes from gate times
-        finished_by_time = tracking_window.whole_seconds_up(starting_point_time + contestant.flight_duration)
+        if abs(starting_point_time - current_starting_point_time) < UNCHANGED_STARTING_POINT_TOLERANCE:
+            # The time the dialog opened with, sent back unchanged: only score the flight again, in its own window
+            takeoff_time = contestant.takeoff_time
+            tracker_start_time = contestant.tracker_start_time
+            finished_by_time = contestant.finished_by_time
+        else:
+            takeoff_time = starting_point_time - datetime.timedelta(minutes=minutes_to_starting_point)
+            tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
+            # Whole seconds, rounded up as every finish is (display.services.tracking_window): the duration comes from
+            # gate times
+            finished_by_time = tracking_window.whole_seconds_up(starting_point_time + contestant.flight_duration)
 
+        contestant_pk = contestant.pk  # cleared when it is deleted below
         with transaction.atomic():
             original_number = contestant.contestant_number
             # Use a temporary contestant number to avoid unique constraint violation
@@ -5045,7 +5066,7 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 takeoff_time=takeoff_time,
                 tracker_start_time=tracker_start_time,
                 finished_by_time=finished_by_time,
-                minutes_to_starting_point=navigation_task.minutes_to_starting_point,
+                minutes_to_starting_point=minutes_to_starting_point,
                 air_speed=contestant.air_speed,
                 wind_speed=contestant.wind_speed,
                 wind_direction=contestant.wind_direction,
@@ -5075,6 +5096,8 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
             new_contestant.save(update_fields=["contestant_number"])
 
             transaction.on_commit(lambda: ws.transmit_contestant(new_contestant))
+            # An input staged by an interrupted recalculation of the flight is its complete track (playback_tools.playback)
+            transaction.on_commit(lambda: move_staged_recalculation_input(contestant_pk, new_contestant.pk))
             transaction.on_commit(lambda: recalculate_existing_positions.delay(new_contestant.pk))
 
         response_serialiser = ContestantNestedTeamSerialiserWithContestantTrack(new_contestant, context={"request": request})

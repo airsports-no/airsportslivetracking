@@ -261,7 +261,7 @@ class TestContestantRecalculateTrackRestAction(APITestCase):
             },
         )
 
-    @patch("display.viewsets.recalculate_live_data_for_contestant")
+    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
     def test_dispatches_recalculation_without_deleting_anything(self, mock_recalculate, *args):
         # The stored positions and the score are left to the task, which replaces them only once it has new positions
         self.contestant.contestanttrack.score = 42
@@ -279,8 +279,8 @@ class TestContestantRecalculateTrackRestAction(APITestCase):
         mock_recalculate.apply_async.assert_called_once_with((self.contestant.pk,))
         self.assertIn("from the tracker", response.json()["detail"])
 
-    @patch("display.viewsets.recalculate_live_data_for_contestant")
-    def test_an_uploaded_track_is_kept_and_said_to_be_recalculated_from_stored_positions(self, mock_recalculate, *args):
+    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
+    def test_an_uploaded_track_is_kept_and_said_to_be_recalculated_from_the_upload(self, mock_recalculate, *args):
         ContestantUploadedTrack.objects.create(contestant=self.contestant, track=[{"latitude": 60, "longitude": 11}])
 
         response = self.client.post(self.url)
@@ -291,7 +291,7 @@ class TestContestantRecalculateTrackRestAction(APITestCase):
         self.assertIn("uploaded", response.json()["detail"])
 
     @patch("display.viewsets.is_calculator_running", return_value=True)
-    @patch("display.viewsets.recalculate_live_data_for_contestant")
+    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
     def test_refuses_while_calculator_is_running(self, mock_recalculate, _mock_running, *args):
         response = self.client.post(self.url)
 
@@ -388,10 +388,12 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
 
         new_contestant = Contestant.objects.get(pk=new_pk)
         self.assertEqual(new_contestant.contestant_number, 1)
+        # The flight's own minutes to the starting point (8), not the task's, and kept on the replacement
+        self.assertEqual(new_contestant.takeoff_time, starting_point_time - datetime.timedelta(minutes=8))
         self.assertEqual(
-            new_contestant.takeoff_time,
-            starting_point_time - datetime.timedelta(minutes=self.navigation_task.minutes_to_starting_point),
+            new_contestant.tracker_start_time, new_contestant.takeoff_time - datetime.timedelta(minutes=10)
         )
+        self.assertEqual(new_contestant.minutes_to_starting_point, 8)
         # The finish is stored rounded up to the second (the task's start time has fractional seconds)
         self.assertEqual(
             new_contestant.finished_by_time,
@@ -400,6 +402,23 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
         self.assertEqual(new_contestant.contestantreceivedposition_set.count(), 1)
         self.assertEqual(new_contestant.contestantreceivedposition_set.first().time, position_time)
         mock_recalculate.delay.assert_called_once_with(new_pk)
+
+    @patch("display.viewsets.recalculate_existing_positions")
+    def test_the_unchanged_starting_point_time_keeps_the_flight_s_window(self, mock_recalculate, *args):
+        # The time the dialog opens with, sent back to the millisecond: the flight is only scored again
+        original = Contestant.objects.get(pk=self.contestant.pk)
+        starting_point_time = original.takeoff_time + datetime.timedelta(minutes=8)
+        iso = starting_point_time.isoformat(timespec="milliseconds")
+
+        response = self.client.post(self.url, data={"starting_point_time": iso}, format="json")
+
+        self.assertEqual(response.status_code, 201, response.content)
+        new_contestant = Contestant.objects.get(pk=response.data["id"])
+        self.assertEqual(new_contestant.takeoff_time, original.takeoff_time)
+        self.assertEqual(new_contestant.tracker_start_time, original.tracker_start_time)
+        self.assertEqual(new_contestant.finished_by_time, original.finished_by_time)
+        self.assertEqual(new_contestant.minutes_to_starting_point, 8)
+        mock_recalculate.delay.assert_called_once_with(new_contestant.pk)
 
     def test_requires_starting_point_time(self, *args):
         response = self.client.post(self.url, data={}, format="json")
