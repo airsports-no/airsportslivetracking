@@ -22,7 +22,7 @@ from display.utilities.task_types import (
 )
 from display.utilities.cima_scoring_config import CimaScoringConfig
 from display.utilities.task_types import AIRSPORTS, AIRSPORT_CHALLENGE, ANR_CORRIDOR, LANDING, POKER, PRECISION
-from display.utilities.task_types import stored_task_type
+from display.utilities.task_types import find_task_type_for, stored_task_type
 
 
 FAMILY_DISPLAY_NAMES = {
@@ -89,6 +89,45 @@ def _backtracking_line(navigation_task) -> str:
     if not percentage:
         return f"Backtracking costs {_number(navigation_task.scorecard.backtracking_penalty)} points."
     return f"Backtracking is a {_number(percentage)}% penalty."
+
+
+def _backtracking_override(navigation_task) -> list[str]:
+    """
+    When a deviation counts as backtracking and what it costs, from the scorecard: a percentage of the task score for
+    each backtrack where the task type has one (2.A1-2.A5: 50%), otherwise the scorecard's flat points. Nothing for a
+    task type that does not detect backtracking (2.A6, 2.A7, 2.B2, 2.B3).
+    """
+    from display.services.task_scoring import backtracking_penalty_percentage_for
+
+    scorecard = navigation_task.scorecard
+    if getattr(scorecard, "backtracking_penalty", None) is None:
+        return []
+    definition = find_task_type_for(navigation_task)
+    if definition is not None and not definition.has_backtracking_detection:
+        return []
+    percentage = backtracking_penalty_percentage_for(scorecard, definition) if definition is not None else 0.0
+    penalty = (
+        f"a penalty of {_number(percentage)}% of the task score for each backtrack"
+        if percentage
+        else f"{_format_float(scorecard.backtracking_penalty)} points"
+    )
+    return [
+        "Backtracking currently penalises deviations beyond "
+        f"{_format_float(scorecard.backtracking_bearing_difference)}° for more than "
+        f"{_format_float(scorecard.backtracking_grace_time_seconds)} s with {penalty}."
+    ]
+
+
+def task_type_display_name(navigation_task) -> str:
+    """
+    The task type as the flight order names it: the task type's own name ("2.A4 Navigation over a known circuit"), the
+    family's for a task without a known task type.
+    """
+    definition = find_task_type_for(navigation_task)
+    if definition is not None:
+        return definition.display_name
+    family = navigation_task.coarse_task_family
+    return FAMILY_DISPLAY_NAMES.get(family, family or "")
 
 
 def _hunt_timing_line(navigation_task) -> str:
@@ -164,13 +203,7 @@ def _precision_family_overrides(navigation_task) -> list[str]:
         )
     except Exception:
         pass
-    if getattr(scorecard, "backtracking_penalty", None) is not None:
-        overrides.append(
-            "Backtracking currently penalises deviations beyond "
-            f"{_format_float(scorecard.backtracking_bearing_difference)}° for more than "
-            f"{_format_float(scorecard.backtracking_grace_time_seconds)} s with "
-            f"{_format_float(scorecard.backtracking_penalty)} points."
-        )
+    overrides.extend(_backtracking_override(navigation_task))
     overrides.extend(_procedure_turn_line(navigation_task))
     return _clean_lines(overrides)
 
@@ -353,13 +386,7 @@ def _legacy_airsports_family_overrides(navigation_task) -> list[str]:
         except Exception:
             pass
     overrides.extend(_takeoff_landing_gate_overrides(navigation_task))
-    if getattr(scorecard, "backtracking_penalty", None) is not None:
-        overrides.append(
-            "Backtracking currently penalises deviations beyond "
-            f"{_format_float(scorecard.backtracking_bearing_difference)}° for more than "
-            f"{_format_float(scorecard.backtracking_grace_time_seconds)} s with "
-            f"{_format_float(scorecard.backtracking_penalty)} points."
-        )
+    overrides.extend(_backtracking_override(navigation_task))
     return _clean_lines(overrides)
 
 

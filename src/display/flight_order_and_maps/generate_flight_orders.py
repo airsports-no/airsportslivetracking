@@ -41,6 +41,7 @@ from display.models.route import Photo
 from display.services.photo_management import ordered_observation_photos
 from display.services.photo_observations import get_contestant_observation_photos
 from display.utilities.calculate_gate_times import PROCEDURE_TURN_DURATION
+from display.utilities.task_information import task_type_display_name
 from display.utilities.task_types import stored_task_type
 from display.utilities.coordinate_utilities import normalise_bearing, utm_from_lat_lon
 from display.utilities.gate_definitions import DUMMY, FINISHPOINT, SECRETPOINT, STARTINGPOINT, UNKNOWN_LEG
@@ -827,7 +828,7 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
         stroke: none,
         inset: (x: 0pt, y: 4pt),
         [*Contestant:*], [#({_typst_string(str(contestant))})],
-        [*Task Type:*], [#({_typst_string(contestant.navigation_task.scorecard.get_calculator_display())})],
+        [*Task Type:*], [#({_typst_string(task_type_display_name(contestant.navigation_task))})],
         [*Date:*], [#({_typst_string(contestant.starting_point_time_local.strftime("%Y-%m-%d"))})],
         [*Airspeed:*], [#({_typst_string("{:.0f}".format(contestant.air_speed) + " knots")})],
         [*Wind:*], [#({_typst_string("{:03.0f}".format(contestant.wind_direction) + "@" + "{:.0f}".format(contestant.wind_speed))})],

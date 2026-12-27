@@ -2,6 +2,7 @@ import { getDestinationPoint, getBearing, getDistance, getDistanceFromLine } fro
 import { hasControl } from './curveControl';
 import { curvePointAt, MIN_CURVE_END_FRACTION, nearestCurveParameter, splitCurve, TOO_CLOSE_TO_LEG_END_NOTICE } from './curveSplit';
 import { Gate, LatLng, Mode, ObservationMarker, RoutePoint } from '../../types';
+import { secretGateChecks } from './routeEditorMutations';
 
 const THREE_POINT_BACKBONE_TEMPLATE: Array<Pick<RoutePoint, 'name' | 'type' | 'featureType'>> = [
   { name: 'SP', type: 'sp', featureType: 'route_waypoint' },
@@ -52,6 +53,8 @@ export function createInsertedRoutePoint(
   featureType: RoutePoint['featureType'] | undefined,
   label: string | null,
   count: number,
+  // Whether the hidden gates are time gates of the task (see secretGateChecks)
+  hiddenGatesTimed = true,
 ): RoutePoint {
   return {
     id: crypto.randomUUID(),
@@ -61,8 +64,8 @@ export function createInsertedRoutePoint(
     type: pointType,
     featureType,
     width: 1852,
-    // Secret gates are checked and timed from the start (see SECRET_GATE_CHECKS)
-    isTiming: pointType === 'tp' || pointType === 'secret',
+    // A turn point is timed; a secret gate as the task's hidden gates are (see secretGateChecks)
+    isTiming: pointType === 'tp' || (pointType === 'secret' && hiddenGatesTimed),
     isPassing: true,
     segmentType: 'straight',
   };
@@ -340,7 +343,13 @@ export function nearestSegmentIndex(routePoints: RoutePoint[], click: LatLng): n
  * What a click on a leg of the route does. A point is only placed when [legInsertType] says a click places one (the
  * hidden gate tool, or a guide step): in select mode a click on a leg does nothing.
  */
-export function legClickAction(routePoints: RoutePoint[], click: LatLng, legInsertType: RoutePoint['type'] | null): LegClickAction {
+export function legClickAction(
+  routePoints: RoutePoint[],
+  click: LatLng,
+  legInsertType: RoutePoint['type'] | null,
+  // Whether the hidden gates are time gates of the task (see secretGateChecks)
+  hiddenGatesTimed = true,
+): LegClickAction {
   if (!legInsertType) return { kind: 'none' };
 
   const bestIndex = nearestSegmentIndex(routePoints, click);
@@ -359,9 +368,8 @@ export function legClickAction(routePoints: RoutePoint[], click: LatLng, legInse
     type: legInsertType,
     featureType: 'route_waypoint',
     width: isSecret ? 1000 : 1852,
-    // Checked and timed from the start, a secret gate too (see SECRET_GATE_CHECKS)
-    isTiming: true,
-    isPassing: true,
+    // Checked and timed from the start; a secret gate is timed as the task's hidden gates are (see secretGateChecks)
+    ...(isSecret ? secretGateChecks(hiddenGatesTimed) : { isTiming: true, isPassing: true }),
     segmentType: 'straight',
   });
   if (isCurvedLeg(p2)) return insertOnCurvedLeg(routePoints, bestIndex, click, createPoint);

@@ -27,7 +27,7 @@ import {
 import { getQuadraticBezierPoints } from '../../../utils/bezierPoints';
 import { RoutePoint, Gate, ObservationMarker, Polygon, LatLng, SelectionType, Mode } from '../../../types';
 import { Map } from 'leaflet';
-import { buildWizardChecklist, type CompatibilityStatus, getRouteEditorFlags } from '../taskRequirements';
+import { buildWizardChecklist, type CompatibilityStatus, getRouteEditorFlags, getTimedHiddenGateNote } from '../taskRequirements';
 import { getTaskTemplateById, taskTemplateIntentKey } from '../taskTemplates';
 import { applyGuideChoice, applyManualTick, emptyIntent, intentForLoadedRoute, RouteIntent } from '../routeIntent';
 import { countForTool, countTimedTurnPoints, getToolAction, getToolWizardStep } from '../guideTools';
@@ -41,8 +41,9 @@ import {
   reverseRoutePoints,
   hasConnectedSegments,
   CANNOT_REVERSE_CONNECTED_NOTICE,
-  SECRET_GATE_CHECKS,
+  secretGateChecks,
   setWidthOfPoints,
+  timedHiddenGateWarnings,
   updateItemById,
   convertPointType,
 } from '../routeEditorMutations';
@@ -165,6 +166,13 @@ export default function RouteEditor() {
   }, []);
   const routeEditorFlags = useMemo(
     () => getRouteEditorFlags(taskCompatibility?.subtypes ?? subtypeCatalog, getTaskTemplateById(selectedTaskTemplateId)?.subtype),
+    [taskCompatibility, subtypeCatalog, selectedTaskTemplateId],
+  );
+  // 2.A1, 2.A3, 2.A4, 2.A5: the hidden gates are not time gates, so a new one starts without a time check, and the guide says
+  // what a time check does to one that has it
+  const hiddenGatesTimed = !routeEditorFlags.hidden_gates_untimed;
+  const timedHiddenGateNote = useMemo(
+    () => getTimedHiddenGateNote(taskCompatibility?.subtypes ?? subtypeCatalog, getTaskTemplateById(selectedTaskTemplateId)?.subtype),
     [taskCompatibility, subtypeCatalog, selectedTaskTemplateId],
   );
 
@@ -616,6 +624,7 @@ export default function RouteEditor() {
             wizardRouteInsertFeatureType,
             currentWizardActionLabel,
             count,
+            hiddenGatesTimed,
           );
           newPoints.splice(insertIndex, 0, newPoint);
           setSelectedId(newPoint.id);
@@ -706,6 +715,7 @@ export default function RouteEditor() {
     currentWizardActionLabel,
     isThreePointBackboneTask,
     isCircleStandaloneTask,
+    hiddenGatesTimed,
     activeStepMaximum,
     activeGuideTool,
     selectionType,
@@ -743,9 +753,9 @@ export default function RouteEditor() {
 
       const newPoints = [...points];
       newPoints[index] = { ...newPoints[index], [field]: value };
-      // A point made a secret gate is checked and timed, as a new secret gate is
+      // A point made a secret gate gets the checks a new secret gate has
       if (field === 'type' && value === 'secret') {
-        newPoints[index] = { ...newPoints[index], ...SECRET_GATE_CHECKS };
+        newPoints[index] = { ...newPoints[index], ...secretGateChecks(hiddenGatesTimed) };
       }
 
       if (field === 'type' && value === 'secret' && index > 0 && index < newPoints.length - 1) {
@@ -1157,7 +1167,17 @@ export default function RouteEditor() {
     () => (hasExtensionWaypoints ? segmentMarks(routePoints, standalonePoints) : undefined),
     [routePoints, standalonePoints, hasExtensionWaypoints],
   );
-  const validationWarnings = useMemo(() => unknownLegBendWarnings(unknownLegBendList), [unknownLegBendList]);
+  const unknownLegWarnings = useMemo(() => unknownLegBendWarnings(unknownLegBendList), [unknownLegBendList]);
+  // A timed hidden gate where hidden gates are not timed: allowed (the briefing may make it a time gate), but worth a word
+  const hiddenGateWarnings = useMemo(
+    () => timedHiddenGateWarnings(routePoints, timedHiddenGateNote),
+    [routePoints, timedHiddenGateNote],
+  );
+  const validationWarnings = useMemo(() => unknownLegWarnings.concat(hiddenGateWarnings), [unknownLegWarnings, hiddenGateWarnings]);
+  const stepWarnings = useMemo(
+    () => ({ unknown_leg_point: unknownLegWarnings, hidden_gate: hiddenGateWarnings }),
+    [unknownLegWarnings, hiddenGateWarnings],
+  );
 
   const handleSave = async () => {
     if (!routeName || !routeName.trim()) {
@@ -1290,6 +1310,7 @@ export default function RouteEditor() {
           selectionType={selectionType}
           validationErrors={validationErrors}
           validationWarnings={validationWarnings}
+          stepWarnings={stepWarnings}
           stepActions={stepActions}
           groupBySegment={hasExtensionWaypoints}
           showCorridor={showCorridor}
@@ -1401,6 +1422,7 @@ export default function RouteEditor() {
           wizardPolygonType={wizardPolygonType}
           // While the unknown-leg point is being chosen a click on a curved leg puts it on the curve
           legInsertType={pendingPointTypeSelection === 'ul' ? 'ul' : legInsertTypeFor(mode, wizardRouteInsertType)}
+          hiddenGatesTimed={hiddenGatesTimed}
           onConnectClick={pendingPointTypeSelection === 'ul' ? handleConnectClick : undefined}
           onChainClick={pendingPointTypeSelection === 'ul' ? handleChainClick : undefined}
           unknownLegBends={unknownLegBendList}

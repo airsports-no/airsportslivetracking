@@ -76,6 +76,8 @@ interface MapCanvasProps {
     wizardPolygonType?: Polygon['type'] | null;
     // What a click on a leg inserts (legInsertTypeFor): a hidden gate with the tool or a guide step; nothing in select mode
     legInsertType?: RoutePoint['type'] | null;
+    // Whether a hidden gate placed on a leg starts with a time check (false where the task's hidden gates are not timed)
+    hiddenGatesTimed?: boolean;
     // A short message for the user (a click that could not place what it was meant for)
     onNotice?: (message: string) => void;
     // A click on a segment while the unknown-leg point is being chosen (legInsertType 'ul'): the pilot leaves it there
@@ -121,6 +123,7 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
   hideLabels,
   wizardPolygonType,
   legInsertType,
+  hiddenGatesTimed = true,
   onNotice,
   onConnectClick,
   onChainClick,
@@ -608,6 +611,7 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
       onNotice,
       onConnectClick,
       onChainClick,
+      hiddenGatesTimed,
     );
 
     // --- RENDERER: UNKNOWN-LEG GUIDES (2.A5) ---
@@ -723,7 +727,7 @@ const MapCanvas = forwardRef<L.Map, MapCanvasProps>(({
     routePoints, standalonePoints, gates, tempGatePoint, showCorridor, observationMarkers, 
     polygons, tempPolygonPoints, selectedId, selectionType, mode,
     setRoutePoints, setStandalonePoints, setGates, setObservationMarkers, setPolygons, 
-    setSelectedId, setSelectionType, setMode, setTempPolygonPoints, hideLabels, legInsertType, onEdit, onDragGestureStart, onNotice,
+    setSelectedId, setSelectionType, setMode, setTempPolygonPoints, hideLabels, legInsertType, hiddenGatesTimed, onEdit, onDragGestureStart, onNotice,
     onConnectClick, onChainClick, unknownLegBends, segmentMarks
   ]);
 

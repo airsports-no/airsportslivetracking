@@ -630,6 +630,7 @@ class TestTaskCompatibilityApiRequirements(TestCase):
         subtypes = self.post(PRECISION_ROUTE)
         for key, entry in subtypes.items():
             self.assertEqual(entry["flags"], TASK_TYPE_REGISTRY[key].route_editor_flags)
+            self.assertEqual(entry["timed_hidden_gate_note"], TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
         self.assertEqual(
             {key for key, entry in subtypes.items() if entry["flags"]["three_point_backbone"]},
             {CONTRACT_NAVIGATION_TIME_CONTROLS},
@@ -861,6 +862,25 @@ class TestRouteEditorFlags(TestCase):
         self.assertEqual(self.flagged("curve_required"), {CURVE_NAVIGATION_TIME_ESTIMATION})
         self.assertEqual(self.flagged("extension_waypoints"), {UNKNOWN_LEGS})
 
+    def test_hidden_gates_start_untimed_where_they_are_not_time_gates_of_the_task(self):
+        # 2.A1 and 2.A3 ignore the time check of a hidden gate (2.A3's time gates are SP, MP and FP), 2.A4 and 2.A5
+        # give a hidden gate Vh (100), not Emax (180): a new hidden gate starts without a time check there. 2.A2 times
+        # its hidden gates, legacy tasks by the scorecard.
+        self.assertEqual(
+            self.flagged("hidden_gates_untimed"),
+            {CURVE_NAVIGATION_TIME_ESTIMATION, CONTRACT_NAVIGATION_TIME_CONTROLS, KNOWN_CIRCUIT, UNKNOWN_LEGS},
+        )
+        self.assertFalse(TASK_TYPE_REGISTRY[PRECISION_NAVIGATION].hidden_gates_untimed)
+        self.assertFalse(TASK_TYPE_REGISTRY[LEGACY_PRECISION].hidden_gates_untimed)
+
+    def test_the_guide_has_a_note_for_a_timed_hidden_gate_only_where_hidden_gates_are_untimed(self):
+        for key, definition in TASK_TYPE_REGISTRY.items():
+            self.assertEqual(definition.timed_hidden_gate_note is not None, definition.hidden_gates_untimed, key)
+        for key in (CURVE_NAVIGATION_TIME_ESTIMATION, CONTRACT_NAVIGATION_TIME_CONTROLS):
+            self.assertIn("ignores", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
+        for key in (KNOWN_CIRCUIT, UNKNOWN_LEGS):
+            self.assertIn("Timing Check adds timing penalties", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
+
     def test_the_flags_agree_with_the_facts_they_are_derived_from(self):
         for key, definition in TASK_TYPE_REGISTRY.items():
             self.assertEqual(definition.circle_markers, definition.scores_circle, key)
@@ -875,5 +895,6 @@ class TestRouteEditorFlags(TestCase):
                 "circle_markers",
                 "curve_required",
                 "extension_waypoints",
+                "hidden_gates_untimed",
             },
         )

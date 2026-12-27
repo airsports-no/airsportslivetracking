@@ -180,7 +180,7 @@ In every example, the pilot is compared with a best pilot who flew perfectly in 
 
 **What the pilot does.** Before take-off the pilot declares the time at which they expect to cross each visible turn point, counted from the start point. The pilot then flies the drawn course, with its curves, as precisely as possible. Hidden gates along the way check that the course was flown in order and in the right direction.
 
-**What the route needs.** A route path with at least one curved leg. To make a curved leg, hold the curve modifier while placing a point, or select a point and change its leg to curved. Hidden gates are optional. Choose the **Hidden gate** tool and click a leg of the finished route, straight or curved, to insert one. If you reshape a curve afterwards, the hidden gates on it are removed.
+**What the route needs.** A route path with at least one curved leg. To make a curved leg, hold the curve modifier while placing a point, or select a point and change its leg to curved. Hidden gates are optional. Choose the **Hidden gate** tool and click a leg of the finished route, straight or curved, to insert one. If you reshape a curve afterwards, the hidden gates on it are removed. The hidden gates of 2.A1 are not time gates: a new one starts with **Timing Check** off, and the scoring ignores Timing Check on a hidden gate. The guide says so if you turn it on.
 
 **What is declared (required).** A time for each visible turn point (points on a curved part are not asked for) and for FP. At least one time must be given. A turn point without a declared time is scored against the time calculated from the planned airspeed. If a longest allowed time (Tmax) is set for the task, the declared FP time may not be later than that long after SP. FP itself is not scored as a time gate.
 
@@ -248,7 +248,7 @@ The scoring tests check these numbers (`test_simulated_cima_curve_precision_flig
 
 **What the pilot does.** The pilot chooses their own route through a catalogue of turn points. SP, MP (the middle point) and FP are mandatory. The pilot declares the turn points to fly before MP and between MP and FP, and a period **T**. SP is crossed at time zero, MP exactly T after SP, and FP exactly 2T after SP. A point declared after MP that is flown before MP's time is invalid.
 
-**What the route needs.** Exactly three route waypoints, named and ordered SP, MP, FP. At least one free catalogue turnpoint. Photo markers are optional, but they are not scored in this task. The general map shows SP, MP and FP and, as labelled amber rings without lines, every free catalogue point a pilot may declare. When a pilot is selected, the free points are replaced by that pilot's own declared route with its planned times.
+**What the route needs.** Exactly three route waypoints, named and ordered SP, MP, FP. At least one free catalogue turnpoint. Photo markers are optional, but they are not scored in this task. Hidden gates are not part of 2.A3 and its only time gates are SP, MP and FP: a hidden gate you add starts with **Timing Check** off, and the scoring ignores Timing Check on a hidden gate. The guide says so if you turn it on. The general map shows SP, MP and FP and, as labelled amber rings without lines, every free catalogue point a pilot may declare. When a pilot is selected, the free points are replaced by that pilot's own declared route with its planned times.
 
 **What is declared (required).** The sequence, with MP exactly once and FP last, using only catalogue points. And T, which must be longer than zero. On the pilot's page these are *Your turn points, in order* and *Your period T*. On your page they are two lanes, *Before MP* and *After MP*, and the declared T.
 
@@ -281,6 +281,8 @@ Declaring more points can earn more. Each declared point that you then fail to f
 **What the pilot does.** The pilot flies a circuit that is known beforehand. The pilot may declare a time for single turn points. It replaces the time calculated from the flight's airspeed and wind. If you allow it, the pilot marks observation photos in the app while flying. An optional speed term rewards the fastest pilot.
 
 **What the route needs.** A route path with its waypoints, and at least one timed turn point, hidden gate or observation photo. Without one there is nothing to score besides the start and finish. The timed turn points of the route (turn points that are not switched to untimed) are the known time gates of the circuit. A free-standing known time gate is not part of the route and does not count. The guide's step for this offers the **Hidden gate**, **Route waypoint** and **Photo** tools.
+
+The hidden gates of 2.A4 are not time gates, so a new hidden gate starts with **Timing Check** off in the point editor. If you turn it on, the gate also gets timing penalties (1 point per second of error, at most Emax), and what a perfect crossing of it is worth can rise from the *Points per hidden gate* (typically 100) to Emax (the *Secret Point*'s maximum penalty, typically 180). Missing it still costs the *Points per hidden gate*. The guide's hidden gate step and the route's list of problems say so for each hidden gate that has Timing Check on, but saving is not stopped: turn it on only if the briefing makes that gate a time gate.
 
 **What is declared (optional).** A time for any turn point or FP. Points left empty use the calculated time.
 
@@ -328,7 +330,7 @@ The rest of a connected segment after its unknown-leg point stays on the map as 
 
 **How it is scored.** As 2.A4, without declared times and without the speed term: hidden gates, time gates and observation photos as in the table of 2.A4, and 50% for each backtrack. Backtracking is only judged on the route the pilot flies. The rest of a segment after its unknown-leg point does not count as an active leg, and each further unknown-leg point of a connection is a gate of the flown route, with its own photo.
 
-**What you can change.** As for 2.A4.
+**What you can change.** As for 2.A4. As in 2.A4, the hidden gates are not time gates, so a new hidden gate starts with **Timing Check** off.
 
 **Example.** The numbers of 2.A4 apply (perfect 1120, one hidden gate missed 911). The same tests cover both tasks.
 

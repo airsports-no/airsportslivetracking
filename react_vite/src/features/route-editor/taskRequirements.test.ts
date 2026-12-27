@@ -1,6 +1,6 @@
 import requirementKeys from './routeRequirementKeys.json';
 import { ROUTE_REQUIREMENT_TOOLS, type RouteRequirementResult, type RouteRequirementTool, type TaskCompatibilityResult } from './api';
-import { buildWizardChecklist, getRouteEditorFlags, NO_ROUTE_EDITOR_FLAGS } from './taskRequirements';
+import { buildWizardChecklist, getRouteEditorFlags, getTimedHiddenGateNote, NO_ROUTE_EDITOR_FLAGS } from './taskRequirements';
 import { getTaskTemplateById, TASK_TEMPLATES } from './taskTemplates';
 
 const requirement = (key: string, overrides: Partial<RouteRequirementResult> = {}): RouteRequirementResult => ({
@@ -253,5 +253,23 @@ describe('route editor flags', () => {
     expect(getRouteEditorFlags(subtypes, getTaskTemplateById('precision')!.subtype)).toEqual(NO_ROUTE_EDITOR_FLAGS);
     expect(getRouteEditorFlags(subtypes, 'duration')).toEqual(NO_ROUTE_EDITOR_FLAGS);
     expect(getRouteEditorFlags(null, 'circle')).toEqual(NO_ROUTE_EDITOR_FLAGS);
+  });
+
+  it('leave hidden gates timed for a template without a subtype (the legacy behaviour)', () => {
+    expect(NO_ROUTE_EDITOR_FLAGS.hidden_gates_untimed).toBe(false);
+  });
+});
+
+describe('timed hidden gate note', () => {
+  const subtypes = [
+    { key: 'known_circuit', display_name: '2.A4', group: 'CIMA' as const, coarse_family: 'precision', compatible: true, missing_reasons: [], timed_hidden_gate_note: 'Not time gates.' },
+    { key: 'precision_navigation', display_name: '2.A2', group: 'CIMA' as const, coarse_family: 'precision', compatible: true, missing_reasons: [], timed_hidden_gate_note: null },
+  ];
+
+  it("is the subtype's note, null where it has none or before the backend answered", () => {
+    expect(getTimedHiddenGateNote(subtypes, 'known_circuit')).toBe('Not time gates.');
+    expect(getTimedHiddenGateNote(subtypes, 'precision_navigation')).toBeNull();
+    expect(getTimedHiddenGateNote(subtypes, undefined)).toBeNull();
+    expect(getTimedHiddenGateNote(null, 'known_circuit')).toBeNull();
   });
 });

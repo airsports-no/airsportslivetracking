@@ -19,6 +19,7 @@ export const NO_ROUTE_EDITOR_FLAGS: TaskTypeRouteEditorFlags = {
   circle_markers: false,
   curve_required: false,
   extension_waypoints: false,
+  hidden_gates_untimed: false,
 };
 
 // The special behaviour of the task type [subtypeKey] (the selected template's subtype), from the backend's registry.
@@ -28,6 +29,16 @@ export const getRouteEditorFlags = (
   subtypeKey: string | null | undefined,
 ): TaskTypeRouteEditorFlags => (
   subtypes?.find((subtype) => subtype.key === subtypeKey)?.flags ?? NO_ROUTE_EDITOR_FLAGS
+);
+
+// What the guide says about a hidden gate with a time check in the task type [subtypeKey], whose hidden gates are not
+// time gates (2.A1, 2.A3, 2.A4, 2.A5); null where hidden gates are timed, for a task type without a subtype, or before the
+// backend answered.
+export const getTimedHiddenGateNote = (
+  subtypes: TaskCompatibilitySubtype[] | null | undefined,
+  subtypeKey: string | null | undefined,
+): string | null => (
+  subtypes?.find((subtype) => subtype.key === subtypeKey)?.timed_hidden_gate_note ?? null
 );
 
 // Which requirement carries the counts shown on a step when several share it.

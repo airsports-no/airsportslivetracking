@@ -200,6 +200,8 @@ export interface TaskTypeRouteEditorFlags {
     curve_required: boolean;
     // The route is drawn as segments connected by unknown legs (2.A5).
     extension_waypoints: boolean;
+    // The hidden gates are not time gates of the task (2.A1, 2.A3, 2.A4, 2.A5): a new hidden gate starts without a time check.
+    hidden_gates_untimed: boolean;
 }
 
 export interface TaskCompatibilitySubtype {
@@ -213,6 +215,8 @@ export interface TaskCompatibilitySubtype {
     requirements?: RouteRequirementResult[];
     // Absent in responses from a backend older than the flags; treat as all false.
     flags?: TaskTypeRouteEditorFlags;
+    // What the guide says about a hidden gate with a time check where hidden gates are not timed; null elsewhere.
+    timed_hidden_gate_note?: string | null;
 }
 
 export interface TaskCompatibilityResult {

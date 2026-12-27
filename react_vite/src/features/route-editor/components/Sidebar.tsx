@@ -30,8 +30,11 @@ interface SidebarProps {
   selectedId: string | null;
   selectionType: SelectionType | null;
   validationErrors: string[];
-  // Not reasons to refuse the route: what is worth knowing about it (a bend at an unknown-leg point)
+  // Not reasons to refuse the route: what is worth knowing about it (a bend at an unknown-leg point, a timed hidden gate
+  // where hidden gates are not timed)
   validationWarnings?: string[];
+  // The same warnings by the guide step they belong to
+  stepWarnings?: Partial<Record<RouteRequirementTool, string[]>>;
   // Buttons of a guide step that are not a tool of their own (2.A5: Start a new segment)
   stepActions?: Partial<Record<RouteRequirementTool, StepAction>>;
   // 2.A5: the route is listed by segment
@@ -83,6 +86,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   selectionType,
   validationErrors,
   validationWarnings = [],
+  stepWarnings,
   stepActions,
   groupBySegment = false,
   showCorridor,
@@ -174,7 +178,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         compatibilityStatus={compatibilityStatus}
         activeTool={activeGuideTool}
         startWizardStep={startWizardStep}
-        stepWarnings={{ unknown_leg_point: validationWarnings }}
+        stepWarnings={stepWarnings}
         stepActions={stepActions}
         onDone={finishWizardStep}
         onClose={closeWizard}

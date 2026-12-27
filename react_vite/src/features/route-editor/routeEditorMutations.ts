@@ -29,8 +29,27 @@ export function deleteItemById<T extends { id: string }>(items: T[], selectedId:
   return items.filter((item) => item.id !== selectedId);
 }
 
-/** A secret (hidden) gate is a gate that is checked and timed, like any other: its time check and gate check start on. */
-export const SECRET_GATE_CHECKS = { isTiming: true, isPassing: true } as const;
+/**
+ * The checks a new secret (hidden) gate starts with: the gate check is on, and the time check too unless the hidden gates
+ * are not time gates of the task (the task type's hidden_gates_untimed: 2.A1, 2.A3, 2.A4, 2.A5). The organiser can still
+ * change either in the point editor.
+ */
+export const secretGateChecks = (hiddenGatesTimed = true): Pick<RoutePoint, 'isTiming' | 'isPassing'> => (
+  { isTiming: hiddenGatesTimed, isPassing: true }
+);
+
+/** The hidden gates of the route that have a time check: where hidden gates are not timed, worth a word in the guide. */
+export const timedHiddenGates = (points: RoutePoint[]): RoutePoint[] => (
+  points.filter((point) => point.type === 'secret' && point.isTiming)
+);
+
+/** What the guide says about the timed hidden gates of a task whose hidden gates are not timed (none where there is no note). */
+export const timedHiddenGateWarnings = (points: RoutePoint[], note: string | null | undefined): string[] => {
+  const timed = timedHiddenGates(points);
+  if (!note || timed.length === 0) return [];
+  const names = timed.map((point) => `"${point.name}"`).join(', ');
+  return [`Timing Check is on for the hidden ${timed.length === 1 ? 'gate' : 'gates'} ${names}. ${note}`];
+};
 
 const METRES_PER_NAUTICAL_MILE = 1852;
 

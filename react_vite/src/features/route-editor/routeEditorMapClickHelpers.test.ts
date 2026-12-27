@@ -27,6 +27,13 @@ describe('createInsertedRoutePoint', () => {
     expect([point.isTiming, point.isPassing]).toEqual([true, true]);
   });
 
+  it('leaves a secret gate untimed, still checked, where the hidden gates are not time gates of the task (2.A4)', () => {
+    const point = createInsertedRoutePoint({ lat: 60, lng: 11 }, 'secret', 'route_waypoint', null, 1, false);
+    expect([point.isTiming, point.isPassing]).toEqual([false, true]);
+    // A turn point stays a time gate
+    expect(createInsertedRoutePoint({ lat: 60, lng: 11 }, 'tp', 'route_waypoint', null, 1, false).isTiming).toBe(true);
+  });
+
   it('defaults isTiming to false for other route-insert pointTypes, e.g. a dummy point', () => {
     const point = createInsertedRoutePoint({ lat: 60, lng: 11 }, 'dummy', 'route_waypoint', null, 1);
     expect(point.isTiming).toBe(false);
@@ -123,6 +130,20 @@ describe('a click on a leg', () => {
       expect(action.point.lng).toBeCloseTo(11.1, 3);
       expect(action.point.lat).toBeCloseTo(60, 3);
     }
+  });
+
+  it('times the hidden gate as the hidden gates of the task are timed, on a straight and on a curved leg', () => {
+    for (const curved of [false, true]) {
+      for (const hiddenGatesTimed of [true, false]) {
+        const action = legClickAction(route(curved), click, 'secret', hiddenGatesTimed);
+        expect(action.kind).toBe('insert');
+        if (action.kind !== 'insert') continue;
+        expect([action.point.isTiming, action.point.isPassing]).toEqual([hiddenGatesTimed, true]);
+      }
+    }
+    // Timed unless told otherwise (legacy tasks)
+    const action = legClickAction(route(), click, 'secret');
+    expect(action.kind === 'insert' && action.point.isTiming).toBe(true);
   });
 
   it('splits a curved leg at the nearest point of the curve into two curves that are the old one', () => {
