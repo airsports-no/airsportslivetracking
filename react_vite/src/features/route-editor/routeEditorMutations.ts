@@ -31,7 +31,7 @@ export function deleteItemById<T extends { id: string }>(items: T[], selectedId:
 
 /**
  * The checks a new secret (hidden) gate starts with: the gate check is on, and the time check too unless the hidden gates
- * are not time gates of the task (the task type's hidden_gates_untimed: 2.A1, 2.A4, 2.A5). The organiser can still
+ * are not time gates of the task (the task type's hidden_gates_untimed: 2.A1, 2.A3, 2.A4, 2.A5). The organiser can still
  * change either in the point editor.
  */
 export const secretGateChecks = (hiddenGatesTimed = true): Pick<RoutePoint, 'isTiming' | 'isPassing'> => (

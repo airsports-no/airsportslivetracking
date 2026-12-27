@@ -863,10 +863,12 @@ class TestRouteEditorFlags(TestCase):
         self.assertEqual(self.flagged("extension_waypoints"), {UNKNOWN_LEGS})
 
     def test_hidden_gates_start_untimed_where_they_are_not_time_gates_of_the_task(self):
-        # 2.A1 ignores the time check of a hidden gate, 2.A4 and 2.A5 give a hidden gate Vh (100), not Emax (180): a
-        # new hidden gate starts without a time check there. 2.A2 times its hidden gates, legacy tasks by the scorecard.
+        # 2.A1 and 2.A3 ignore the time check of a hidden gate (2.A3's time gates are SP, MP and FP), 2.A4 and 2.A5
+        # give a hidden gate Vh (100), not Emax (180): a new hidden gate starts without a time check there. 2.A2 times
+        # its hidden gates, legacy tasks by the scorecard.
         self.assertEqual(
-            self.flagged("hidden_gates_untimed"), {CURVE_NAVIGATION_TIME_ESTIMATION, KNOWN_CIRCUIT, UNKNOWN_LEGS}
+            self.flagged("hidden_gates_untimed"),
+            {CURVE_NAVIGATION_TIME_ESTIMATION, CONTRACT_NAVIGATION_TIME_CONTROLS, KNOWN_CIRCUIT, UNKNOWN_LEGS},
         )
         self.assertFalse(TASK_TYPE_REGISTRY[PRECISION_NAVIGATION].hidden_gates_untimed)
         self.assertFalse(TASK_TYPE_REGISTRY[LEGACY_PRECISION].hidden_gates_untimed)
@@ -874,7 +876,8 @@ class TestRouteEditorFlags(TestCase):
     def test_the_guide_has_a_note_for_a_timed_hidden_gate_only_where_hidden_gates_are_untimed(self):
         for key, definition in TASK_TYPE_REGISTRY.items():
             self.assertEqual(definition.timed_hidden_gate_note is not None, definition.hidden_gates_untimed, key)
-        self.assertIn("ignores", TASK_TYPE_REGISTRY[CURVE_NAVIGATION_TIME_ESTIMATION].timed_hidden_gate_note)
+        for key in (CURVE_NAVIGATION_TIME_ESTIMATION, CONTRACT_NAVIGATION_TIME_CONTROLS):
+            self.assertIn("ignores", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
         for key in (KNOWN_CIRCUIT, UNKNOWN_LEGS):
             self.assertIn("scored as a time gate", TASK_TYPE_REGISTRY[key].timed_hidden_gate_note)
 

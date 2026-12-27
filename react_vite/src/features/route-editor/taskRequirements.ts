@@ -32,7 +32,7 @@ export const getRouteEditorFlags = (
 );
 
 // What the guide says about a hidden gate with a time check in the task type [subtypeKey], whose hidden gates are not
-// time gates (2.A1, 2.A4, 2.A5); null where hidden gates are timed, for a task type without a subtype, or before the
+// time gates (2.A1, 2.A3, 2.A4, 2.A5); null where hidden gates are timed, for a task type without a subtype, or before the
 // backend answered.
 export const getTimedHiddenGateNote = (
   subtypes: TaskCompatibilitySubtype[] | null | undefined,

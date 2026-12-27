@@ -168,7 +168,7 @@ export default function RouteEditor() {
     () => getRouteEditorFlags(taskCompatibility?.subtypes ?? subtypeCatalog, getTaskTemplateById(selectedTaskTemplateId)?.subtype),
     [taskCompatibility, subtypeCatalog, selectedTaskTemplateId],
   );
-  // 2.A1, 2.A4, 2.A5: the hidden gates are not time gates, so a new one starts without a time check, and the guide says
+  // 2.A1, 2.A3, 2.A4, 2.A5: the hidden gates are not time gates, so a new one starts without a time check, and the guide says
   // what a time check does to one that has it
   const hiddenGatesTimed = !routeEditorFlags.hidden_gates_untimed;
   const timedHiddenGateNote = useMemo(

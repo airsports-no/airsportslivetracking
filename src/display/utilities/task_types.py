@@ -394,8 +394,8 @@ class TaskTypeDefinition:
     @property
     def hidden_gates_untimed(self) -> bool:
         """
-        The hidden gates are not time gates of the task, so a new hidden gate starts without a time check: 2.A1 (where
-        the scoring ignores the time check of a hidden gate) and 2.A4, 2.A5 (where a hidden gate is worth Vh, and a time
+        The hidden gates are not time gates of the task, so a new hidden gate starts without a time check: 2.A1 and 2.A3
+        (where the scoring ignores the time check of a hidden gate) and 2.A4, 2.A5 (where a hidden gate is worth Vh, and a time
         check makes it a time gate as well). Elsewhere a hidden gate is timed, as the scorecard's Secret Point says.
         """
         if self.catalogue_gate_model is not None:
