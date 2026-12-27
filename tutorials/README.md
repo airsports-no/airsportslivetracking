@@ -325,6 +325,14 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   `--skip-procedure-turns 3` (places among the pilots made, 1 = the first, several with `,`) makes those pilots fly straight on, which
   the task scores as a missed procedure turn; it combines with any recipe. `scripts/route-precision.ts` uses it.
 
+- **A poker run** (since 2026-12-27): `--skip-gates "2:WP 3"` makes the second pilot made leave WP 3 out (`<place>:<gate>[,<gate>]`, pilots
+  separated by `;`; the flight passes outside the gate's circle, straight on when the line to the next gate already does, else with a
+  detour 100 m beyond the circle), `--reverse-gates 3` makes the third pilot fly the gates from the last to the first (the perfect path
+  flown backwards). Use them with `--recipe clean`, so that no other gate is left out. The cards are dealt from `--seed`, so the same
+  command deals the same hands. Each card's log entry gets the time of its crossing: the site stamps a card with the time it was scored,
+  which for a flight scored afterwards (these, an uploaded GPX track, a recalculation) leaves the replay without a single card dealt
+  during the flight (a fault of the site, reported 2026-12-27). `scripts/route-poker-run.ts` uses all of it.
+
 **Video clips** (`showClip`, a file of `public/media/`: a phone recording cut with `app/cut-clip.mjs`, which can cut several recordings into one file)
 
 | Helper | What |

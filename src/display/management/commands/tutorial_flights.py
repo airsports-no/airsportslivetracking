@@ -29,7 +29,8 @@ round a zone; no other error).
 --spacing-seconds MIN[-MAX] sets the seconds between take-offs (default 3, 4 or 5 minutes; at least 5: closer and the aircraft lie on
 top of each other on the map). The errors depend on the task type: late or early at gates, a missed gate or a declared point not
 flown (gate-timed, contract and hunts), a circle's radius or centre, a short flight or a landing outside the area (duration), gates
-left out (poker run); see display/services/tutorial_flights.py.
+left out (poker run); see display/services/tutorial_flights.py. For a poker run, --skip-gates and --reverse-gates choose who leaves which
+gate out and who flies the gates from the last to the first.
 --json prints only a JSON object (ids and names of the contest and the task, the live map path, the replay path, `busy_window`: the
 time in which most of the field is airborne together, with `replay_path_busy`, the replay address that starts there, the
 contestants with ids, scores and flight order download paths).
@@ -105,6 +106,18 @@ class Command(BaseCommand):
             "where the route asks for a procedure turn, which the task scores as a missed procedure turn. Every other pilot flies "
             "the procedure turns.",
         )
+        parser.add_argument(
+            "--skip-gates",
+            metavar="PILOTS",
+            help="Poker run: gates the given pilots leave out (no card), as '<place>:<gate>[,<gate>]' with the place among the pilots "
+            "made (1 = the first), several pilots separated by ';', e.g. '2:WP 3'. The flight passes outside each such gate's "
+            "circle. Combine with --recipe clean so that nothing else is left out.",
+        )
+        parser.add_argument(
+            "--reverse-gates",
+            metavar="PILOTS",
+            help="Poker run: the pilots (places among the pilots made, separated by ',') who fly the gates from the last to the first.",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -130,6 +143,8 @@ class Command(BaseCommand):
                 wide_metres=options["wide_metres"],
                 paths=tutorial_flights.parse_paths(options["paths"]),
                 skip_procedure_turns=tutorial_flights.parse_places(options["skip_procedure_turns"]),
+                skip_gates=tutorial_flights.parse_skip_gates(options["skip_gates"]),
+                reverse_gates=tutorial_flights.parse_places(options["reverse_gates"], "--reverse-gates"),
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error

@@ -35,14 +35,22 @@ time, a landing outside the area), poker run (gates left out, whose cards are no
 all of them, `typical` a mild error or two, a "missed gate" a clear one, a "wide turn" the pilot's worst of the family. The
 landing task has no errors to choose, so its flights are all perfect. When the errors chosen cannot be flown on a route
 (the generator says so), the pilot gets the mild ones, then none, and the flight says so in its list of errors.
+
+A poker run's pilots can also be told which gates to leave out (`skip_gates`, by their place among the pilots made: the flight
+passes outside the gate's circle) and to fly the gates from the last to the first (`reverse_gates`: the perfect flight's path flown
+backwards), since a poker run deals its cards in any order. Its cards are dealt from the seed (`seeded_cards`), and each card's
+log entry is given the time of its crossing (`time_cards_at_crossings`; the site stamps it with the time it was scored).
 """
 
+import dataclasses
 import datetime
 import random
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Sequence
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
@@ -136,19 +144,32 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, float]]]:
     return paths
 
 
-def parse_places(text: Optional[str]) -> frozenset[int]:
-    """The pilots of --skip-procedure-turns: places among the pilots made (1 = the first), separated by ','. Raises FlightsError
-    for what it cannot read."""
+def parse_places(text: Optional[str], option: str = "--skip-procedure-turns") -> frozenset[int]:
+    """The pilots of --skip-procedure-turns (or of [option]): places among the pilots made (1 = the first), separated by ','. Raises
+    FlightsError for what it cannot read."""
     places = set()
     for item in (text or "").split(","):
         if not item.strip():
             continue
         if not item.strip().isdigit() or int(item) < 1:
-            raise FlightsError(
-                f"--skip-procedure-turns: {item.strip()!r} is not a pilot's place (1 is the first pilot)."
-            )
+            raise FlightsError(f"{option}: {item.strip()!r} is not a pilot's place (1 is the first pilot).")
         places.add(int(item))
     return frozenset(places)
+
+
+def parse_skip_gates(text: Optional[str]) -> dict[int, list[str]]:
+    """The gates of --skip-gates: pilots separated by ';', each "<place>:<gate>[,<gate>...]" (the place among the pilots made, 1 = the
+    first). Raises FlightsError for what it cannot read."""
+    skips: dict[int, list[str]] = {}
+    for item in (text or "").split(";"):
+        if not item.strip():
+            continue
+        place, separator, gates = item.partition(":")
+        names = [gate.strip() for gate in gates.split(",") if gate.strip()]
+        if not separator or not place.strip().isdigit() or int(place) < 1 or not names:
+            raise FlightsError(f"--skip-gates: {item.strip()!r} is not <place>:<gate>[,<gate>] (for example '2:WP 3').")
+        skips.setdefault(int(place), []).extend(names)
+    return skips
 
 
 def recipe_role(recipe: str, index: int) -> str:
@@ -414,13 +435,56 @@ def describe_error(error: dict) -> str:
     return key
 
 
-def _fly_family(contestant, plan: Plan, seed: int, family: str, clean_seen: int):
+def _reversed_flight(flight):
+    """[flight] flown the other way round: the same path from its end to its start, at the same times (the positions are evenly
+    spaced in time), so a poker run's gates are passed from the last to the first."""
+    positions = list(flight.positions)
+    flight.positions = [
+        dataclasses.replace(position, time=original.time, course=(position.course + 180.0) % 360.0)
+        for position, original in zip(reversed(positions), positions)
+    ]
+    return flight
+
+
+def _fly_family(
+    contestant,
+    plan: Plan,
+    seed: int,
+    family: str,
+    clean_seen: int,
+    skip_gates: Sequence[str] = (),
+    reverse: bool = False,
+):
     """The flight of a pilot of a family other than the gate-timed one: the errors of family_errors, and when the generator
-    refuses them for this route, the mild ones (timing), and then none. The plan says what was flown."""
+    refuses them for this route, the mild ones (timing), and then none. The plan says what was flown. [skip_gates] (poker run):
+    gates this pilot leaves out as well, asked for by name, which are never dropped; [reverse] (poker run): the gates are flown from
+    the last to the first."""
     task = contestant.navigation_task
     number = contestant.contestant_number
     rng = random.Random(seed * 1000 + number)
     errors = family_errors(task, family, plan.role, rng, clean_seen, contestant)
+    if skip_gates or reverse:
+        if family != POKER_FAMILY:
+            raise SyntheticFlightError("--skip-gates and --reverse-gates are for a poker run only.")
+        every = gate_names(task, family)["gates"]
+        unknown = [gate for gate in skip_gates if gate not in every]
+        if unknown:
+            raise SyntheticFlightError(
+                f"--skip-gates: the route has no gate {unknown[0]!r} (it has {', '.join(every)})."
+            )
+        asked = [{"key": "skipped_gate", "gate": gate} for gate in dict.fromkeys(skip_gates)]
+        if asked:
+            # What was asked for is flown or the command fails: no fallback to a flight without it
+            errors = asked
+            chosen = _translate_errors(task, errors)
+            options: dict = {"seed": seed + number, **chosen.options}
+            flight = synthetic_flight_for(contestant, **options)
+            plan.deviations = []
+            plan.extra = [describe_error(error) for error in errors]
+            if reverse:
+                flight = _reversed_flight(flight)
+                plan.extra.append("gates flown from the last to the first")
+            return flight
     attempts = [errors]
     mild = [error for error in errors if error["key"] == "time_offset"]
     if mild != errors:
@@ -445,6 +509,9 @@ def _fly_family(contestant, plan: Plan, seed: int, family: str, clean_seen: int)
         plan.extra = [describe_error(error) for error in attempt if error["key"] not in DEVIATION_KEYS]
         if attempt != errors:
             plan.extra.append(f"(the errors planned could not be flown on this route: {last_error})")
+        if reverse:
+            flight = _reversed_flight(flight)
+            plan.extra.append("gates flown from the last to the first")
         return flight
     raise SyntheticFlightError(str(last_error))
 
@@ -455,6 +522,8 @@ def make_flight(
     wide_metres: float = DEFAULT_WIDE_METRES,
     paths: Optional[list[list[tuple[str, float]]]] = None,
     skip_procedure_turns: frozenset[int] = frozenset(),
+    skip_gates: Optional[dict[int, list[str]]] = None,
+    reverse_gates: frozenset[int] = frozenset(),
 ):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
     gates the route has (not the demonstration route's), by the family of the task type (see the module text).
@@ -472,10 +541,20 @@ def make_flight(
         # The first clean flight is the perfect one; the later clean ones are a second or two off
         clean_seen = 0 if plan.role == ROLE_CLEAN and number == first_clean else 1
         family = error_family(contestant.navigation_task)
-        if family != GATE_TIMED:
-            return _fly_family(contestant, plan, seed, family, clean_seen)
-        names = _gate_names(contestant)
         place = sorted(recipe_roles).index(number) + 1 if number in recipe_roles else 1
+        if family != GATE_TIMED:
+            return _fly_family(
+                contestant,
+                plan,
+                seed,
+                family,
+                clean_seen,
+                skip_gates=(skip_gates or {}).get(place, ()),
+                reverse=place in reverse_gates,
+            )
+        if (skip_gates or reverse_gates) and family == GATE_TIMED:
+            raise SyntheticFlightError("--skip-gates and --reverse-gates are for a poker run only.")
+        names = _gate_names(contestant)
         turns: list[Deviation] = (
             []
             if place in skip_procedure_turns
@@ -528,6 +607,73 @@ def make_flight(
         raise SyntheticFlightError(str(error)) if not isinstance(error, SyntheticFlightError) else error
 
     return fly
+
+
+@contextmanager
+def seeded_cards(seed: int):
+    """A poker run's cards dealt from the seed, so that the same command deals the same hands every time (a video can then say
+    which hand wins). The site deals at random from a set, whose order changes from one process to the next
+    (PlayingCard.get_random_unique_card); here the cards left are sorted and one is chosen with a generator of the seed."""
+    from display.models import PlayingCard
+    from display.poker.poker_cards import PLAYING_CARDS
+
+    rng = random.Random(seed)
+
+    def deal(cls, contestant) -> str:
+        existing = set(contestant.playingcard_set.values_list("card", flat=True))
+        left = sorted(card for card, _ in PLAYING_CARDS if card not in existing)
+        if not left:
+            raise ValueError("There are no cards left to deal.")
+        return rng.choice(left)
+
+    with patch.object(PlayingCard, "get_random_unique_card", classmethod(deal)):
+        yield
+
+
+def time_cards_at_crossings(task: NavigationTask) -> int:
+    """A poker run's card entries (the score log's "Received card ..." and the map's annotation of each) given the time of the
+    position the card was dealt at, for every contestant of [task]. The site stamps a card with the clock of the machine that
+    scored it (PlayingCard.add_contestant_card), which in a live flight is the moment of the crossing, but in a flight scored
+    afterwards (an uploaded GPX track, a recalculation, these generated flights) is when it was scored: the replay would then
+    show no card dealt during the flight and a score of 0 to the end. The position is the one the annotation is placed at (the
+    calculator's position when it found the crossing). Returns how many entries were changed."""
+    from display.models import ScoreLogEntry, TrackAnnotation
+    from display.models.contestant_utility_models import ContestantReceivedPosition
+
+    changed = 0
+    if error_family(task) != POKER_FAMILY:
+        return changed
+    for entry in ScoreLogEntry.objects.filter(contestant__navigation_task=task, message__startswith="Received card"):
+        annotation = TrackAnnotation.objects.filter(score_log_entry=entry).first()
+        if annotation is None:
+            continue
+        position = (
+            ContestantReceivedPosition.objects.filter(
+                contestant_id=entry.contestant_id, latitude=annotation.latitude, longitude=annotation.longitude
+            )
+            .order_by("time")
+            .first()
+        )
+        if position is None:
+            # An interpolated position is not stored: the stored one nearest to it
+            nearby = ContestantReceivedPosition.objects.filter(
+                contestant_id=entry.contestant_id,
+                latitude__range=(annotation.latitude - 0.01, annotation.latitude + 0.01),
+                longitude__range=(annotation.longitude - 0.02, annotation.longitude + 0.02),
+            )
+            position = min(
+                nearby,
+                key=lambda p: (
+                    (p.latitude - annotation.latitude) ** 2 + ((p.longitude - annotation.longitude) * 0.5) ** 2
+                ),
+                default=None,
+            )
+        if position is None:
+            continue
+        ScoreLogEntry.objects.filter(pk=entry.pk).update(time=position.time)
+        TrackAnnotation.objects.filter(pk=annotation.pk).update(time=position.time)
+        changed += 1
+    return changed
 
 
 def _check_flight_is_over(contestant, now: Optional[datetime.datetime] = None) -> None:
@@ -584,6 +730,7 @@ def fly_existing_contestant(
             result.flights, result.scoring_seconds = fly_and_score(
                 [(contestant, plan, contestant.team)], seed, fly_checked
             )
+            time_cards_at_crossings(task)
         except SyntheticFlightError as error:
             raise FlightsError(f"No flight could be made for contestant {contestant_id}: {error}") from error
     result.busy = busy_window(result.flights)
@@ -606,6 +753,8 @@ def add_flights(
     wide_metres: float = DEFAULT_WIDE_METRES,
     paths: Optional[list[list[tuple[str, float]]]] = None,
     skip_procedure_turns: frozenset[int] = frozenset(),
+    skip_gates: Optional[dict[int, list[str]]] = None,
+    reverse_gates: frozenset[int] = frozenset(),
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
@@ -621,10 +770,14 @@ def add_flights(
         raise FlightsError(f"The number of flights must be between 1 and {MAXIMUM_FLIGHTS}.")
     if recipe not in RECIPES:
         raise FlightsError(f"The recipe must be one of {', '.join(RECIPES)}.")
-    if contestant_id is not None and skip_procedure_turns:
+    if contestant_id is not None and (skip_procedure_turns or skip_gates or reverse_gates):
         raise FlightsError(
-            "--skip-procedure-turns chooses among the pilots made: it cannot be combined with --contestant."
+            "--skip-procedure-turns, --skip-gates and --reverse-gates choose among the pilots made: they cannot be combined with "
+            "--contestant."
         )
+    beyond = [place for place in [*(skip_gates or {}), *reverse_gates] if place > flights]
+    if beyond:
+        raise FlightsError(f"--skip-gates/--reverse-gates: pilot {beyond[0]} is not made (--flights is {flights}).")
     if (recipe == RECIPE_PATHS) != bool(paths):
         raise FlightsError("--recipe paths needs --paths, and --paths belongs to --recipe paths.")
     task = find_task(owner, task_name, contest_name)
@@ -671,9 +824,11 @@ def add_flights(
                     first_number=first_number,
                 )
             roles = {contestant.contestant_number: plan.role for contestant, plan, _ in contestants}
-            result.flights, result.scoring_seconds = fly_and_score(
-                contestants, seed, make_flight(roles, wide_gate, wide_metres, paths, skip_procedure_turns)
-            )
+            with seeded_cards(seed):
+                result.flights, result.scoring_seconds = fly_and_score(
+                    contestants, seed, make_flight(roles, wide_gate, wide_metres, paths, skip_procedure_turns, skip_gates, reverse_gates)
+                )
+            time_cards_at_crossings(task)
         except SyntheticFlightError as error:
             remove_flights(owner, task)
             raise FlightsError(f"No flight could be made for the task {task.name!r}: {error}") from error

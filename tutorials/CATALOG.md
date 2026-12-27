@@ -21,7 +21,7 @@ Status: **done** (final render exists), **next** (being made), **planned**. Leng
 | R3 | `zones` | Penalty and prohibited zones | organisers | drawing prohibited, penalty and information zones; what each costs; ideas that make a task more interesting (a penalty shortcut, a zone that forces a choice, a no-fly area on the direct line), each flown and scored | done |
 | R4 | `route-precision` | A precision route | organisers | start and finish, turning points, secret gates, procedure turns, a flown task | draft (awaiting review) (2026-12-27; Display secrets turned on after the contest through the API, as the Update window lacks it, see site-recipes) |
 | R5 | `route-anr` | An ANR corridor route | organisers | the corridor, its width, the gates, a flown task | draft (awaiting review) (2026-12-27; no website fault found) |
-| R6 | `route-poker-run` | A poker run | organisers | the gates, and that a card is dealt for CROSSING a gate (not for entering an area: gate polygons are no longer used); gate widths, order, a missed gate; the cards and hands; a flown task | planned |
+| R6 | `route-poker-run` | A poker run | organisers | the gates, and that a card is dealt for CROSSING a gate (not for entering an area: gate polygons are no longer used); gate widths, order, a missed gate; the cards and hands; a flown task | draft (awaiting review) (2026-12-27; card log times set to the crossings by the tool, as the site stamps them with the scoring time; five website findings, see site-recipes) |
 
 ## CIMA task types
 
