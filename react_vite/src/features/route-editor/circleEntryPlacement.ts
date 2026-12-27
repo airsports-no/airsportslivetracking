@@ -1,10 +1,12 @@
 import type { RoutePoint } from '../../types';
 
-// 2.A7 Circle: where the entry marker X may go. The X gate is crossed on the straight run in over SP and CM, and that
+// 2.A7 Circle: where the entry marker X should go. The X gate is crossed on the straight run in over SP and CM, and that
 // crossing is judged as the straight entry (display/calculators/circle_calculator.py _is_valid_straight_entry): the line
-// from the SP crossing to the X crossing must pass within 75 m of CM and run within 20 degrees of the SP-CM bearing.
-// X before CM (between SP and CM) or beside the SP-CM line fails that for every pilot, who is then disqualified with
-// "circle entry not flown over SP and CM". The editor warns of it; it does not refuse the route.
+// from where the pilot crossed SP to where it crossed X must pass within 75 m of CM and run within 20 degrees of the
+// SP-CM bearing. The scorer uses the crossings, anywhere along the gates, not the markers: an X marker before CM
+// (between SP and CM) or beside the SP-CM line makes such a straight entry hard or impossible to fly, and a pilot who
+// does not fly it is disqualified ("circle entry not flown over SP and CM"). The editor warns of it; it does not refuse
+// the route.
 
 /** ENTRY_CENTRE_DISTANCE_M in circle_calculator.py. */
 export const CIRCLE_ENTRY_CENTRE_DISTANCE_M = 75;
@@ -53,16 +55,20 @@ export function circleEntryPlacement(points: readonly RoutePoint[]): CircleEntry
 }
 
 export const CIRCLE_ENTRY_PLACEMENT_HELP =
-  'Put X on the line from SP through CM, a little past CM (inside the smallest radius flown): the pilot crosses X on '
-  + 'the straight run over SP and CM, and the line from SP to X must pass within 75 m of CM.';
+  'Put X on the line from SP through CM, a little past CM (inside the smallest radius flown): pilots cross X on the '
+  + 'straight run over SP and CM, and the line from their SP crossing to their X crossing must pass within 75 m of CM.';
 
-/** The warning for an X that disqualifies every pilot, or none. */
+/**
+ * The warning for an X marker that makes the straight entry hard to fly, or none. `points` are every point of the route:
+ * a circle marker loaded without its point type is among the route points, not the standalone ones.
+ */
 export function circleEntryWarnings(points: readonly RoutePoint[]): string[] {
   const placement = circleEntryPlacement(points);
   if (!placement || placement.valid) return [];
   return [
     `The circle entry X is not beyond CM on the line from SP through CM (CM is ${Math.round(placement.centreDistanceM)} m `
-    + 'from the line SP to X): every pilot would be disqualified with "circle entry not flown over SP and CM". '
+    + 'from the line SP to X): pilots may not be able to fly a straight entry through CM, and a pilot who does not is '
+    + 'disqualified ("circle entry not flown over SP and CM"). '
     + CIRCLE_ENTRY_PLACEMENT_HELP,
   ];
 }

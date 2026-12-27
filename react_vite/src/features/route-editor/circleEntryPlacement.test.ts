@@ -34,17 +34,22 @@ describe('circleEntryPlacement', () => {
     expect(circleEntryPlacement(markers(60.8, 11.2190))?.valid).toBe(true); // about 55 m before CM
   });
 
-  it('warns of X 400 m before CM, between SP and CM: every pilot would be disqualified', () => {
+  it('warns of X 400 m before CM, between SP and CM: pilots may not be able to fly the straight entry', () => {
     const placement = circleEntryPlacement(markers(60.8, 11.21263));
     expect(placement?.valid).toBe(false);
     expect(placement?.centreDistanceM).toBeGreaterThan(350);
     const [warning] = circleEntryWarnings(markers(60.8, 11.21263));
-    expect(warning).toMatch(/every pilot would be disqualified/);
+    expect(warning).toMatch(/may not be able to fly a straight entry through CM/);
     expect(warning).toMatch(/circle entry not flown over SP and CM/);
   });
 
   it('warns of X past CM but well beside the SP-CM line', () => {
     expect(circleEntryPlacement(markers(60.8036, 11.22737))?.valid).toBe(false); // 400 m north of the line
+  });
+
+  it('finds markers loaded with their feature type only, as route points (no circle point type)', () => {
+    const loaded = markers(60.8, 11.21263).map((p) => ({ ...p, type: 'tp' as const }));
+    expect(circleEntryWarnings(loaded)).toHaveLength(1);
   });
 
   it('says nothing until SP, CM and X are all placed', () => {

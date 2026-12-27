@@ -1174,8 +1174,12 @@ export default function RouteEditor() {
     () => timedHiddenGateWarnings(routePoints, timedHiddenGateNote),
     [routePoints, timedHiddenGateNote],
   );
-  // 2.A7: an entry marker X where it disqualifies every pilot (circleEntryPlacement.ts)
-  const circleEntryWarningList = useMemo(() => circleEntryWarnings(standalonePoints), [standalonePoints]);
+  // 2.A7: an entry marker X where pilots may not be able to fly the straight entry (circleEntryPlacement.ts). A circle
+  // marker loaded without its point type is among the route points.
+  const circleEntryWarningList = useMemo(
+    () => circleEntryWarnings([...routePoints, ...standalonePoints]),
+    [routePoints, standalonePoints],
+  );
   const validationWarnings = useMemo(
     () => [...unknownLegWarnings, ...hiddenGateWarnings, ...circleEntryWarningList],
     [unknownLegWarnings, hiddenGateWarnings, circleEntryWarningList],

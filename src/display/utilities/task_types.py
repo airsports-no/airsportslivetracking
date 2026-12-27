@@ -951,8 +951,8 @@ _DEFINITIONS = (
                 tool=rr.TOOL_CIRCLE_ENTRY,
                 help=(
                     "Use the Circle entry tool and click the map to place exactly one entry marker (X). Put it on the "
-                    "line from SP through CM, a little past CM (inside the smallest radius flown): the line from SP to "
-                    "X must pass within 75 m of CM, or every pilot is disqualified."
+                    "line from SP through CM, a little past CM (inside the smallest radius flown): the line from the "
+                    "pilot's SP crossing to its X crossing must pass within 75 m of CM, or the pilot is disqualified."
                 ),
             ),
             rr.exactly(
