@@ -175,14 +175,13 @@ class EditableRoute(models.Model):
                 )
         return initial_length
 
-    def create_thumbnail(self) -> BytesIO:
+    def create_thumbnail(self) -> Optional[BytesIO]:
         """
-        Finds the smallest Zoom tile and returns this
+        The route's thumbnail image, or None when the route has nothing located to frame.
         """
         from display.flight_order_and_maps.map_plotter import plot_editable_route
 
-        image_stream: BytesIO = plot_editable_route(self)
-        return image_stream
+        return plot_editable_route(self)
 
     def __str__(self):
         return self.name
@@ -653,6 +652,9 @@ class EditableRoute(models.Model):
                     ContentFile(thumbnail_data.getvalue()),
                     save=True,
                 )
+            elif self.thumbnail:
+                # Nothing located to frame any more (every feature removed): the old picture no longer shows the route.
+                self.thumbnail.delete(save=True)
         except Exception:
             logger.exception(f"Failed updating thumbnail for EditableRoute {self.pk}")
 

@@ -33,6 +33,9 @@ class _StubBase:
     def __init__(self, mosaic):
         self._mosaic = mosaic
 
+    def find_images(self, target_domain, target_z):
+        yield (0, 0, target_z)
+
     def image_for_domain(self, target_domain, target_z):
         return self._mosaic, [0, 1, 0, 1], "lower"
 
