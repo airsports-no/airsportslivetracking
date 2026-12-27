@@ -36,7 +36,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | C5 | `task2.a5` | Task 2.A5 Navigation with unknown legs | done |
 | C6 | `task2.a6` | Task 2.A6 Turnpoint hunt | draft (awaiting review) (2026-12-27; three pilots: 1000, 880 with CP2 25 s late, 640 with TP 3 skipped and the 250 sequence bonus lost; no flight order chapter, because the 2.A6 flight order fails; new `--targets`, `<point>:skip` and `tutorial_skip_thumbnail`; website findings, see site-recipes) |
 | C7 | `task2.a7` | Task 2.A7 Circle | draft (awaiting review) (2026-12-27; three circles: 249, 159 with the radius 450 to 550 m, 0 with CM outside, made with the new `--paths "radius:450-550;beside:1200"`; no flight order chapter, because the 2.A7 flight order fails like 2.A6; results read from the penalties window, as the live map ranking ignores the circle score; website findings, see site-recipes) |
-| C8 | `task2.a8` | Task 2.A8 Precision navigation Air Nav Race | planned |
+| C8 | `task2.a8` | Task 2.A8 Precision navigation Air Nav Race | draft (awaiting review) (2026-12-27; three pilots: 1000, 843 with 110 s outside the corridor, 964 with the finish 25 s late; fixed scale of 2000 points; two website findings, see site-recipes) |
 | C9 | `task2.b2` | Task 2.B2 Limited fuel turnpoint hunt | planned |
 | C10 | `task2.b3` | Task 2.B3 Duration | planned |
 
