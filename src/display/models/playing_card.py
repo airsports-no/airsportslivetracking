@@ -166,10 +166,22 @@ class PlayingCard(models.Model):
             ws.transmit_playing_cards(contestant)
 
     @classmethod
-    def add_contestant_card(cls, contestant: "Contestant", card: str, waypoint: str, waypoint_index: int, pos: ContestantReceivedPosition|None=None):
+    def add_contestant_card(
+        cls,
+        contestant: "Contestant",
+        card: str,
+        waypoint: str,
+        waypoint_index: int,
+        pos: ContestantReceivedPosition | None = None,
+        time: datetime.datetime | None = None,
+    ):
         """
         Adds a specific card to the contestant, updates the score, and pushes this to the front end. Requires the
         waypoint index to identify at which waypoint the card was dealt.
+
+        `time` is when the card was dealt: the calculator passes the time the gate was crossed, so that a flight scored
+        afterwards (uploaded track, recalculation) has the same dated entries as one scored live, and the map replay
+        deals the cards as the aircraft passes the gates. Without it (a card dealt by hand) the card is dated now.
 
         Idempotent per (contestant, waypoint): a poker gate awards at most one card, ever. This
         is what makes a live-calculator restart mid-flight safe - idempotent-restart replays the
@@ -189,6 +201,8 @@ class PlayingCard(models.Model):
         from display.models import ContestantTrack, ScoreLogEntry, ANOMALY, TrackAnnotation
         from django.db import transaction
 
+        if time is None:
+            time = datetime.datetime.now(datetime.timezone.utc)
         previous_hand_score, _ = cls.get_relative_score(contestant)
 
         with transaction.atomic():
@@ -210,7 +224,7 @@ class PlayingCard(models.Model):
             message = "Received card {}, current hand is {}".format(poker_card.get_card_display(), hand_description)
             entry = ScoreLogEntry.create_and_push(
                 contestant=contestant,
-                time=datetime.datetime.now(datetime.timezone.utc),
+                time=time,
                 gate=waypoint,
                 message=message,
                 points=-previous_hand_score + new_hand_score,
@@ -231,7 +245,7 @@ class PlayingCard(models.Model):
                 longitude=longitude,
                 message=entry.string,
                 type=ANOMALY,
-                time=datetime.datetime.now(datetime.timezone.utc),
+                time=time,
                 score_log_entry=entry,
             )
             contestant.contestanttrack.update_score(

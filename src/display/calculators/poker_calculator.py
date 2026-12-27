@@ -191,5 +191,7 @@ class PokerCalculator(Calculator):
             PlayingCard.get_random_unique_card(self.contestant),
             event.gate.name,
             waypoint_index,
-            pos=event.position
+            pos=event.position,
+            # The crossing time, never "now": the same in live scoring and in recalculation
+            time=event.passing_time,
         )

@@ -244,3 +244,44 @@ class TestPokerCalculator(TransactionTestCase):
         self.calculator.on_poker_gate_passed(events[0])
         self.calculator.on_poker_gate_passed(events[0])
         self.assertEqual(PlayingCard.objects.filter(contestant=self.contestant).count(), 1)
+
+    def test_the_card_is_dated_at_the_crossing_live_and_in_recalculation(self, *args):
+        """
+        The card's score log entry and map annotation carry the time the gate was crossed, not the time the calculator
+        ran: a flight scored afterwards (uploaded track, recalculation) must be dated like the same flight scored live,
+        or the map's replay deals nothing during the flight.
+        """
+        from display.models import ScoreLogEntry, TrackAnnotation
+
+        expected = self.contestant.takeoff_time + datetime.timedelta(seconds=3)
+        dated = {}
+        for live_processing in (True, False):
+            PlayingCard.objects.filter(contestant=self.contestant).delete()
+            ScoreLogEntry.objects.filter(contestant=self.contestant).delete()
+            TrackAnnotation.objects.filter(contestant=self.contestant).delete()
+            self.calculator = PokerCalculator(
+                contestant=self.contestant,
+                scorecard=self.scorecard,
+                route=self.route,
+                score_processing_queue=Queue(),
+                live_processing=live_processing,
+                projector=self.projector,
+            )
+            self._narrow_gate()
+            events = self._fly([self._position(-300, 3, 0), self._position(-100, 3, 2), self._position(100, 3, 4)])
+            self.assertEqual(len(events), 1)
+            self.calculator.on_poker_gate_passed(events[0])
+            entry = ScoreLogEntry.objects.get(contestant=self.contestant, gate="WP1")
+            annotation = TrackAnnotation.objects.get(contestant=self.contestant, score_log_entry=entry)
+            self.assertAlmostEqual((entry.time - expected).total_seconds(), 0, delta=0.1)
+            self.assertEqual(annotation.time, entry.time)
+            dated[live_processing] = entry.time
+        self.assertEqual(dated[True], dated[False])
+
+    def test_a_card_dealt_by_hand_without_a_time_is_dated_now(self, *args):
+        from display.models import ScoreLogEntry
+
+        before = datetime.datetime.now(datetime.timezone.utc)
+        PlayingCard.add_contestant_card(self.contestant, "as", "WP1", 0)
+        entry = ScoreLogEntry.objects.get(contestant=self.contestant, gate="WP1")
+        self.assertGreaterEqual(entry.time, before)
