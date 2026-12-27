@@ -310,7 +310,7 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import summarise_gpx_points, validate_gpx_file
+from playback_tools.playback import has_uploaded_track, summarise_gpx_points, validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
 
@@ -4792,8 +4792,9 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
     @action(detail=True, methods=["post"])
     def recalculate_track(self, request, pk=None, **kwargs):
         """
-        Resets the track and score, then re-requests the contestant's track from Traccar and
-        recalculates from it - discarding any manually uploaded GPX track in the process.
+        Scores the flight again (playback_tools.playback.recalculate_live_contestant, on Celery): from the track loaded
+        again from Traccar, or from the stored positions when the track was uploaded or the tracker has none for the
+        flight. Nothing is deleted here: the stored positions are replaced only once the new ones have been fetched.
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         if is_calculator_running(contestant.pk):
@@ -4801,9 +4802,17 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 {"detail": "Calculator is running, terminate it or wait until it is terminated."},
                 status=status.HTTP_409_CONFLICT,
             )
-        contestant.reset_track_and_score()
         recalculate_live_data_for_contestant.apply_async((contestant.pk,))
-        return Response({"detail": "Started loading track."})
+        if has_uploaded_track(contestant):
+            return Response(
+                {"detail": "The track of this flight was uploaded: it is recalculated from its stored positions."}
+            )
+        return Response(
+            {
+                "detail": "Started loading the track from the tracker. If the tracker has no positions for this flight, "
+                "it is recalculated from its stored positions."
+            }
+        )
 
     def _assert_contestant_in_url_scope(self, contestant) -> None:
         """

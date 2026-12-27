@@ -21,6 +21,8 @@ from display.models import (
     Contest,
     ContestSummary,
     Contestant,
+    ContestantReceivedPosition,
+    ContestantUploadedTrack,
     Crew,
     NavigationTask,
     Person,
@@ -260,16 +262,33 @@ class TestContestantRecalculateTrackRestAction(APITestCase):
         )
 
     @patch("display.viewsets.recalculate_live_data_for_contestant")
-    def test_resets_track_and_dispatches_recalculation(self, mock_recalculate, *args):
+    def test_dispatches_recalculation_without_deleting_anything(self, mock_recalculate, *args):
+        # The stored positions and the score are left to the task, which replaces them only once it has new positions
         self.contestant.contestanttrack.score = 42
         self.contestant.contestanttrack.save(update_fields=["score"])
+        ContestantReceivedPosition.objects.create(
+            contestant=self.contestant, time=datetime.datetime.now(datetime.timezone.utc), latitude=60, longitude=11
+        )
 
         response = self.client.post(self.url)
 
         self.assertEqual(response.status_code, 200, response.content)
         self.contestant.contestanttrack.refresh_from_db()
-        self.assertEqual(self.contestant.contestanttrack.score, self.navigation_task.scorecard.initial_score)
+        self.assertEqual(self.contestant.contestanttrack.score, 42)
+        self.assertEqual(self.contestant.contestantreceivedposition_set.count(), 1)
         mock_recalculate.apply_async.assert_called_once_with((self.contestant.pk,))
+        self.assertIn("from the tracker", response.json()["detail"])
+
+    @patch("display.viewsets.recalculate_live_data_for_contestant")
+    def test_an_uploaded_track_is_kept_and_said_to_be_recalculated_from_stored_positions(self, mock_recalculate, *args):
+        ContestantUploadedTrack.objects.create(contestant=self.contestant, track=[{"latitude": 60, "longitude": 11}])
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(ContestantUploadedTrack.objects.filter(contestant=self.contestant).exists())
+        mock_recalculate.apply_async.assert_called_once_with((self.contestant.pk,))
+        self.assertIn("uploaded", response.json()["detail"])
 
     @patch("display.viewsets.is_calculator_running", return_value=True)
     @patch("display.viewsets.recalculate_live_data_for_contestant")

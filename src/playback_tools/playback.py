@@ -122,38 +122,66 @@ def recalculation_queue(contestant_pk: int) -> tuple[str, RedisQueue]:
 
 
 def recalculate_live_contestant(contestant: "Contestant"):
-    try:
-        contestant.contestantuploadedtrack.delete()
-        logger.debug("Deleted existing uploaded track")
-    except:
-        pass
-    contestant.contestantreceivedposition_set.all().delete()
+    """
+    "Recalculate live track": scores the flight again from its tracker's positions, loaded again from Traccar (or
+    Flymaster). Nothing stored is deleted before the replacement positions are in hand:
+
+    - a flight whose track was uploaded (a GPX file) is recalculated from its stored positions; the tracker has none of
+      them, so loading from it would leave the flight without a track;
+    - when the tracker returns no positions for the flight's window the stored positions are used as well;
+    - otherwise the stored positions are replaced by the tracker's when the calculator starts (ContestantProcessor with
+      recalculate=True resets the track), after the track has been fetched and queued.
+    """
+    if has_uploaded_track(contestant):
+        if contestant.contestantreceivedposition_set.filter(interpolated=False).exists():
+            logger.info(f"{contestant}: The track was uploaded, recalculating from the stored positions")
+            recalculate_from_existing_positions_sync(contestant)
+        else:
+            # Lost earlier (this action used to delete them before loading from the tracker): the upload holds them
+            logger.info(f"{contestant}: Uploaded track, no stored positions: recalculating from the upload")
+            _recalculate_from_positions(contestant, contestant.contestantuploadedtrack.track)
+            Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
+        return
     now = datetime.datetime.now(datetime.timezone.utc)
     if contestant.finished_by_time > now:
         contestant.finished_by_time = max(contestant.takeoff_time + datetime.timedelta(seconds=1), now)
         contestant.save(update_fields=["finished_by_time"])
+    track = []
     if contestant.tracking_service == TrackingService.TRACCAR:
         track = contestant.get_traccar_track()
     elif contestant.tracking_service == TrackingService.FLY_MASTER:
         track = contestant.get_flymaster_track()
-    if len(track):
-        queue_name, q = recalculation_queue(contestant.pk)
-        try:
-            for i in track:
-                q.append(i)
-            q.append(None)
-            logger.debug(f"Loaded {len(track)} positions")
-            cancel_termination_request(contestant.pk)
-            contestant_processor = ContestantProcessor(
-                contestant, live_processing=False, queue_name_override=queue_name, recalculate=True
-            )
-            contestant_processor.run()
-        finally:
-            # Also when filling the queue or the run fails
-            q.clear()
-    else:
-        logger.warning("Empty track for contestant, ignoring")
+    if not len(track):
+        logger.warning(f"{contestant}: The tracker returned no positions, recalculating from the stored positions")
+        recalculate_from_existing_positions_sync(contestant)
+        return
+    _recalculate_from_positions(contestant, track)
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
+
+
+def _recalculate_from_positions(contestant: "Contestant", track: list[dict]):
+    """Scores the flight from these position reports, replacing its stored positions, track and score."""
+    queue_name, q = recalculation_queue(contestant.pk)
+    try:
+        for i in track:
+            q.append(i)
+        q.append(None)
+        logger.debug(f"Loaded {len(track)} positions")
+        cancel_termination_request(contestant.pk)
+        # Resets the track and score, deleting the stored positions: only now that the new ones are queued
+        contestant_processor = ContestantProcessor(
+            contestant, live_processing=False, queue_name_override=queue_name, recalculate=True
+        )
+        contestant_processor.run()
+    finally:
+        # Also when filling the queue or the run fails
+        q.clear()
+
+
+def has_uploaded_track(contestant: "Contestant") -> bool:
+    """Whether the flight's track was uploaded (a GPX file) rather than received from its tracker."""
+    # The reverse one-to-one raises RelatedObjectDoesNotExist, an AttributeError, when there is none
+    return hasattr(contestant, "contestantuploadedtrack")
 
 
 def recalculate_from_existing_positions_sync(contestant: "Contestant"):
