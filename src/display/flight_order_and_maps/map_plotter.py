@@ -120,6 +120,8 @@ import six
 import datetime
 import os
 import sys
+import re
+import textwrap
 from typing import Optional, Tuple, List
 
 from django.db import models
@@ -2211,6 +2213,37 @@ def map_heading(route_name: str, contestant: Contestant, name_contestant: bool =
     return " - ".join(track) + "\n" + " - ".join(conditions)
 
 
+# A generous average glyph width of the bold heading font (DejaVu Sans Bold) in ems, so the estimate of how many
+# characters fit on a line errs towards wrapping a little early rather than running off the page.
+HEADING_AVERAGE_CHARACTER_WIDTH_EM = 0.65
+HEADING_PART_SEPARATOR = re.compile(r" - (?=[A-Z][a-z]+: )")
+
+
+def wrap_heading_to_width(heading: str, width_inches: float, fontsize: float) -> str:
+    """
+    Wraps a map heading so that no line is wider than the printable width of the map. Each line is broken between its
+    " - " separated parts ("Track: ...", "Contestant: ...", "Speed: ...") where possible, and only within a part when
+    that part alone is too long. A " - " inside a part, such as the one in "Contestant: 1 - Pi Lot", does not separate
+    parts.
+    """
+    max_characters = max(10, int(width_inches * 72 * 0.92 / (fontsize * HEADING_AVERAGE_CHARACTER_WIDTH_EM)))
+    wrapped_lines = []
+    for line in heading.split("\n"):
+        current = ""
+        for part in HEADING_PART_SEPARATOR.split(line):
+            candidate = f"{current} - {part}" if current else part
+            if len(candidate) <= max_characters:
+                current = candidate
+                continue
+            if current:
+                wrapped_lines.append(current)
+            pieces = textwrap.wrap(part, max_characters) or [""]
+            wrapped_lines.extend(pieces[:-1])
+            current = pieces[-1]
+        wrapped_lines.append(current)
+    return "\n".join(wrapped_lines)
+
+
 def plot_route(
     task: NavigationTask,
     map_size: str,
@@ -2418,7 +2451,9 @@ def plot_route(
     plot_prohibited_zones(route, imagery.crs, ax)
     buffer = [patheffects.withStroke(linewidth=3, foreground="w")]
     if contestant is not None:
-        heading = map_heading(route.name, contestant, name_contestant_in_title)
+        heading = wrap_heading_to_width(
+            map_heading(route.name, contestant, name_contestant_in_title), fig.get_figwidth(), fontsize=11
+        )
         plt.title(
             heading,
             y=1,
@@ -2430,10 +2465,13 @@ def plot_route(
             path_effects=buffer,
         )
     else:
+        track_heading = wrap_heading_to_width(
+            "Track: {}".format(route.navigationtask.name), fig.get_figwidth(), fontsize=12
+        )
         plt.title(
-            "Track: {}".format(route.navigationtask.name),
+            track_heading,
             y=1,
-            pad=-20,
+            pad=-20 - 16 * track_heading.count("\n"),
             path_effects=buffer,
         )
 
