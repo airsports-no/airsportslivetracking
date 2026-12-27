@@ -32,6 +32,7 @@ from display.calculators.tests.test_synthetic_flight_tool import (
 )
 from display.models import (
     Aeroplane,
+    Contest,
     ContestSummary,
     ContestTeam,
     Contestant,
@@ -710,6 +711,52 @@ class ReplaceTest(Queued, TestCase):
             (perfect.pk, "perfect"),
             [(item["contestant_id"], item["kind"]) for item in test_flights.test_flights_status(task.navigation_task)],
         )
+
+    def test_the_answer_says_in_plain_words_what_was_made(self):
+        """The organiser reads a summary: the number of flights, the local time, and the errors in words."""
+        task = build_precision()
+        Contest.objects.filter(pk=task.navigation_task.contest_id).update(time_zone="Europe/Oslo")
+        task.navigation_task.contest.refresh_from_db()
+        created = self.make(
+            task,
+            perfect=True,
+            with_errors=True,
+            errors=[
+                {"key": "time_offset", "gate": "TP1", "seconds": 26},
+                {"key": "time_offset", "gate": "TP2", "seconds": -1},
+                {"key": "missed_gate", "gate": "TP2"},
+                {"key": "wide_of_gate", "gate": "SP", "metres": -300},
+            ],
+        )
+        self.assertEqual(
+            created["summary"],
+            "2 test flights were made, with the starting point at 10:11 on 1 August 2020 (Europe/Oslo) and an air "
+            "speed of 70 knots. They are scored in the background like uploaded flights.",
+        )
+        perfect, errors = created["flights"]
+        self.assertEqual(perfect["summary"], ["Flies the task without errors."])
+        self.assertEqual(
+            errors["summary"],
+            [
+                "Crosses TP1 26 seconds late.",
+                "Crosses TP2 1 second early.",
+                "Misses TP2.",
+                "Passes SP 300 m to the left of its middle.",
+            ],
+        )
+        for line in [created["summary"], *perfect["summary"], *errors["summary"]]:
+            self.assertNotIn("legacy_", line)
+            self.assertNotIn("+00:00", line)
+
+    def test_a_moved_start_is_explained_in_local_time(self):
+        task = build_precision()
+        Contest.objects.filter(pk=task.navigation_task.contest_id).update(time_zone="Europe/Oslo")
+        task.navigation_task.contest.refresh_from_db()
+        start = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2)
+        created = self.make(task, perfect=True, with_errors=False, start_time=start)
+        (note,) = created["notes"]
+        self.assertIn("(Europe/Oslo)", note)
+        self.assertNotIn("+00:00", note)
 
     def test_a_task_of_the_same_contest_reuses_the_test_pilot(self):
         task = build_precision()

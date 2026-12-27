@@ -12,7 +12,8 @@ counts against the contest's pilot limit and never takes a token (see capacity_e
 import datetime
 import logging
 import random
-from dataclasses import dataclass
+import zoneinfo
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from django.core.exceptions import ValidationError
@@ -453,6 +454,17 @@ class _Chosen:
     deviations: list
     options: dict
     include_points: list
+    # Each error in words for the organiser, in the order of the request
+    descriptions: list = field(default_factory=list)
+
+
+def _amount(value) -> str:
+    """A number as a person writes it: 26, not 26.0."""
+    return f"{abs(float(value)):g}"
+
+
+def _seconds_words(seconds) -> str:
+    return f"{_amount(seconds)} second{'' if abs(float(seconds)) == 1 else 's'}"
 
 
 def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
@@ -483,24 +495,33 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
             gate = _gate(error, "gate", names["timed"], "gate with a time")
             seconds = _number(error, "seconds", "Seconds", nonzero=True, limits=_limits(definition, "seconds"))
             chosen.deviations.append(TimeOffset(gate, seconds))
+            chosen.descriptions.append(
+                f"Crosses {gate} {_seconds_words(seconds)} {'late' if seconds > 0 else 'early'}."
+            )
         elif key == "missed_gate":
             gate = _gate(error, "gate", names["gates"], "gate")
             chosen.deviations.append(MissGate(gate))
+            chosen.descriptions.append(f"Misses {gate}.")
             if gate in names["points"]:
                 chosen.include_points.append(gate)
         elif key == "wide_of_gate":
             gate = _gate(error, "gate", names["gates"], "gate")
             metres = _number(error, "metres", "Metres", nonzero=True, limits=_limits(definition, "metres"))
             chosen.deviations.append(LateralOffset(gate, metres))
+            chosen.descriptions.append(
+                f"Passes {gate} {_amount(metres)} m to the {'right' if metres > 0 else 'left'} of its middle."
+            )
             if gate in names["points"]:
                 chosen.include_points.append(gate)
         elif key == "skipped_point":
             point = _gate(error, "point", names["points"], "point")
             chosen.deviations.append(SkipGate(point))
+            chosen.descriptions.append(f"Goes past the declared point {point} without visiting it.")
             chosen.include_points.append(point)
         elif key == "skipped_gate":
             gate = _gate(error, "gate", names["gates"], "gate")
             chosen.options.setdefault("skip_gates", []).append(gate)
+            chosen.descriptions.append(f"Does not fly through {gate}, so its card is not collected.")
         else:
             if key in seen_single:
                 raise ValidationError(f"{label} can only be chosen once.")
@@ -511,19 +532,41 @@ def _translate_errors(navigation_task, errors: list[dict]) -> _Chosen:
                 if rmin >= rmax:
                     raise ValidationError("Rmin must be less than Rmax for the radius to vary.")
                 chosen.options["radius_range_m"] = (rmin, rmax)
+                chosen.descriptions.append(
+                    f"Flies a circle whose radius varies between {_amount(rmin)} and {_amount(rmax)} m."
+                )
             elif key == "circle_beside_centre":
                 chosen.options["centre_shift_m"] = _number(
                     error, "metres", "The distance", positive=True, limits=_limits(definition, "metres")
+                )
+                chosen.descriptions.append(
+                    f"Flies the circle around a point {_amount(chosen.options['centre_shift_m'])} m beyond the centre."
                 )
             elif key == "short_flight":
                 chosen.options["airborne_minutes"] = _number(
                     error, "minutes", "The minutes", positive=True, limits=_limits(definition, "minutes")
                 )
+                minutes = chosen.options["airborne_minutes"]
+                chosen.descriptions.append(
+                    f"Stays in the air for only {_amount(minutes)} minute{'' if minutes == 1 else 's'}."
+                )
             elif key == "landing_outside_area":
                 chosen.options["landing_outside_area"] = True
+                chosen.descriptions.append("Lands outside the landing area.")
     if not chosen.deviations and not chosen.options:
         raise ValidationError("Choose at least one error for the flight with errors.")
     return chosen
+
+
+def _flight_summary(kind: str, chosen: Optional[_Chosen], flight) -> list[str]:
+    """What the flight does, in plain lines for the organiser (`choices` holds the technical details)."""
+    if kind == PERFECT:
+        lines = ["Flies the task without errors."]
+    else:
+        lines = list(chosen.descriptions) if chosen else []
+    if flight.declaration_created is not None:
+        lines.append("A declaration was made for the flight.")
+    return lines
 
 
 def _check_request(navigation_task, perfect, with_errors, errors) -> Optional[_Chosen]:
@@ -707,6 +750,17 @@ def remove_test_flights(navigation_task, kinds=KINDS) -> int:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def local_time_text(navigation_task, moment: datetime.datetime) -> str:
+    """A time as the organiser reads it: in the contest's time zone, with its date, e.g. "06:00 on 27 December 2026
+    (Europe/Oslo)". Seconds are shown only when there are any."""
+    time_zone = navigation_task.contest.time_zone
+    if isinstance(time_zone, str):
+        time_zone = zoneinfo.ZoneInfo(time_zone)
+    local = moment.astimezone(time_zone)
+    clock = local.strftime("%H:%M:%S" if local.second else "%H:%M")
+    return f"{clock} on {local.day} {local.strftime('%B %Y')} ({time_zone})"
+
+
 def default_start_time(navigation_task) -> tuple[datetime.datetime, Optional[str]]:
     """The time of the starting point a flight gets unless the organiser gives one, as create_test_flights would use it
     (the task's start time, moved to the past when it is too recent to be scored), and a sentence saying why it is not
@@ -715,7 +769,7 @@ def default_start_time(navigation_task) -> tuple[datetime.datetime, Optional[str
     note = None
     if moved:
         note = (
-            f"The task starts {navigation_task.start_time.isoformat()}, which is in the future or too recent for a flight "
+            f"The task starts at {local_time_text(navigation_task, navigation_task.start_time)}, which is in the future or too recent for a flight "
             "to be scored: the flights are scheduled for the time shown instead."
         )
     return start, note
@@ -821,6 +875,7 @@ def create_test_flights(
                         "contestant_number": contestant.contestant_number,
                         "name": str(contestant.team.crew.member1),
                         "choices": flight.lines(),
+                        "summary": _flight_summary(kind, chosen, flight),
                         "notes": list(flight.notes),
                         "declaration_created": flight.declaration_created,
                     }
@@ -849,10 +904,17 @@ def create_test_flights(
     notes = []
     if moved_back:
         notes.append(
-            f"The start time {requested_start.isoformat()} is in the future or too recent for a flight to be scored: "
-            f"the flights are scheduled for {starting_point_time.isoformat()} instead."
+            f"The start time {local_time_text(navigation_task, requested_start)} is in the future or too recent for a "
+            f"flight to be scored: the flights are scheduled for {local_time_text(navigation_task, starting_point_time)} "
+            "instead."
         )
+    count = len(flights)
     return {
+        "summary": (
+            f"{'One test flight was' if count == 1 else f'{count} test flights were'} made, with the starting point at "
+            f"{local_time_text(navigation_task, starting_point_time)} and an air speed of {_amount(speed)} knots. "
+            "They are scored in the background like uploaded flights."
+        ),
         "seed": seed,
         "start_time": starting_point_time,
         "start_time_requested": requested_start,
