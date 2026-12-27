@@ -2,7 +2,7 @@ import React from 'react';
 import { Crosshair } from 'lucide-react';
 import { ScoreLogEntry } from '../../types';
 import { shortScoreText } from '../../utils/scoreText';
-import { isQualityTask, logPointsText, provisionalHelp, RAW_POINTS_LEGEND, TaskScoring } from '../../../../utils/taskScore';
+import { isQualityTask, logPointsText, provisionalHelp, rawPointsLegend, taskScoreFromQ, TaskScoring } from '../../../../utils/taskScore';
 
 interface Props {
     entries: ScoreLogEntry[];
@@ -34,8 +34,8 @@ export default function NavLog({ entries, timeZone, pointsArePenalties, activeId
     // How the score came about, and what the points below are
     const explanation = quality ? (
         <div className="px-3 pt-2 pb-2 border-b hud-divider">
-            {arithmetic && <div className="hud-figure text-sm font-semibold" title="Raw quality score Q, scaled to the best flight in the task, less percentage penalties">{arithmetic}</div>}
-            <p className="hud-label normal-case mt-1">{RAW_POINTS_LEGEND}</p>
+            {arithmetic && <div className="hud-figure text-sm font-semibold" title={`Raw quality score Q, ${taskScoreFromQ(scoring)}, less percentage penalties`}>{arithmetic}</div>}
+            <p className="hud-label normal-case mt-1">{rawPointsLegend(scoring)}</p>
             {provisional && <p className="hud-label normal-case mt-1" style={{ color: 'var(--hud-warn)' }}>{provisionalHelp(scoring)}</p>}
         </div>
     ) : null;

@@ -135,6 +135,8 @@ export interface GateTimesResponse {
   /** How the task score is made (utils/taskScore.ts); absent from older servers. */
   scoring_model?: string;
   qmax_policy?: string;
+  /** The absolute policy's fixed scale; null where the task score is Q itself (the circle). */
+  qmax_absolute_reference?: number | null;
   task_value?: number;
   /** The score types whose entries are a measure (V, S) and not points of Q; see utils/taskScore.ts. */
   score_measures?: Record<string, { symbol: string; unit: string; is_change: boolean }>;

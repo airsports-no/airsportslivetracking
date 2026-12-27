@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
     didNotFly,
+    RAW_POINTS_LEGEND,
+    rawPointsLegend,
     formatScoreOutOf,
     formatTaskScore,
     isPenaltyEntry,
@@ -243,5 +245,23 @@ describe('replay scores', () => {
     it('takes percentage penalties off afterwards', () => {
         const contestants = [{ id: 1, started: true, start: 1000, theoretical: 1000, entries: [entry(5, 50, 'percentage_penalty')] }];
         expect(replayTaskScores(quality, contestants, at)).toEqual({ 1: 500 });
+    });
+});
+
+describe('rawPointsLegend', () => {
+    it('says the score is scaled to the best flight only where the scorecard says so', () => {
+        expect(rawPointsLegend({ scoring_model: 'quality', qmax_policy: 'best_in_task' })).toBe(RAW_POINTS_LEGEND);
+        expect(rawPointsLegend({ scoring_model: 'quality' })).toBe(RAW_POINTS_LEGEND);
+    });
+
+    it('says the circle (absolute without a scale) scores Q itself', () => {
+        const legend = rawPointsLegend({ scoring_model: 'quality', qmax_policy: 'absolute', qmax_absolute_reference: null });
+        expect(legend).not.toMatch(/best flight/);
+        expect(legend).toMatch(/The task score is Q itself/);
+    });
+
+    it('names a fixed scale and the pilot\'s own maximum', () => {
+        expect(rawPointsLegend({ qmax_policy: 'absolute', qmax_absolute_reference: 920 })).toMatch(/fixed 920 raw points/);
+        expect(rawPointsLegend({ qmax_policy: 'theoretical' })).toMatch(/the pilot's own maximum/);
     });
 });

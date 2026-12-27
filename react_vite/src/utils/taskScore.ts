@@ -99,6 +99,26 @@ export const RAW_POINTS_LEGEND =
     'The points in this log are raw quality points (Q). The task score is worked out from Q: it is scaled to the best ' +
     'flight in the task, and percentage penalties are taken off afterwards.';
 
+/** How Q becomes the task score under the scorecard's Qmax policy, as a phrase after "The task score is". */
+export function taskScoreFromQ(scoring?: TaskScoring | null): string {
+    if (scoring?.qmax_policy === 'absolute') {
+        const reference = scoring.qmax_absolute_reference;
+        return reference ? `scaled to a fixed ${trimmedNumber(reference)} raw points` : 'Q itself, whatever the other pilots fly';
+    }
+    if (scoring?.qmax_policy === 'theoretical') return "scaled to the pilot's own maximum";
+    return 'scaled to the best flight in the task';
+}
+
+/**
+ * What the points of a quality task's log are, following the scorecard: the best flight in the task (the CIMA rule),
+ * the pilot's own maximum, or a fixed scale (the circle's task score is Q itself).
+ */
+export const rawPointsLegend = (scoring?: TaskScoring | null): string =>
+    !scoring?.qmax_policy || scoring.qmax_policy === 'best_in_task'
+        ? RAW_POINTS_LEGEND
+        : `The points in this log are raw quality points (Q). The task score is ${taskScoreFromQ(scoring)}, and ` +
+          'percentage penalties are taken off afterwards.';
+
 export const DNF_LABEL = 'DNF';
 export const DNF_TITLE = 'Did Not Fly: scores zero';
 
