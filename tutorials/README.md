@@ -322,6 +322,12 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   Two more kinds of item (since 2026-12-27): `<gate>:<seconds>s` makes the pilot that many seconds late at the gate (negative: early),
   and `<gate>:cut` flies the curved leg that ends at the gate as a straight line from the waypoint where it begins, leaving out the
   curve and the hidden gates on it. `scripts/task2.a1.ts` flies `"WP 2:14s;WP 3:cut"`: one pilot 14 s late, one who cuts the curve.
+- **A declared time** (since 2026-12-27): `--declare-times "3:WP 3:40s"` makes the third pilot made declare, before flying, a time at WP 3
+  40 s after the calculated one (`<place>:<gate>:<seconds>s[,<gate>:<seconds>s]`, pilots separated by `;`), saved as the pilot's
+  declaration page saves it (minutes and seconds after the start point), and the pilot then flies to it. For 2.A4 (where the
+  declaration is optional and a declared time replaces the calculated one at that point only) and 2.A1/2.A2 (the other points get
+  their calculated times). `scripts/task2.a4.ts` flies `--recipe paths --paths "WP 3:40s;WP 3:0s" --declare-times "3:WP 3:40s"`: two
+  pilots with the same late turn point, one with a declaration and one without.
 - **Procedure turns.** Every pilot of a gate-timed task flies the procedure turns its route asks for (a turn of 90 degrees or more at a
   turning point, in a task whose scorecard uses procedure turns, such as FAI Precision 2020): on past the gate, the long way round, and
   back across it onto the next leg. Until 2026-12-27 they flew straight on and every pilot got the missed procedure turn's 200 points.

@@ -32,7 +32,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | C1 | `task2.a1` | Task 2.A1 Curve navigation with time estimation | draft (awaiting review) (2026-12-27; a pilot who cuts the curve made with the new `--paths "WP 3:cut"`; three website findings, see site-recipes) |
 | C2 | `task2.a2` | Task 2.A2 Precision navigation | draft (awaiting review) (2026-12-27; a pilot 20 s late at a hidden gate but on time at the turn points, and one who misses a hidden gate; two website findings, see site-recipes) |
 | C3 | `task2.a3` | Task 2.A3 Contract navigation with time controls | done (to update: free turn points on the live map) |
-| C4 | `task2.a4` | Task 2.A4 Navigation over a known circuit | planned |
+| C4 | `task2.a4` | Task 2.A4 Navigation over a known circuit | draft (awaiting review) (2026-12-27; two pilots fly the same late WP 3, one with a declared time made with the new `--declare-times`; hidden gates unticked from Timing Check so they score Vh 100 as the docs say; three website findings, see site-recipes) |
 | C5 | `task2.a5` | Task 2.A5 Navigation with unknown legs | done |
 | C6 | `task2.a6` | Task 2.A6 Turnpoint hunt | planned |
 | C7 | `task2.a7` | Task 2.A7 Circle | planned |

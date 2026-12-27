@@ -120,6 +120,14 @@ class Command(BaseCommand):
             metavar="PILOTS",
             help="Poker run: the pilots (places among the pilots made, separated by ',') who fly the gates from the last to the first.",
         )
+        parser.add_argument(
+            "--declare-times",
+            metavar="PILOTS",
+            help="Gate-timed tasks with declared times (2.A1, 2.A2, 2.A4): the given pilots declare, before they fly, a time at "
+            "single points as seconds after the calculated time, as '<place>:<gate>:<seconds>s[,<gate>:<seconds>s]' with the place "
+            "among the pilots made (1 = the first), several pilots separated by ';', e.g. '2:WP 3:40s'. The declaration is saved "
+            "as the pilot's declaration page saves it (in time after the start point), and the pilot flies to the declared time.",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -147,6 +155,7 @@ class Command(BaseCommand):
                 skip_procedure_turns=tutorial_flights.parse_places(options["skip_procedure_turns"]),
                 skip_gates=tutorial_flights.parse_skip_gates(options["skip_gates"]),
                 reverse_gates=tutorial_flights.parse_places(options["reverse_gates"], "--reverse-gates"),
+                declare_times=tutorial_flights.parse_declare_times(options["declare_times"]),
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error

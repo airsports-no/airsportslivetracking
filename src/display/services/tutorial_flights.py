@@ -40,6 +40,10 @@ A poker run's pilots can also be told which gates to leave out (`skip_gates`, by
 passes outside the gate's circle) and to fly the gates from the last to the first (`reverse_gates`: the perfect flight's path flown
 backwards), since a poker run deals its cards in any order. Its cards are dealt from the seed (`seeded_cards`), and each card's
 log entry is given the time of its crossing (`time_cards_at_crossings`; the site stamps it with the time it was scored).
+
+A pilot of a gate-timed task with declared times (2.A1, 2.A2, 2.A4) can be told to declare a time at single points before flying
+(`declare_times`, by place: seconds added to the calculated time, `declare_shifted_times`); the flight then flies to the declared
+time, so that a video can show what a declaration changes.
 """
 
 import dataclasses
@@ -63,7 +67,9 @@ from display.services.synthetic_flight import Deviation, LateralOffset, Procedur
 from display.services.synthetic_flight_choices import (
     DEFAULT_CIRCLE_RADIUS_M,
     SyntheticFlightError,
+    _declare,
     _default_airborne_minutes,
+    _fresh,
     synthetic_flight_for,
 )
 from display.services.test_flights import (
@@ -235,6 +241,67 @@ def parse_skip_gates(text: Optional[str]) -> dict[int, list[str]]:
             raise FlightsError(f"--skip-gates: {item.strip()!r} is not <place>:<gate>[,<gate>] (for example '2:WP 3').")
         skips.setdefault(int(place), []).extend(names)
     return skips
+
+
+def parse_declare_times(text: Optional[str]) -> dict[int, dict[str, float]]:
+    """The declarations of --declare-times: pilots separated by ';', each "<place>:<gate>:<seconds>s[,<gate>:<seconds>s]" (the place
+    among the pilots made, 1 = the first; the seconds added to the gate's calculated time, negative: earlier). Raises FlightsError
+    for what it cannot read."""
+    declared: dict[int, dict[str, float]] = {}
+    for pilot in (text or "").split(";"):
+        if not pilot.strip():
+            continue
+        place, separator, items = pilot.partition(":")
+        times: dict[str, float] = {}
+        for item in items.split(","):
+            gate, colon, raw = item.rpartition(":")
+            raw = raw.strip().lower()
+            try:
+                seconds = float(raw[:-1]) if raw.endswith("s") else None
+            except ValueError:
+                seconds = None
+            if not colon or not gate.strip() or seconds is None or seconds != seconds or abs(seconds) == float("inf"):
+                times = {}
+                break
+            times[gate.strip()] = seconds
+        if not separator or not place.strip().isdigit() or int(place) < 1 or not times:
+            raise FlightsError(
+                f"--declare-times: {pilot.strip()!r} is not <place>:<gate>:<seconds>s[,<gate>:<seconds>s] "
+                "(for example '2:WP 3:40s')."
+            )
+        declared.setdefault(int(place), {}).update(times)
+    return declared
+
+
+def declare_shifted_times(contestant, shifts: dict[str, float]):
+    """Saves for [contestant] the declaration of times its task asks for (2.A1, 2.A2: every point; 2.A4: single turn points), as the
+    pilot's declaration page would, in seconds after the start point: each gate of [shifts] at its calculated time plus that many
+    seconds, and for a task that needs a time at every point the other points at their calculated times. The flight generated
+    afterwards flies to the declared times. Returns the contestant read again."""
+    from display.services.contestant_task_compiler import (
+        TIME_REFERENCE,
+        TIME_REFERENCE_START_POINT,
+        ContestantTaskCompiler,
+    )
+    from display.utilities.task_types import stored_task_type
+
+    definition = stored_task_type(contestant.navigation_task)
+    key = definition.absolute_time_declaration_key
+    points = ContestantTaskCompiler(contestant).declaration_form().get("time_points", []) if key else []
+    if not points:
+        raise SyntheticFlightError("--declare-times: this task has no times at turn points to declare.")
+    unknown = [gate for gate in shifts if gate not in points]
+    if unknown:
+        raise SyntheticFlightError(
+            f"--declare-times: {unknown[0]!r} is not a point with a declared time (they are {', '.join(points)})."
+        )
+    contestant = _fresh(contestant)
+    scheduled = contestant.gate_times
+    anchor = contestant.gate_time_anchor()
+    names = points if definition.declaration_required else list(shifts)
+    seconds = {name: (scheduled[name] - anchor).total_seconds() + shifts.get(name, 0.0) for name in names}
+    _declare(contestant, {TIME_REFERENCE: TIME_REFERENCE_START_POINT, key: seconds})
+    return _fresh(contestant)
 
 
 def recipe_role(recipe: str, index: int) -> str:
@@ -589,6 +656,7 @@ def make_flight(
     skip_procedure_turns: frozenset[int] = frozenset(),
     skip_gates: Optional[dict[int, list[str]]] = None,
     reverse_gates: frozenset[int] = frozenset(),
+    declare_times: Optional[dict[int, dict[str, float]]] = None,
 ):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
     gates the route has (not the demonstration route's), by the family of the task type (see the module text).
@@ -597,7 +665,8 @@ def make_flight(
     offsets each pilot who is not clean flies, in the order of the contestant numbers (and nothing else is wrong with the flight).
     Every pilot flies the procedure turns the route asks for (gate-timed tasks), as a pilot of the task would; the pilots whose
     place among the pilots made (1 = the first) is in [skip_procedure_turns] fly straight on at them instead (a missed procedure
-    turn)."""
+    turn). [declare_times]: the pilots (by place) who declare a time at single gates before they fly, as seconds added to the
+    calculated time (declare_shifted_times); the flight then flies to the declared time."""
 
     first_clean = min((number for number, role in recipe_roles.items() if role == ROLE_CLEAN), default=None)
 
@@ -619,6 +688,9 @@ def make_flight(
             )
         if (skip_gates or reverse_gates) and family == GATE_TIMED:
             raise SyntheticFlightError("--skip-gates and --reverse-gates are for a poker run only.")
+        declared = (declare_times or {}).get(place)
+        if declared:
+            contestant = declare_shifted_times(contestant, declared)
         names = _gate_names(contestant)
         turns: list[Deviation] = (
             []
@@ -825,6 +897,7 @@ def add_flights(
     skip_procedure_turns: frozenset[int] = frozenset(),
     skip_gates: Optional[dict[int, list[str]]] = None,
     reverse_gates: frozenset[int] = frozenset(),
+    declare_times: Optional[dict[int, dict[str, float]]] = None,
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
@@ -840,14 +913,16 @@ def add_flights(
         raise FlightsError(f"The number of flights must be between 1 and {MAXIMUM_FLIGHTS}.")
     if recipe not in RECIPES:
         raise FlightsError(f"The recipe must be one of {', '.join(RECIPES)}.")
-    if contestant_id is not None and (skip_procedure_turns or skip_gates or reverse_gates):
+    if contestant_id is not None and (skip_procedure_turns or skip_gates or reverse_gates or declare_times):
         raise FlightsError(
-            "--skip-procedure-turns, --skip-gates and --reverse-gates choose among the pilots made: they cannot be combined with "
-            "--contestant."
+            "--skip-procedure-turns, --skip-gates, --reverse-gates and --declare-times choose among the pilots made: they cannot be "
+            "combined with --contestant."
         )
-    beyond = [place for place in [*(skip_gates or {}), *reverse_gates] if place > flights]
+    beyond = [place for place in [*(skip_gates or {}), *reverse_gates, *(declare_times or {})] if place > flights]
     if beyond:
-        raise FlightsError(f"--skip-gates/--reverse-gates: pilot {beyond[0]} is not made (--flights is {flights}).")
+        raise FlightsError(
+            f"--skip-gates/--reverse-gates/--declare-times: pilot {beyond[0]} is not made (--flights is {flights})."
+        )
     if (recipe == RECIPE_PATHS) != bool(paths):
         raise FlightsError("--recipe paths needs --paths, and --paths belongs to --recipe paths.")
     task = find_task(owner, task_name, contest_name)
@@ -896,7 +971,9 @@ def add_flights(
             roles = {contestant.contestant_number: plan.role for contestant, plan, _ in contestants}
             with seeded_cards(seed):
                 result.flights, result.scoring_seconds = fly_and_score(
-                    contestants, seed, make_flight(roles, wide_gate, wide_metres, paths, skip_procedure_turns, skip_gates, reverse_gates)
+                    contestants, seed, make_flight(
+                        roles, wide_gate, wide_metres, paths, skip_procedure_turns, skip_gates, reverse_gates, declare_times
+                    )
                 )
             time_cards_at_crossings(task)
         except SyntheticFlightError as error:
