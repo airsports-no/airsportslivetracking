@@ -15,6 +15,7 @@ that says what a pilot, an organiser or an admin gets.
 
 ### 2026-12-27
 #### Backend
+- **AI flight summaries stay with the organisers while a task hides its secret gates (no app release needed):** `flight_summaries/<contestant id>/` and `flight_summaries/available/` answer as if no summary was written, unless asked with `?organiser_view=true` by someone who may change the contest; once the task displays secrets everybody reads them as before.
 - **Task rules name the procedure turn penalty and keep hidden gates out (no app release needed):** the flight order's rules box and the task information (`task_information` on the navigation task, also behind the live map's task info) say what an incorrect procedure turn costs when the route has procedure turns, and the gate width range counts only the gates the pilot is told of: no secret or unknown-leg gate while the task hides secrets.
 
 ### 2026-12-24
