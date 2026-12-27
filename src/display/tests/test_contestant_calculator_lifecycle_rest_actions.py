@@ -463,7 +463,14 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
 
     @patch("display.viewsets.tracker_track", return_value=[])
     @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
-    def test_refuses_without_positions_and_changes_nothing(self, mock_recalculate, _mock_tracker, *args):
+    @patch(
+        "display.models.contestant.Contestant.flight_duration",
+        new_callable=PropertyMock,
+        return_value=datetime.timedelta(hours=1),
+    )
+    def test_refuses_without_positions_and_changes_nothing(
+        self, _mock_flight_duration, mock_recalculate, _mock_tracker, *args
+    ):
         starting_point_time = self.navigation_task.start_time + datetime.timedelta(hours=3)
 
         response = self.client.post(
