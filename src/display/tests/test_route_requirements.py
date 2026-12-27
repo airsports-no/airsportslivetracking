@@ -763,6 +763,16 @@ class TestGuideFieldsOfTheRegistry(TestCase):
                     "Hidden gate tool and click a leg of the route where the gate should be.", requirement.help
                 )
 
+    def test_a_poker_run_is_not_told_to_place_the_waypoints_in_flying_order(self):
+        # Its gates can be flown in any order (the poker run guide): only the timed tasks are flown in order.
+        (waypoint,) = [r for r in TASK_TYPE_REGISTRY[LEGACY_POKER].route_requirements if r.key == rr.ROUTE_WAYPOINT]
+        self.assertNotIn("order they are flown", waypoint.help)
+        self.assertIn("any order", waypoint.help)
+        (precision,) = [
+            r for r in TASK_TYPE_REGISTRY[LEGACY_PRECISION].route_requirements if r.key == rr.ROUTE_WAYPOINT
+        ]
+        self.assertIn("order they are flown", precision.help)
+
     def test_the_optional_steps_of_the_guide_are_optional_requirements(self):
         optional = {
             key: {requirement.key for requirement in definition.route_requirements if requirement.is_optional}

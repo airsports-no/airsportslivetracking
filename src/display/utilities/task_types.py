@@ -429,6 +429,18 @@ _ROUTE_WAYPOINT = rr.present(
     rr.ROUTE_WAYPOINT, "Route waypoint", tool=rr.TOOL_ROUTE_WAYPOINT, help=_ROUTE_WAYPOINT_HELP
 )
 _BACKBONE = (_ROUTE_PATH, _ROUTE_WAYPOINT)
+# A poker run's gates deal a card each and can be flown in any order: the order of the waypoints is only the line drawn
+_POKER_ROUTE_WAYPOINT = rr.present(
+    rr.ROUTE_WAYPOINT,
+    "Route waypoint",
+    tool=rr.TOOL_ROUTE_WAYPOINT,
+    help=(
+        "Use the Route waypoint tool. Click the map to place the start point (SP), a turn point at every place that "
+        "deals a card and the finish point (FP). Every waypoint is a gate that deals one card; the pilots may fly the "
+        "gates in any order."
+    ),
+)
+_POKER_BACKBONE = (_ROUTE_PATH, _POKER_ROUTE_WAYPOINT)
 _HIDDEN_GATE_HELP = "Use the Hidden gate tool and click a leg of the route where the gate should be."
 _PHOTO_HELP = "Use the Photo tool and click the map where the photo was taken."
 
@@ -535,7 +547,7 @@ _DEFINITIONS = (
         coarse_family=POKER,
         calculator_pipeline=PIPELINE_POKER,
         default_for_family=True,
-        route_requirements=_BACKBONE,
+        route_requirements=_POKER_BACKBONE,
     ),
     TaskTypeDefinition(
         key=LEGACY_LANDING,

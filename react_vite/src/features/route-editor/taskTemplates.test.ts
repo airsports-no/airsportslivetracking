@@ -34,6 +34,14 @@ describe('task templates', () => {
   });
 });
 
+describe('the poker run template', () => {
+  it('says the waypoints can be flown in any order, not in flying order', () => {
+    const poker = TASK_TEMPLATES.find((template) => template.id === 'poker_run')!;
+    expect(poker.description).toContain('any order');
+    expect(poker.description).not.toContain('flying order');
+  });
+});
+
 describe('groupTemplates', () => {
   it('groups in the order the groups first appear, keeping the order of the templates', () => {
     const groups = groupTemplates(TASK_TEMPLATES);
