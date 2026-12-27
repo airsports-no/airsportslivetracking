@@ -376,6 +376,8 @@ A late gate can cost more than its value, because the points per second are not 
 
 **What the route needs.** Exactly one each of *Circle start (SP)*, *Circle centre (CM)*, *Circle entry (X)* and *Circle exit (WP)*, placed on the map.
 
+**Where X and WP go.** The entry line runs through CM and X. The pilot also crosses X on the straight run in, and that crossing is judged as the straight entry: the line from where the pilot crossed SP to where it crossed X must pass within 75 m of CM. So put **X on the line from SP through CM, a little past CM** (inside the smallest radius flown, for example 400 m past CM for a 500 m circle). The scored circle then starts on the side of SP. If X is more than 75 m before CM (between SP and CM) or off to the side of that line, **every pilot is disqualified** ("circle entry not flown over SP and CM"). The route editor warns of this in the *Circle entry* step and in the route's list of warnings. Put **WP outside the largest allowed radius** (the red ring): a circle that crosses WP's gate ends there.
+
 **What is declared.** Nothing.
 
 **How it is scored.** The score is **P = (Rmin / Rmax − 0.5) × 500**. Rmin and Rmax are the smallest and the largest distance from CM over the scored 360 degrees. A perfect circle (Rmin = Rmax) scores the maximum, **250**. This is a fixed scale. It never depends on other pilots, and the task value is not used.

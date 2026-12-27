@@ -949,14 +949,21 @@ _DEFINITIONS = (
                 "Circle entry marker (X)",
                 1,
                 tool=rr.TOOL_CIRCLE_ENTRY,
-                help="Use the Circle entry tool and click the map to place exactly one entry marker (X).",
+                help=(
+                    "Use the Circle entry tool and click the map to place exactly one entry marker (X). Put it on the "
+                    "line from SP through CM, a little past CM (inside the smallest radius flown): the line from SP to "
+                    "X must pass within 75 m of CM, or every pilot is disqualified."
+                ),
             ),
             rr.exactly(
                 rr.CIRCLE_EXIT_MARKER,
                 "Circle exit marker (WP)",
                 1,
                 tool=rr.TOOL_CIRCLE_EXIT,
-                help="Use the Circle exit tool and click the map to place exactly one exit marker (WP).",
+                help=(
+                    "Use the Circle exit tool and click the map to place exactly one exit marker (WP), outside the "
+                    "largest allowed radius (the red ring)."
+                ),
             ),
         ),
         # Pmax = 250, matching CIRCLE_MAXIMUM_SCORE in circle_calculator.py. The formula value is the score.
