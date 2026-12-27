@@ -145,6 +145,8 @@ Some tasks need the crew to declare something before take-off.
 
 The flight order is the briefing with the map. For a task with a declaration it shows the **declared route**, so make the declarations first.
 
+A task without a route path has no starting point, so its flight order gives the take-off time instead. For a hunt (2.A6, 2.B2) it lists the pilot's declared sequence with the legs, the declared time of each compulsory point and what each point is worth, then the points the sequence leaves out. For 2.A7 it lists the circle's markers.
+
 - Flights **you** added: generate the flight orders from **Manage → Generate flight orders**, or for one contestant from the contestant's menu.
 - Flights a **pilot booked**: the system makes the flight order and e-mails it to the pilot. If the declaration is required, this happens when the declaration is complete, and again each time the pilot changes it. The old flight order is removed when the declaration changes. The pilot sees the status and a download button on the declaration page and under *My Upcoming Flights*.
 - Flight orders are deleted five days after the flight.

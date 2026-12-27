@@ -44,7 +44,18 @@ from display.utilities.calculate_gate_times import PROCEDURE_TURN_DURATION
 from display.utilities.task_information import task_type_display_name
 from display.utilities.task_types import stored_task_type
 from display.utilities.coordinate_utilities import normalise_bearing, utm_from_lat_lon
-from display.utilities.gate_definitions import DUMMY, FINISHPOINT, SECRETPOINT, STARTINGPOINT, UNKNOWN_LEG
+from display.utilities.cima_scoring_config import CimaScoringConfig
+from display.utilities.gate_definitions import (
+    CIRCLE_CENTER,
+    CIRCLE_ENTRY,
+    CIRCLE_EXIT,
+    CIRCLE_START,
+    DUMMY,
+    FINISHPOINT,
+    SECRETPOINT,
+    STARTINGPOINT,
+    UNKNOWN_LEG,
+)
 from display.utilities.task_types import ANR_CORRIDOR
 from display.utilities.wind_utilities import (
     calculate_ground_speed,
@@ -686,9 +697,170 @@ def _gate_times_table_rows(contestant: "Contestant", waypoints: List[Waypoint]) 
     return ",\n    ".join(rows)
 
 
+_ROUTE_LESS_POINT_KINDS = {
+    CIRCLE_START: "Circle start (SP)",
+    CIRCLE_CENTER: "Circle centre (CM)",
+    CIRCLE_ENTRY: "Circle entry (X)",
+    CIRCLE_EXIT: "Circle exit (WP)",
+}
+
+
+def _local_time_string(contestant: "Contestant", value) -> str:
+    if isinstance(value, str):
+        try:
+            value = datetime.datetime.fromisoformat(value)
+        except ValueError:
+            return "-"
+    if not isinstance(value, datetime.datetime):
+        return "-"
+    return value.astimezone(contestant.navigation_task.contest.time_zone).strftime("%H:%M:%S")
+
+
+def _format_points(value) -> str:
+    if value is None:
+        return "-"
+    return f"{float(value):g}"
+
+
+def _turnpoint_hunt_points_table(contestant: "Contestant", waypoints: List[Waypoint]) -> Tuple[int, str, List[str]]:
+    """
+    The compulsory points and the targets of a turnpoint hunt (2.A6, 2.B2), which has no route: the pilot's declared
+    sequence with its legs, the declared time of each compulsory point and what each point is worth, then every point the
+    sequence leaves out. Only the compulsory points have a time the pilot is scored on: the targets' times are not shown.
+    Returns the number of columns, the table rows and the notes to print under the table.
+    """
+    navigation_task = contestant.navigation_task
+    task_type = stored_task_type(navigation_task)
+    config = getattr(contestant, "contestanttaskconfiguration", None)
+    payload = (config.compiled_effective_route_payload if config is not None else None) or {}
+    cima_config = CimaScoringConfig.from_scorecard(navigation_task.scorecard)
+    compulsory_names = [name for name in payload.get("compulsory_point_names") or [] if isinstance(name, str)]
+    if not compulsory_names and navigation_task.editable_route is not None:
+        compulsory_names = [
+            feature.get("properties", {}).get("name")
+            for feature in navigation_task.editable_route.get_features_type("known_time_gate")
+            if feature.get("properties", {}).get("name")
+        ]
+    compulsory_times = payload.get("compulsory_point_times") or {}
+    target_values = {
+        item.get("name"): item.get("score_value") for item in payload.get("free_targets") or [] if item.get("name")
+    }
+    if not target_values and navigation_task.editable_route is not None:
+        for feature in navigation_task.editable_route.get_catalogue_turnpoints():
+            properties = feature.get("properties", {})
+            if properties.get("name"):
+                score_value = properties.get("scoreValue")
+                target_values[properties["name"]] = float(score_value) if score_value not in (None, "") else None
+    declared_sequence = [name for name in payload.get("declared_sequence") or [] if isinstance(name, str)]
+
+    rows = []
+
+    def add_row(cells):
+        rows.append(", ".join(_typst_string(cell) for cell in cells))
+
+    def kind_and_value(name: str) -> Tuple[str, str, str]:
+        if name in compulsory_names:
+            declared_time = _local_time_string(contestant, compulsory_times.get(name)) if name in compulsory_times else "-"
+            return "Compulsory time gate", _format_points(cima_config.turnpoint_hunt_time_gate_value), declared_time
+        return "Target", _format_points(target_values.get(name)), "-"
+
+    rows.append("[*\\#*], [*Point*], [*Kind*], [*Leg (NM)*], [*Tot (NM)*], [*TT*], [*Points*], [*Declared time*]")
+    rows.append("table.hline()")
+    if navigation_task.route.first_takeoff_gate:
+        add_row(["", "Takeoff gate", "-", "-", "-", "-", "-", _local_time_string(contestant, contestant.takeoff_time)])
+        rows.append("table.hline()")
+
+    listed = set()
+    waypoints_by_name = {waypoint.name: waypoint for waypoint in waypoints}
+    if declared_sequence:
+        accumulated_distance = 0.0
+        for index, name in enumerate(declared_sequence):
+            if name in listed:
+                continue
+            listed.add(name)
+            kind, value, declared_time = kind_and_value(name)
+            waypoint = waypoints_by_name.get(name)
+            leg = total = track = "-"
+            if index > 0 and waypoint is not None and (waypoint.distance_previous or -1) >= 0:
+                accumulated_distance += waypoint.distance_previous
+                leg = f"{waypoint.distance_previous / 1852:.2f}"
+                total = f"{accumulated_distance / 1852:.2f}"
+                track = f"{waypoint.bearing_from_previous:.0f}"
+            add_row([str(len(listed)), name, kind, leg, total, track, value, declared_time])
+    remaining_compulsory = [name for name in compulsory_names if name not in listed]
+    remaining_targets = [name for name in target_values if name not in listed]
+    if remaining_compulsory or remaining_targets:
+        if declared_sequence:
+            rows.append("table.hline()")
+        for name in remaining_compulsory + remaining_targets:
+            kind, value, declared_time = kind_and_value(name)
+            add_row(["-", name, kind, "-", "-", "-", value, declared_time])
+    if navigation_task.route.first_landing_gate:
+        rows.append("table.hline()")
+        add_row(["", "Landing gate", "-", "-", "-", "-", "-", "-"])
+
+    notes = []
+    if declared_sequence:
+        if task_type.free_order_gate_matching:
+            notes.append("Your declared sequence is your plan: the points may be flown in any order and every crossing scores.")
+        else:
+            notes.append("Fly the points in the order of your declared sequence.")
+    elif task_type.free_order_gate_matching:
+        notes.append("No sequence is declared: the points may be flown in any order and every crossing scores.")
+    if cima_config.turnpoint_hunt_sequence_bonus and not task_type.free_order_gate_matching:
+        notes.append(
+            f"Sequence bonus: {_format_points(cima_config.turnpoint_hunt_sequence_bonus)} points when every point is "
+            "flown in exactly the declared sequence."
+        )
+    if compulsory_names and any(name not in compulsory_times for name in compulsory_names):
+        notes.append("A compulsory point without a declared time earns its value without a timing penalty.")
+    if payload.get("maximum_task_duration_deadline"):
+        notes.append(
+            f"Maximum task duration: {payload.get('maximum_task_duration_minutes')} minutes from take-off, until "
+            f"{_local_time_string(contestant, payload['maximum_task_duration_deadline'])}."
+        )
+    if payload.get("fuel_deadline"):
+        endurance = (payload.get("fuel_metadata") or {}).get("declared_endurance_minutes")
+        notes.append(
+            f"Declared fuel endurance: {endurance} minutes. Each gate passed after "
+            f"{_local_time_string(contestant, payload['fuel_deadline'])} costs "
+            f"{_format_points(cima_config.fuel_deadline_penalty)} points."
+        )
+    return 8, ",\n    ".join(rows), notes
+
+
+def _route_less_points_table(contestant: "Contestant", waypoints: List[Waypoint]) -> Tuple[int, str, List[str]]:
+    """
+    The points of a task without a route (2.A7 circle, 2.B3 duration): what each point is, without legs or gate times,
+    which these task types do not score. Returns the number of columns, the table rows (empty when there is nothing to
+    list) and the notes to print under the table.
+    """
+    navigation_task = contestant.navigation_task
+    rows = []
+
+    def add_row(cells):
+        rows.append(", ".join(_typst_string(cell) for cell in cells))
+
+    if navigation_task.route.first_takeoff_gate:
+        add_row(["Takeoff gate", "Take-off", _local_time_string(contestant, contestant.takeoff_time)])
+    for waypoint in waypoints:
+        add_row([waypoint.name, _ROUTE_LESS_POINT_KINDS.get(waypoint.type, "Point"), "-"])
+    if navigation_task.route.first_landing_gate:
+        add_row(["Landing gate", "Landing", "-"])
+    if not rows:
+        return 3, "", []
+    rows.insert(0, "[*Point*], [*Kind*], [*Time*]")
+    rows.insert(1, "table.hline()")
+    return 3, ",\n    ".join(rows), []
+
+
 def generate_flight_orders(contestant: "Contestant") -> bytes:
     flight_order_configuration: FlightOrderConfiguration = contestant.navigation_task.flightorderconfiguration
-    starting_point_time_string = f"{contestant.starting_point_time_local.strftime('%H:%M:%S')}"
+    task_type = stored_task_type(contestant.navigation_task)
+    # A task without a route (turnpoint hunt, circle, duration) has no starting point, and so no starting point time.
+    starting_point_time_local = contestant.starting_point_time_local
+    starting_point_time_string = starting_point_time_local.strftime("%H:%M:%S") if starting_point_time_local else None
+    flight_date_string = (starting_point_time_local or contestant.takeoff_time_local).strftime("%Y-%m-%d")
     tracking_start_time_string = f"{contestant.tracker_start_time_local.strftime('%H:%M:%S')}"
     finish_tracking_time = f"{contestant.finished_by_time_local.strftime('%H:%M:%S')}"
     facebook_share_url = "https://www.facebook.com/sharer/sharer.php?u="
@@ -699,8 +871,11 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
     qr_file.seek(0)
 
     starting_point_text = starting_point_time_string
-    if contestant.adaptive_start:
+    if contestant.adaptive_start and starting_point_time_string is not None:
         starting_point_text = f"After {tracking_start_time_string}"
+    starting_point_row = (
+        f"[*Start Point:*], [#({_typst_string(starting_point_text)})]," if starting_point_text is not None else ""
+    )
 
     if contestant.navigation_task.contest.logo:
         logo_url = f"{MEDIA_ROOT_URL}{contestant.navigation_task.contest.logo}"
@@ -734,8 +909,20 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
         include_contestant_declarations=bool(flight_order_configuration.map_include_contestant_declarations),
     )
     uploaded_photos = _uploaded_photos(contestant.navigation_task)
-    starting_point_image_file = _waypoint_image(waypoints, 0, flight_order_configuration, uploaded_photos)
-    finish_point_image_file = _waypoint_image(waypoints, len(waypoints) - 1, flight_order_configuration, uploaded_photos)
+    # Only a route has a starting and a finish point: the points of a task without one are listed in the points table
+    # (and their pictures on the turning point pages).
+    start_and_finish_images = ""
+    if task_type.has_backbone and waypoints:
+        starting_point_image_file = _waypoint_image(waypoints, 0, flight_order_configuration, uploaded_photos)
+        finish_point_image_file = _waypoint_image(
+            waypoints, len(waypoints) - 1, flight_order_configuration, uploaded_photos
+        )
+        start_and_finish_images = (
+            "#grid(columns: (45%, 45%), column-gutter: 10%,\n"
+            f"  [#figure(image({_typst_string(starting_point_image_file.name)}, width: 100%), caption: [Starting point], numbering: none)],\n"
+            f"  [#figure(image({_typst_string(finish_point_image_file.name)}, width: 100%), caption: [Finish point], numbering: none)],\n"
+            ")"
+        )
 
     # A configuration too heavy for this route gets a slightly coarser map rather than no flight order at all
     map_plot_kwargs = build_flight_order_map_plot_kwargs(
@@ -773,7 +960,25 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
         f"{datetime.datetime.now().astimezone(contestant.navigation_task.contest.time_zone).strftime('%Y-%m-%d %H:%M:%S %Z')}"
     )
 
-    gate_time_rows = _gate_times_table_rows(contestant, waypoints)
+    points_notes: List[str] = []
+    if task_type.has_backbone:
+        points_heading = "Turning points and time gates"
+        points_columns, points_rows = 8, _gate_times_table_rows(contestant, waypoints)
+    elif task_type.scores_turnpoint_hunt_targets:
+        points_heading = "Compulsory points and targets"
+        points_columns, points_rows, points_notes = _turnpoint_hunt_points_table(contestant, waypoints)
+    else:
+        points_heading = "Points"
+        points_columns, points_rows, points_notes = _route_less_points_table(contestant, waypoints)
+    points_page = ""
+    if points_rows:
+        notes = "".join(f"\n#v(4pt)\n#({_typst_string(note)})" for note in points_notes)
+        points_page = (
+            f"#pagebreak()\n= #({_typst_string(points_heading)})\n"
+            f"#text(size: {'14pt' if is_a3 else '12pt'})[\n"
+            f"#table(\n  columns: {points_columns},\n  stroke: none,\n  inset: (x: 4pt, y: 4pt),\n  {points_rows}\n)\n"
+            f"{notes}\n]"
+        )
 
     cols, rows = _gallery_columns(flight_order_configuration)
     turning_point_pages = ""
@@ -829,11 +1034,11 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
         inset: (x: 0pt, y: 4pt),
         [*Contestant:*], [#({_typst_string(str(contestant))})],
         [*Task Type:*], [#({_typst_string(task_type_display_name(contestant.navigation_task))})],
-        [*Date:*], [#({_typst_string(contestant.starting_point_time_local.strftime("%Y-%m-%d"))})],
+        [*Date:*], [#({_typst_string(flight_date_string)})],
         [*Airspeed:*], [#({_typst_string("{:.0f}".format(contestant.air_speed) + " knots")})],
         [*Wind:*], [#({_typst_string("{:03.0f}".format(contestant.wind_direction) + "@" + "{:.0f}".format(contestant.wind_speed))})],
         [*Departure:*], [#({_typst_string(contestant.takeoff_time.astimezone(contestant.navigation_task.contest.time_zone).strftime("%H:%M:%S") if not contestant.adaptive_start else "Adaptive")})],
-        [*Start Point:*], [#({_typst_string(starting_point_text)})],
+        {starting_point_row}
         [*Finish By:*], [#({_typst_string(finish_tracking_time)})],
       )
     ]
@@ -860,24 +1065,12 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
 #align(center)[#text(size: 22pt, weight: "bold")[Good Luck!]]
 #v(10pt)
 
-#grid(columns: (45%, 45%), column-gutter: 10%,
-  [#figure(image({_typst_string(starting_point_image_file.name)}, width: 100%), caption: [Starting point], numbering: none)],
-  [#figure(image({_typst_string(finish_point_image_file.name)}, width: 100%), caption: [Finish point], numbering: none)],
-)
+{start_and_finish_images}
 
 #v(10pt)
 #text(size: 9pt)[#({_typst_string(generated_at)})]
 
-#pagebreak()
-= Turning points and time gates
-#text(size: {("14pt" if is_a3 else "12pt")})[
-#table(
-  columns: 8,
-  stroke: none,
-  inset: (x: 4pt, y: 4pt),
-  {gate_time_rows}
-)
-]
+{points_page}
 
 #pagebreak()
 #set page(footer: {map_footer})

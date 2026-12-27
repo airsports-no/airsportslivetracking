@@ -456,7 +456,14 @@ def get_plot_extent(
             latitudes.append(control[1])
 
     if not latitudes or not longitudes:
-        return route.get_extent()
+        # A task without a route and without targets or zones (2.B3 with only its take-off and landing gates)
+        for gate in list(route.takeoff_gates or []) + list(route.landing_gates or []):
+            for point in getattr(gate, "gate_line", []) or []:
+                if len(point) == 2:
+                    latitudes.append(point[0])
+                    longitudes.append(point[1])
+    if not latitudes or not longitudes:
+        raise ValueError(f"Route {route.pk} has nothing located to put on a map")
 
     return min(latitudes), max(latitudes), min(longitudes), max(longitudes)
 
@@ -2302,6 +2309,13 @@ def plot_route(
             task_catalogue_targets = get_task_catalogue_targets(task)
     elif contestant is None and not is_contract_navigation_general_view:
         task_catalogue_targets = get_task_catalogue_targets(task)
+    elif contestant is not None and not task_type.has_backbone:
+        # A task without a route (2.A6, 2.B2, 2.A7): the targets the pilot's declared sequence does not visit (all of
+        # them where nothing is declared) are still on the pilot's map.
+        rendered_names = {waypoint.name for waypoint in render_waypoints}
+        task_catalogue_targets = [
+            target for target in get_task_catalogue_targets(task) if target.get("name") not in rendered_names
+        ]
     if task_type.has_unknown_legs and task_catalogue_targets:
         render_waypoints = []
     if PRECISION in task.scorecard.task_type or POKER in task.scorecard.task_type:
@@ -2346,7 +2360,7 @@ def plot_route(
         )
     else:
         paths = []
-    if contestant is None:
+    if contestant is None or not task_type.has_backbone:
         plot_catalogue_targets(without_hidden_gate_markers(task_catalogue_targets), colour, task.scorecard)
     plot_prohibited_zones(route, imagery.crs, ax)
     buffer = [patheffects.withStroke(linewidth=3, foreground="w")]

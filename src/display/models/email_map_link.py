@@ -47,13 +47,20 @@ class EmailMapLink(models.Model):
         navigation_task = self.contestant.navigation_task
         contest_name = navigation_task.contest.name
         # %Z labels the contest timezone so the time is unambiguous for pilots flying away from home
-        starting_point_time_string = self.contestant.starting_point_time_local.strftime("%Y-%m-%d %H:%M:%S %Z")
+        # A task without a route (turnpoint hunt, circle, duration) has no starting point: its time is the take-off.
+        starting_point_time_local = self.contestant.starting_point_time_local
+        if starting_point_time_local is not None:
+            start_label = "Starting point time"
+        else:
+            starting_point_time_local = self.contestant.takeoff_time_local
+            start_label = "Take-off time"
+        starting_point_time_string = starting_point_time_local.strftime("%Y-%m-%d %H:%M:%S %Z")
         tracking_start_time_string = self.contestant.tracker_start_time_local.strftime("%Y-%m-%d %H:%M:%S %Z")
         time_kind = "estimated" if self.contestant.adaptive_start else "exact"
         adaptive = self.contestant.adaptive_start
 
         description = (
-            f"{navigation_task.name} in {contest_name}, {time_kind} starting point time {starting_point_time_string}"
+            f"{navigation_task.name} in {contest_name}, {time_kind} {start_label.lower()} {starting_point_time_string}"
         )
         # Task, contest and first names are user-controlled; Template autoescapes them in the HTML body
         html = Template(HEADER + FLIGHT_ORDER_EMAIL).render(
@@ -62,6 +69,7 @@ class EmailMapLink(models.Model):
                     "first_name": first_name,
                     "task": navigation_task.name,
                     "contest": contest_name,
+                    "start_label": start_label,
                     "start_time": starting_point_time_string,
                     "time_kind": time_kind,
                     "adaptive": adaptive,
