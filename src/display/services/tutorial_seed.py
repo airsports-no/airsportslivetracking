@@ -60,7 +60,7 @@ from display.models import (
 from display.services.capacity_enforcement import assert_can_add_navigation_task, assert_can_register_team
 from display.services.contestant_persistence import create_contestant_with_related_state
 from display.services.route_geojson import precision_route_geojson
-from display.services.synthetic_flight import Deviation, LateralOffset, MissGate, SkipGate, TimeOffset
+from display.services.synthetic_flight import Deviation, LateralOffset, MissGate, ProcedureTurn, SkipGate, TimeOffset
 from display.services.synthetic_flight_choices import score_flight, synthetic_flight_for
 from display.templatetags.frontend_urls import fe_url
 from display.utilities.tracking_definitions import TRACKING_PILOT, TrackingService
@@ -582,6 +582,8 @@ def describe_deviation(deviation: Deviation) -> str:
         return f"{deviation.gate} {deviation.metres:+g} m to the side"
     if isinstance(deviation, SkipGate):
         return f"{deviation.gate} skipped"
+    if isinstance(deviation, ProcedureTurn):
+        return f"{deviation.gate} procedure turn"
     return repr(deviation)
 
 

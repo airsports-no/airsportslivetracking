@@ -51,7 +51,7 @@ from django.db.models import Q
 
 from display.models import Contest, MyUser, NavigationTask, Person, Team
 from display.services import tutorial_seed as seed_module
-from display.services.synthetic_flight import Deviation, LateralOffset, TimeOffset
+from display.services.synthetic_flight import Deviation, LateralOffset, ProcedureTurn, TimeOffset
 from display.services.synthetic_flight_choices import (
     DEFAULT_CIRCLE_RADIUS_M,
     SyntheticFlightError,
@@ -134,6 +134,21 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, float]]]:
         if offsets:
             paths.append(offsets)
     return paths
+
+
+def parse_places(text: Optional[str]) -> frozenset[int]:
+    """The pilots of --skip-procedure-turns: places among the pilots made (1 = the first), separated by ','. Raises FlightsError
+    for what it cannot read."""
+    places = set()
+    for item in (text or "").split(","):
+        if not item.strip():
+            continue
+        if not item.strip().isdigit() or int(item) < 1:
+            raise FlightsError(
+                f"--skip-procedure-turns: {item.strip()!r} is not a pilot's place (1 is the first pilot)."
+            )
+        places.add(int(item))
+    return frozenset(places)
 
 
 def recipe_role(recipe: str, index: int) -> str:
@@ -283,6 +298,18 @@ def _gate_names(contestant) -> list[str]:
     return gate_names(contestant.navigation_task, GATE_TIMED)["timed"]
 
 
+def _procedure_turn_gates(contestant, names: list[str]) -> list[str]:
+    """The gates of [names] where the task's route asks for a procedure turn (a turn of 90 degrees or more at a turning point, in a
+    task whose scorecard uses procedure turns: Route.waypoints' is_procedure_turn)."""
+    route = getattr(contestant.navigation_task, "route", None)
+    marked = {
+        waypoint.name
+        for waypoint in (route.waypoints if route else [])
+        if getattr(waypoint, "is_procedure_turn", False)
+    }
+    return [name for name in names if name in marked]
+
+
 def _off(rng: random.Random, low: int, high: int) -> int:
     """A number of seconds between [low] and [high], early or late."""
     return rng.choice((-1, 1)) * rng.randint(low, high)
@@ -427,12 +454,16 @@ def make_flight(
     wide_gate: Optional[str] = None,
     wide_metres: float = DEFAULT_WIDE_METRES,
     paths: Optional[list[list[tuple[str, float]]]] = None,
+    skip_procedure_turns: frozenset[int] = frozenset(),
 ):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
     gates the route has (not the demonstration route's), by the family of the task type (see the module text).
     [recipe_roles]: the role each contestant number flies. [wide_gate]: the gate a wide turn is flown at (the seed chooses one of the
     gates between the first and the last otherwise), [wide_metres]: how far to the side of it. [paths]: the recipe `paths`: the
-    offsets each pilot who is not clean flies, in the order of the contestant numbers (and nothing else is wrong with the flight)."""
+    offsets each pilot who is not clean flies, in the order of the contestant numbers (and nothing else is wrong with the flight).
+    Every pilot flies the procedure turns the route asks for (gate-timed tasks), as a pilot of the task would; the pilots whose
+    place among the pilots made (1 = the first) is in [skip_procedure_turns] fly straight on at them instead (a missed procedure
+    turn)."""
 
     first_clean = min((number for number, role in recipe_roles.items() if role == ROLE_CLEAN), default=None)
 
@@ -444,6 +475,12 @@ def make_flight(
         if family != GATE_TIMED:
             return _fly_family(contestant, plan, seed, family, clean_seen)
         names = _gate_names(contestant)
+        place = sorted(recipe_roles).index(number) + 1 if number in recipe_roles else 1
+        turns: list[Deviation] = (
+            []
+            if place in skip_procedure_turns
+            else [ProcedureTurn(gate) for gate in _procedure_turn_gates(contestant, names)]
+        )
         deviations: list[Deviation] = []
         if paths and plan.role == ROLE_WIDE_TURN:
             rank = sorted(n for n, role in recipe_roles.items() if role == ROLE_WIDE_TURN).index(number)
@@ -452,8 +489,8 @@ def make_flight(
                     raise SyntheticFlightError(f"--paths: the route has no gate {gate!r} (it has {', '.join(names)}).")
                 deviations.append(LateralOffset(gate, metres))
             # No fallback: a path that cannot be flown must not become a perfect flight unseen
-            flight = synthetic_flight_for(contestant, seed=seed + number, deviations=deviations)
-            plan.deviations = list(deviations)
+            flight = synthetic_flight_for(contestant, seed=seed + number, deviations=deviations + turns)
+            plan.deviations = list(deviations + turns)
             return flight
         # SP is not the pilot's to be early at, and the last gate ends the flight: errors go on the gates between
         inner = names[1:-1]
@@ -473,17 +510,18 @@ def make_flight(
         # costs this pilot the errors, not the whole command: first the same gates a few seconds off, then none
         mild = [TimeOffset(d.gate, max(-3, min(3, d.seconds))) for d in deviations if isinstance(d, TimeOffset)]
         error = None
-        for attempt in (deviations, mild, []):
+        attempts = [deviations + turns, mild + turns, turns] + ([[]] if turns else [])
+        for attempt in attempts:
             try:
                 flight = synthetic_flight_for(contestant, seed=seed + number, deviations=attempt)
-            except SyntheticFlightError as failure:
+            except (SyntheticFlightError, ValueError) as failure:
                 error = failure
                 continue
             plan.deviations = list(attempt)
-            if attempt != deviations:
+            if attempt != deviations + turns:
                 plan.extra = [f"(the errors planned did not fit this route: {error})"]
             return flight
-        raise error
+        raise SyntheticFlightError(str(error)) if not isinstance(error, SyntheticFlightError) else error
 
     return fly
 
@@ -563,10 +601,12 @@ def add_flights(
     wide_gate: Optional[str] = None,
     wide_metres: float = DEFAULT_WIDE_METRES,
     paths: Optional[list[list[tuple[str, float]]]] = None,
+    skip_procedure_turns: frozenset[int] = frozenset(),
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
-    nothing else (see the module text)."""
+    nothing else (see the module text). [skip_procedure_turns]: the places (1 = the first pilot made) of the pilots who fly straight
+    on where the route asks for a procedure turn; every other pilot flies them."""
     started = time.monotonic()
     owner = MyUser.objects.filter(email__iexact=(owner_email or "").strip()).first()
     if owner is None:
@@ -577,6 +617,10 @@ def add_flights(
         raise FlightsError(f"The number of flights must be between 1 and {MAXIMUM_FLIGHTS}.")
     if recipe not in RECIPES:
         raise FlightsError(f"The recipe must be one of {', '.join(RECIPES)}.")
+    if contestant_id is not None and skip_procedure_turns:
+        raise FlightsError(
+            "--skip-procedure-turns chooses among the pilots made: it cannot be combined with --contestant."
+        )
     if (recipe == RECIPE_PATHS) != bool(paths):
         raise FlightsError("--recipe paths needs --paths, and --paths belongs to --recipe paths.")
     task = find_task(owner, task_name, contest_name)
@@ -623,7 +667,9 @@ def add_flights(
                     first_number=first_number,
                 )
             roles = {contestant.contestant_number: plan.role for contestant, plan, _ in contestants}
-            result.flights, result.scoring_seconds = fly_and_score(contestants, seed, make_flight(roles, wide_gate, wide_metres, paths))
+            result.flights, result.scoring_seconds = fly_and_score(
+                contestants, seed, make_flight(roles, wide_gate, wide_metres, paths, skip_procedure_turns)
+            )
         except SyntheticFlightError as error:
             remove_flights(owner, task)
             raise FlightsError(f"No flight could be made for the task {task.name!r}: {error}") from error

@@ -98,6 +98,13 @@ class Command(BaseCommand):
             "e.g. 'WP 2:700,WP 3:700;WP 2:-700,WP 3:-700;WP 4:800'. The first pilot is perfect, the others have no other error. "
             "For flights that pass through a zone, beside it, or round it.",
         )
+        parser.add_argument(
+            "--skip-procedure-turns",
+            metavar="PILOTS",
+            help="The pilots (by their place among the pilots made, 1 = the first; several separated by ',') who fly straight on "
+            "where the route asks for a procedure turn, which the task scores as a missed procedure turn. Every other pilot flies "
+            "the procedure turns.",
+        )
         parser.add_argument("--remove", action="store_true", help="Only remove the pilots made for the task earlier.")
         parser.add_argument("--json", action="store_true", help="Print only a JSON object on stdout.")
 
@@ -122,6 +129,7 @@ class Command(BaseCommand):
                 wide_gate=options["wide_gate"],
                 wide_metres=options["wide_metres"],
                 paths=tutorial_flights.parse_paths(options["paths"]),
+                skip_procedure_turns=tutorial_flights.parse_places(options["skip_procedure_turns"]),
             )
         except SeedError as error:  # FlightsError is one
             raise CommandError(str(error)) from error

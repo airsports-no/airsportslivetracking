@@ -317,6 +317,11 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   point flown on past a sharp turn, perpendicular to the incoming leg and flies straight lines between the moved points, so check where a path
   really goes (pull the track from `ContestantReceivedPosition`) before drawing a zone for it; `scripts/zones.ts` and the zones section of
   `.claude/skills/make-video/references/site-recipes.md` have the paths and the zones that fit. Only gate-timed task types.
+- **Procedure turns.** Every pilot of a gate-timed task flies the procedure turns its route asks for (a turn of 90 degrees or more at a
+  turning point, in a task whose scorecard uses procedure turns, such as FAI Precision 2020): on past the gate, the long way round, and
+  back across it onto the next leg. Until 2026-12-27 they flew straight on and every pilot got the missed procedure turn's 200 points.
+  `--skip-procedure-turns 3` (places among the pilots made, 1 = the first, several with `,`) makes those pilots fly straight on, which
+  the task scores as a missed procedure turn; it combines with any recipe. `scripts/route-precision.ts` uses it.
 
 **Video clips** (`showClip`, a file of `public/media/`: a phone recording cut with `app/cut-clip.mjs`, which can cut several recordings into one file)
 
