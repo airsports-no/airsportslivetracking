@@ -102,9 +102,9 @@ class TestCircleCompiledNavigationTask(TestCase):
         compiled = TaskCompiler(self.navigation_task).compile(force=True)
         self.assertFalse(compiled.compiled_payload["is_valid"])
         joined_errors = " ".join(compiled.compiled_payload["validation_errors"])
-        self.assertIn("circle_start_marker", joined_errors)
-        self.assertIn("circle_entry_marker", joined_errors)
-        self.assertIn("circle_exit_marker", joined_errors)
+        self.assertIn("Missing from the route: Circle start marker (SP).", joined_errors)
+        self.assertIn("Missing from the route: Circle entry marker (X).", joined_errors)
+        self.assertIn("Missing from the route: Circle exit marker (WP).", joined_errors)
 
     def test_task_compiler_preserves_circle_radius_task_config(self):
         compiled = TaskCompiler(self.navigation_task).compile(force=True)
