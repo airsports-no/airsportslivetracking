@@ -316,7 +316,9 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   inside a path and by `;` between pilots, positive to the right of the gate. No other error is added. The generator moves the gate, and the
   point flown on past a sharp turn, perpendicular to the incoming leg and flies straight lines between the moved points, so check where a path
   really goes (pull the track from `ContestantReceivedPosition`) before drawing a zone for it; `scripts/zones.ts` and the zones section of
-  `.claude/skills/make-video/references/site-recipes.md` have the paths and the zones that fit. Only gate-timed task types.
+  `.claude/skills/make-video/references/site-recipes.md` have the paths and the zones that fit. Only gate-timed task types. A gate may be any
+  named point of the route, timed or not (since 2026-12-27): an ANR corridor's turning points have no time, and `scripts/route-anr.ts` flies
+  `"WP 2:-420;WP 3:-700"` to leave its corridor for 20 s and for two minutes.
 - **Procedure turns.** Every pilot of a gate-timed task flies the procedure turns its route asks for (a turn of 90 degrees or more at a
   turning point, in a task whose scorecard uses procedure turns, such as FAI Precision 2020): on past the gate, the long way round, and
   back across it onto the next leg. Until 2026-12-27 they flew straight on and every pilot got the missed procedure turn's 200 points.

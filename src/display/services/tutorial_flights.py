@@ -484,9 +484,13 @@ def make_flight(
         deviations: list[Deviation] = []
         if paths and plan.role == ROLE_WIDE_TURN:
             rank = sorted(n for n, role in recipe_roles.items() if role == ROLE_WIDE_TURN).index(number)
+            # Any gate of the route, timed or not: an ANR corridor's turning points have no time, and are where a path leaves it
+            every_gate = gate_names(contestant.navigation_task, GATE_TIMED)["gates"]
             for gate, metres in paths[rank % len(paths)]:
-                if gate not in names:
-                    raise SyntheticFlightError(f"--paths: the route has no gate {gate!r} (it has {', '.join(names)}).")
+                if gate not in every_gate:
+                    raise SyntheticFlightError(
+                        f"--paths: the route has no gate {gate!r} (it has {', '.join(every_gate)})."
+                    )
                 deviations.append(LateralOffset(gate, metres))
             # No fallback: a path that cannot be flown must not become a perfect flight unseen
             flight = synthetic_flight_for(contestant, seed=seed + number, deviations=deviations + turns)
