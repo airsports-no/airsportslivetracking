@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import L from 'leaflet';
 import type { NavigationTaskCatalogueTarget, ProhibitedZone, Waypoint } from '../../types';
-import { isFittable, taskBounds } from './taskBounds';
+import { fitWhenSized, isFittable, taskBounds } from './taskBounds';
 
 const waypoint = (latitude: number, longitude: number, gate_line: [number, number][] = []) =>
   ({ name: 'P', latitude, longitude, gate_line } as unknown as Waypoint);
@@ -71,5 +72,61 @@ describe('taskBounds', () => {
     expect(isFittable(bad)).toBe(false);
     expect(isFittable(taskBounds(route()))).toBe(false);
     expect(isFittable(taskBounds(null))).toBe(false);
+  });
+});
+
+// A stand-in for the Leaflet map: its size, its resize listeners and the fits made
+function fakeMap(width: number, height: number) {
+  const listeners = new Set<() => void>();
+  const size = { x: width, y: height };
+  return {
+    size,
+    listeners,
+    fitBounds: vi.fn(),
+    getSize: () => size,
+    on: (_event: string, listener: () => void) => listeners.add(listener),
+    off: (_event: string, listener: () => void) => listeners.delete(listener),
+    resize(x: number, y: number) {
+      size.x = x;
+      size.y = y;
+      [...listeners].forEach((listener) => listener());
+    },
+  };
+}
+
+describe('fitWhenSized', () => {
+  const bounds = L.latLngBounds([[60, 10], [61, 11]]);
+
+  it('fits at once and reports it when the map has a size', () => {
+    const map = fakeMap(800, 600);
+    const onFitted = vi.fn();
+    expect(fitWhenSized(map as unknown as L.Map, bounds, onFitted)).toBeNull();
+    expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    expect(onFitted).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports nothing while the map is 0x0, then fits and reports once it is laid out', () => {
+    const map = fakeMap(0, 0);
+    const onFitted = vi.fn();
+    const cancel = fitWhenSized(map as unknown as L.Map, bounds, onFitted);
+    expect(cancel).not.toBeNull();
+    expect(map.fitBounds).not.toHaveBeenCalled();
+    // Reporting the fit here would end the initial load and drop the waiting fit
+    expect(onFitted).not.toHaveBeenCalled();
+    map.resize(0, 300);
+    expect(onFitted).not.toHaveBeenCalled();
+    map.resize(800, 600);
+    expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    expect(onFitted).toHaveBeenCalledTimes(1);
+    expect(map.listeners.size).toBe(0);
+  });
+
+  it('stops waiting when cancelled', () => {
+    const map = fakeMap(0, 0);
+    const onFitted = vi.fn();
+    fitWhenSized(map as unknown as L.Map, bounds, onFitted)!();
+    map.resize(800, 600);
+    expect(map.fitBounds).not.toHaveBeenCalled();
+    expect(onFitted).not.toHaveBeenCalled();
   });
 });

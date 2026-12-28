@@ -6,7 +6,7 @@ import './WaypointLabel.css';
 import { textLabel } from './textLabel';
 import { waypointLabelText } from './waypointLabel';
 import { gateTimesForLabels } from '../../utils/pokerRun';
-import { isFittable, taskBounds } from './taskBounds';
+import { fitWhenSized, isFittable, taskBounds } from './taskBounds';
 
 function renderWaypointLabels(
     map: L.Map,
@@ -657,26 +657,14 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
         // Finite bounds aren't enough: Leaflet derives the zoom by dividing by the map's pixel
         // size, so fitting while the container is still 0x0 (not laid out yet, e.g. iOS Safari)
         // yields a NaN centre and the same "Invalid LatLng object: (NaN, NaN)" crash. Wait for
-        // the first real size instead.
-        const fitWhenSized = () => {
-            const size = map.getSize();
-            if (size.x > 0 && size.y > 0) {
-                map.off('resize', fitWhenSized);
-                map.fitBounds(bounds, { padding: [50, 50] });
-            }
-        };
+        // the first real size instead - and only report the fit once it has happened: reporting
+        // it earlier ends the initial load, whose cleanup would drop the pending fit.
         if (boundsAreFinite) {
-            const size = map.getSize();
-            if (size.x > 0 && size.y > 0) {
-                map.fitBounds(bounds, { padding: [50, 50] });
-            } else {
-                map.on('resize', fitWhenSized);
-                pendingFitCleanup = () => map.off('resize', fitWhenSized);
-            }
+            pendingFitCleanup = fitWhenSized(map, bounds, () => onMapFit(true));
         } else {
             console.warn('RouteRenderer: skipping initial map.fitBounds - computed bounds are not finite', bounds);
+            onMapFit(true); // Nothing to fit: the initial fit is skipped
         }
-        onMapFit(true); // Signal that initial fit has occurred (or been skipped) either way
     }
 
 

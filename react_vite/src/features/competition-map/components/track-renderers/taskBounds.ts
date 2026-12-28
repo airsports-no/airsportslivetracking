@@ -62,3 +62,27 @@ export function taskBounds(
 export function isFittable(bounds: L.LatLngBounds): boolean {
   return bounds.isValid() && [bounds.getSouth(), bounds.getNorth(), bounds.getEast(), bounds.getWest()].every(Number.isFinite);
 }
+
+/**
+ * Fits [map] on [bounds] as soon as the map has a size (at once when it has one already), then calls [onFitted].
+ * Returns what stops a fit still waiting for the size (nothing to stop once it has run).
+ */
+export function fitWhenSized(map: L.Map, bounds: L.LatLngBounds, onFitted: () => void): (() => void) | null {
+  const sized = () => {
+    const size = map.getSize();
+    return size.x > 0 && size.y > 0;
+  };
+  if (sized()) {
+    map.fitBounds(bounds, { padding: [50, 50] });
+    onFitted();
+    return null;
+  }
+  const onResize = () => {
+    if (!sized()) return;
+    map.off('resize', onResize);
+    map.fitBounds(bounds, { padding: [50, 50] });
+    onFitted();
+  };
+  map.on('resize', onResize);
+  return () => map.off('resize', onResize);
+}
