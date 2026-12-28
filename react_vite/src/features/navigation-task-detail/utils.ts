@@ -81,3 +81,10 @@ export const currentStartingPointValue = (takeoffTime: string, minutesToStarting
     `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
   );
 };
+
+/**
+ * The group a task type is shown under ahead of its name ("CIMA · 2.B3 Duration"): the server's family label, which
+ * for the CIMA tasks is not their calculator family ("Precision"), else the coarse family's label.
+ */
+export const taskTypeFamilyLabel = (definition: { family_label?: string | null; coarse_family_label: string }): string =>
+  definition.family_label || definition.coarse_family_label;

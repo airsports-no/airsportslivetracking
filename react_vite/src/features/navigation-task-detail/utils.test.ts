@@ -1,4 +1,4 @@
-import { calculatorStatusChanged, createLatestGuard, formatDateKeyInZone, formatTimeInZone, formatWholeNumber, formatWindDirection, joinTmax, splitTmax } from './utils';
+import { calculatorStatusChanged, createLatestGuard, formatDateKeyInZone, formatTimeInZone, formatWholeNumber, formatWindDirection, joinTmax, splitTmax, taskTypeFamilyLabel } from './utils';
 
 describe('formatTimeInZone', () => {
   it('formats an ISO time in the given time zone as HH:MM:SS', () => {
@@ -87,5 +87,16 @@ describe('createLatestGuard', () => {
     const second = guard.start();
     expect(first()).toBe(false);
     expect(second()).toBe(true);
+  });
+});
+
+describe('taskTypeFamilyLabel', () => {
+  it('shows a CIMA task type as CIMA, not as the precision family whose calculators it uses', () => {
+    expect(taskTypeFamilyLabel({ family_label: 'CIMA', coarse_family_label: 'Precision' })).toBe('CIMA');
+  });
+
+  it('falls back on the coarse family label when the server sends no family label', () => {
+    expect(taskTypeFamilyLabel({ coarse_family_label: 'Precision' })).toBe('Precision');
+    expect(taskTypeFamilyLabel({ family_label: null, coarse_family_label: 'ANR Corridor' })).toBe('ANR Corridor');
   });
 });

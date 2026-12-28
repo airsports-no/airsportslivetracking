@@ -162,10 +162,14 @@ AIR_SPORT_CHALLENGE_2025_SCORECARD = "Air Sport Challenge 2025"
 class RuleSet:
     key: str
     display_name: str
+    # What the task types of the rule set are called as a group where a task's type is shown (the "CIMA" of
+    # "CIMA · 2.B3 Duration"). None: the coarse family's label ("Precision"), which for the CIMA tasks is only the
+    # calculator family they share, not what they are (2.B3 Duration is no precision task).
+    family_label: str | None = None
 
 
 RULE_SET_LEGACY = RuleSet("legacy", "Standard")
-RULE_SET_CIMA_ANNEX_4 = RuleSet("cima_annex_4", "CIMA Annex 4 (tasks 2.A1-2.B3)")
+RULE_SET_CIMA_ANNEX_4 = RuleSet("cima_annex_4", "CIMA Annex 4 (tasks 2.A1-2.B3)", family_label="CIMA")
 RULE_SET_ANNEX_9 = RuleSet("annex_9", "Air Sport Race Annex 9")
 RULE_SETS: dict[str, RuleSet] = {r.key: r for r in (RULE_SET_LEGACY, RULE_SET_CIMA_ANNEX_4, RULE_SET_ANNEX_9)}
 
@@ -340,6 +344,11 @@ class TaskTypeDefinition:
     @property
     def display_name(self) -> str:
         return f"{self.catalogue_code} {self.title}" if self.catalogue_code else self.title
+
+    @property
+    def family_label(self) -> str:
+        """The group the task type is shown under: its rule set's ("CIMA"), else its coarse family's ("Precision")."""
+        return self.rule_set.family_label or _FAMILY_LABELS.get(self.coarse_family, self.coarse_family)
 
     @property
     def family_default_scorecard_shortcut_name(self) -> str | None:
@@ -1210,6 +1219,9 @@ def describe_task_subtype(navigation_task) -> Optional[dict]:
         "display_name": definition.display_name,
         "coarse_family": definition.coarse_family,
         "coarse_family_label": _FAMILY_LABELS.get(definition.coarse_family, definition.coarse_family),
+        # What the website shows the task type under: "CIMA" for the CIMA catalogue tasks, whose coarse family is only
+        # the calculators they use (coarse_family_label is kept as it was for the apps).
+        "family_label": definition.family_label,
         "requires_contestant_configuration": definition.requires_contestant_configuration,
     }
 

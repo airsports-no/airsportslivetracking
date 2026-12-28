@@ -11,7 +11,7 @@ import TaskManagementMenu from './components/TaskManagementMenu';
 import ScoringExplanationCard from '../../components/common/ScoringExplanationCard';
 import { generatePath } from '../../urls';
 import { formatDateInterval } from '../../utils';
-import { calculatorStatusChanged, createLatestGuard } from './utils';
+import { calculatorStatusChanged, createLatestGuard, taskTypeFamilyLabel } from './utils';
 
 const visibilityOf = (task: NavigationTaskDetail): NavigationTaskVisibility => {
   return task.is_public ? 'public' : 'private';
@@ -140,7 +140,7 @@ const NavigationTaskDetailPage: React.FC = () => {
       </div>
       {task.task_subtype_definition && (
         <p className="text-xs uppercase tracking-wide text-gray-400 font-semibold">
-          {task.task_subtype_definition.coarse_family_label}
+          {taskTypeFamilyLabel(task.task_subtype_definition)}
           <span className="mx-1 opacity-50">·</span>
           {task.task_subtype_definition.display_name}
         </p>
