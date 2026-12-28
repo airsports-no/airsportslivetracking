@@ -169,7 +169,8 @@ class Gate:
         if self.center_x is None:
             raise ValueError(f"Gate {self.name} is not projected")
         points = []
-        for position in track[-3:]:
+        # The track is a deque (Orchestrator.track), which cannot be sliced
+        for position in (track[-3], track[-2], track[-1]):
             p_x = getattr(position, "projected_x", None)
             p_y = getattr(position, "projected_y", None)
             if p_x is None or p_y is None:
