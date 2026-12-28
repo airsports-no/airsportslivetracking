@@ -60,9 +60,11 @@ export const splitContractNavigationDeclaration = (declaredSequence: unknown): C
     if (mpIndex === -1 || fpIndex === -1 || fpIndex < mpIndex) {
         return { beforeMp: [], afterMp: [] };
     }
+    // SP is not always stored (a sequence made through the API or for a test flight has none), and the server skips it wherever it is
+    const isTurnpoint = (item: string) => item !== 'SP' && item !== 'FP' && item !== 'MP';
     return {
-        beforeMp: values.slice(0, mpIndex).filter((item) => item !== 'SP'),
-        afterMp: values.slice(mpIndex + 1, fpIndex),
+        beforeMp: values.slice(0, mpIndex).filter(isTurnpoint),
+        afterMp: values.slice(mpIndex + 1, fpIndex).filter(isTurnpoint),
     };
 };
 
