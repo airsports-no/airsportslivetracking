@@ -5,6 +5,7 @@ import { Contestant } from '../../competition-map/types';
 import PublicityIcon from './PublicityIcon';
 import { NavigationTask, Route } from '../types';
 import TaskStatistics from './TaskStatistics';
+import { taskTypeFamilyLabel } from '../../navigation-task-detail/utils';
 import { formatDateInterval } from '../../../utils';
 import { reverse, generatePath } from '../../../urls';
 
@@ -79,7 +80,7 @@ const TaskCard: React.FC<TaskCardProps> = ({ name, status, contestId, taskId, st
                 </h3>
                 {taskSubtypeDefinition && (
                     <p className="text-xs uppercase tracking-wide text-gray-400 font-semibold -mt-1">
-                        {taskSubtypeDefinition.coarse_family_label}
+                        {taskTypeFamilyLabel(taskSubtypeDefinition)}
                         <span className="mx-1 opacity-50">·</span>
                         {taskSubtypeDefinition.display_name}
                     </p>

@@ -93,6 +93,8 @@ export interface NavigationTask {
         display_name: string;
         coarse_family: string;
         coarse_family_label: string;
+        // What the task type is shown under ("CIMA" for the CIMA tasks); older servers do not send it
+        family_label?: string;
         requires_contestant_configuration: boolean;
     } | null;
     allow_self_management: boolean;

@@ -74,8 +74,10 @@ def get_applicable_gate_types(navigation_task: "NavigationTask") -> set[str]:
 # not guessed:
 #
 # - Backtracking -> BacktrackingAndProcedureTurnsCalculator: in the PRECISION pipeline for
-#   every task type except circle (which has none), and always in
+#   every task type except circle and the turnpoint hunts (which have none), and always in
 #   the ANR-style (ANR_CORRIDOR/AIRSPORTS/AIRSPORT_CHALLENGE) pipeline. Never for LANDING/POKER.
+#   Not shown for a task type without a route (has_backbone False, 2.B3 Duration): there is no
+#   route to fly backwards along, so the calculator in its pipeline never finds any.
 # - Zones (prohibited + penalty) -> ProhibitedZoneCalculator/PenaltyZoneCalculator: in both the
 #   PRECISION and ANR-style pipelines unconditionally (every task type), and in the POKER pipeline. Never for LANDING
 #   (its pipeline is LandingPatternCalculator alone).
@@ -119,7 +121,7 @@ def get_applicable_scalar_groups(navigation_task: "NavigationTask") -> set[str]:
 
     if family == PRECISION:
         groups = {GENERAL, ZONES}
-        if task_type is None or task_type.has_backtracking_detection:
+        if task_type is None or (task_type.has_backtracking_detection and task_type.has_backbone):
             groups.add(BACKTRACKING)
         if task_type is not None:
             if task_type.scores_circle:

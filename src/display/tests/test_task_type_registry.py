@@ -3,6 +3,8 @@ The task type registry (display.utilities.task_types) is the single source of tr
 old per-module tables had, so an edit of the registry that changes behaviour is caught.
 """
 
+from types import SimpleNamespace
+
 from django.test import SimpleTestCase
 
 from display.utilities.task_types import (
@@ -17,6 +19,7 @@ from display.utilities.task_types import (
     UNSPECIFIED_TASK_TYPE,
     UnknownTaskType,
     default_task_type_for_family,
+    describe_task_subtype,
     find_task_type,
     get_calculators_for_task,
     get_task_type,
@@ -554,3 +557,30 @@ class TestCalculatorPipelines(SimpleTestCase):
     def test_subtype_of_another_family_is_ignored(self):
         expected = self._classes("Gate", "TakeoffLanding", "Backtracking", "ProhibitedZone", "PenaltyZone")
         self.assertEqual(get_calculators_for_task(_task("precision", "anr_catalogue")), expected)
+
+
+class TestFamilyLabel(SimpleTestCase):
+    """The group a task's type is shown under on the website (the "CIMA" of "CIMA · 2.B3 Duration")."""
+
+    def test_cima_task_types_are_shown_as_cima_not_by_their_calculator_family(self):
+        for definition in task_types_in_rule_set(RULE_SET_CIMA_ANNEX_4.key):
+            with self.subTest(definition.key):
+                self.assertEqual(definition.family_label, "CIMA")
+        # 2.B3 Duration uses the precision calculators but is no precision task
+        self.assertEqual(TASK_TYPE_REGISTRY["duration"].coarse_family, "precision")
+        self.assertEqual(TASK_TYPE_REGISTRY["duration"].family_label, "CIMA")
+
+    def test_other_task_types_keep_their_coarse_family_label(self):
+        labels = dict(FAMILY_CHOICES)
+        for definition in TASK_TYPE_REGISTRY.values():
+            if definition.rule_set is RULE_SET_CIMA_ANNEX_4:
+                continue
+            with self.subTest(definition.key):
+                self.assertEqual(definition.family_label, labels[definition.coarse_family])
+
+    def test_describe_task_subtype_gives_the_family_label_and_keeps_the_coarse_family_label(self):
+        task = SimpleNamespace(pk=1, task_subtype="duration", subtype_definition=TASK_TYPE_REGISTRY["duration"])
+        described = describe_task_subtype(task)
+        self.assertEqual(described["family_label"], "CIMA")
+        self.assertEqual(described["coarse_family_label"], "Precision")
+        self.assertEqual(described["display_name"], "2.B3 Duration")
