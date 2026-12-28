@@ -941,7 +941,7 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
             waypoints, len(waypoints) - 1, flight_order_configuration, uploaded_photos
         )
         start_and_finish_images = (
-            "#grid(columns: (45%, 45%), column-gutter: 10%,\n"
+            "#v(10pt)\n#grid(columns: (45%, 45%), column-gutter: 10%,\n"
             f"  [#figure(image({_typst_string(starting_point_image_file.name)}, width: 100%), caption: [Starting point], numbering: none)],\n"
             f"  [#figure(image({_typst_string(finish_point_image_file.name)}, width: 100%), caption: [Finish point], numbering: none)],\n"
             ")"
@@ -978,9 +978,10 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
             "starting gate line (within +/- 1 hour).]"
         )
 
+    # In the briefing table, not after the last line of the first page: a first page filled by the rules (a task without
+    # a route has no point images to end it) pushed that line alone onto an otherwise empty second page.
     generated_at = (
-        f"Flight order generated at "
-        f"{datetime.datetime.now().astimezone(contestant.navigation_task.contest.time_zone).strftime('%Y-%m-%d %H:%M:%S %Z')}"
+        datetime.datetime.now().astimezone(contestant.navigation_task.contest.time_zone).strftime("%Y-%m-%d %H:%M:%S %Z")
     )
 
     points_notes: List[str] = []
@@ -1063,6 +1064,7 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
         [*Departure:*], [#({_typst_string(departure_text)})],
         {starting_point_row}
         [*Finish By:*], [#({_typst_string(finish_tracking_time)})],
+        [*Generated:*], [#text(size: 9pt)[#({_typst_string(generated_at)})]],
       )
     ]
   ],
@@ -1086,12 +1088,7 @@ def generate_flight_orders(contestant: "Contestant") -> bytes:
 
 #v(20pt)
 #align(center)[#text(size: 22pt, weight: "bold")[Good Luck!]]
-#v(10pt)
-
 {start_and_finish_images}
-
-#v(10pt)
-#text(size: 9pt)[#({_typst_string(generated_at)})]
 
 {points_page}
 
