@@ -80,8 +80,14 @@ class TestScorecardScalarGroupApplicability(TestCase):
         navigation_task = self._make_navigation_task(PRECISION, task_subtype=DURATION)
         groups = get_applicable_scalar_groups(navigation_task)
         self.assertIn("Duration", groups)
-        self.assertIn("Backtracking", groups)  # only CIRCLE removes backtracking, not DURATION
+        # 2.B3 has no route to backtrack along (has_backbone False), whatever its pipeline holds
+        self.assertNotIn("Backtracking", groups)
         self.assertNotIn("Circle", groups)
+
+    def test_task_types_without_a_route_have_no_backtracking_card(self):
+        for subtype in (TURNPOINT_HUNT, CIRCLE, LIMITED_FUEL_TURNPOINT_HUNT, DURATION):
+            navigation_task = self._make_navigation_task(PRECISION, task_subtype=subtype)
+            self.assertNotIn("Backtracking", get_applicable_scalar_groups(navigation_task), subtype)
 
     def test_turnpoint_hunt_subtypes_add_duration_group(self):
         for subtype in (TURNPOINT_HUNT, LIMITED_FUEL_TURNPOINT_HUNT):
