@@ -123,52 +123,45 @@ def recalculation_queue(contestant_pk: int) -> tuple[str, RedisQueue]:
 
 def recalculate_live_contestant(contestant: "Contestant"):
     """
-    "Recalculate live track" (and the replacement flight of "Recalculate with new start time"): scores the flight again
-    from the start. Nothing is reset or deleted unless the replacement positions are in hand:
+    "Recalculate live track": scores the flight again from the start. Nothing is reset or deleted unless the
+    replacement positions are in hand:
 
     - a flight whose track was uploaded (a GPX file) is replayed from the upload, which is complete and is kept; the
       tracker has none of its positions;
     - otherwise the track is loaded from the tracker (Traccar or Flymaster) again. When the tracker has no positions for
-      the flight (or the fetch fails) nothing is changed. The views check this before they send the task, so the
+      the flight (or the request fails) nothing is changed. The view checks this before it sends the task, so the
       organiser is told; this is for a tracker that changed its answer in between.
     - The stored positions are replaced when the calculator starts (ContestantProcessor with recalculate=True resets
       the track), after the new positions have been queued.
     """
     if has_uploaded_track(contestant):
-        track = list(contestant.contestantuploadedtrack.track)
-        source = "the uploaded track"
-    else:
-        track = tracker_track(contestant)
-        source = "the tracker"
-    if not track:
-        logger.warning(f"{contestant}: {source} has no positions for the flight, nothing was changed")
+        recalculate_from_existing_positions_sync(contestant)
         return
-    if source == "the tracker":
-        now = datetime.datetime.now(datetime.timezone.utc)
-        if contestant.finished_by_time > now:
-            # A flight still being tracked: the recalculation ends with the positions there are now
-            contestant.finished_by_time = max(contestant.takeoff_time + datetime.timedelta(seconds=1), now)
-            contestant.save(update_fields=["finished_by_time"])
-    logger.info(f"{contestant}: Recalculating from {len(track)} positions of {source}")
+    track = tracker_track(contestant)
+    if not track:
+        logger.warning(f"{contestant}: The tracker has no positions for the flight, nothing was changed")
+        return
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if contestant.finished_by_time > now:
+        # A flight still being tracked: the recalculation ends with the positions there are now
+        contestant.finished_by_time = max(contestant.takeoff_time + datetime.timedelta(seconds=1), now)
+        contestant.save(update_fields=["finished_by_time"])
+    logger.info(f"{contestant}: Recalculating from {len(track)} positions of the tracker")
     _recalculate_from_positions(contestant, track)
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
 
 
-def tracker_track(
-    contestant: "Contestant",
-    tracker_start_time: Optional[datetime.datetime] = None,
-    finished_by_time: Optional[datetime.datetime] = None,
-) -> list[dict]:
+def tracker_track(contestant: "Contestant") -> list[dict]:
     """
-    The flight's positions in its tracker (Traccar or Flymaster), in its tracking window or the one given (a window
-    the flight is about to be moved to). Raises when the tracker cannot be reached.
+    The flight's positions in its tracker (Traccar or Flymaster) in its tracking window. Raises when the tracker
+    cannot be reached or answers with an error (traccar_facade.TraccarRequestFailed), so that a failure is not taken
+    for a flight without positions.
     """
-    tracker_start_time = tracker_start_time or contestant.tracker_start_time
-    finished_by_time = finished_by_time or contestant.finished_by_time
     if contestant.tracking_service == TrackingService.TRACCAR:
-        return contestant.get_traccar_track(tracker_start_time, finished_by_time)
+        return contestant.get_traccar_track(raise_on_failure=True)
     if contestant.tracking_service == TrackingService.FLY_MASTER:
-        return contestant.get_flymaster_track(tracker_start_time, finished_by_time)
+        # Read from the database (FlymasterData), not over the network
+        return contestant.get_flymaster_track()
     return []
 
 
@@ -197,45 +190,42 @@ def has_uploaded_track(contestant: "Contestant") -> bool:
     return hasattr(contestant, "contestantuploadedtrack")
 
 
+def stored_positions(contestant: "Contestant") -> list[dict]:
+    """The flight's stored (not interpolated) positions, as position reports to replay."""
+    return [
+        {
+            "id": pos.position_id,
+            "deviceId": pos.device_id,
+            "attributes": {"course": pos.course, "batteryLevel": pos.battery_level},
+            "device_time": pos.time,
+            "latitude": pos.latitude,
+            "longitude": pos.longitude,
+            "altitude": pos.altitude,
+            "speed": pos.speed,
+            "time": pos.time.isoformat(),
+            "server_time": pos.server_time,
+        }
+        for pos in contestant.contestantreceivedposition_set.filter(interpolated=False).order_by("time")
+    ]
+
+
 def recalculate_from_existing_positions_sync(contestant: "Contestant"):
-    positions = contestant.contestantreceivedposition_set.filter(interpolated=False).order_by("time")
-    if positions.exists():
-        queue_name, q = recalculation_queue(contestant.pk)
-        try:
-            for pos in positions:
-                data = {
-                    "id": pos.position_id,
-                    "deviceId": pos.device_id,
-                    "attributes": {"course": pos.course, "batteryLevel": pos.battery_level},
-                    "device_time": pos.time,
-                    "latitude": pos.latitude,
-                    "longitude": pos.longitude,
-                    "altitude": pos.altitude,
-                    "speed": pos.speed,
-                    "time": pos.time.isoformat(),
-                    "server_time": pos.server_time,
-                }
-                q.append(data)
-            q.append(None)
-
-            logger.info(f"Loaded {positions.count()} existing positions for recalculation")
-            cancel_termination_request(contestant.pk)
-
-            # We must clear existing scores and interpolated positions before starting
-            contestant.reset_track_and_score()
-            # Wait, reset_track_and_score might delete the positions we just read if we are not careful.
-            # But we already read them into memory (or at least the QuerySet was evaluated if we iterated).
-            # Actually, let's be safe and evaluate the list.
-
-            contestant_processor = ContestantProcessor(
-                contestant, live_processing=False, queue_name_override=queue_name, recalculate=True
-            )
-            contestant_processor.run()
-        finally:
-            # Also when filling the queue or the run fails
-            q.clear()
+    """
+    Scores the flight again from what is stored for it, without asking its tracker ("Recalculate with new start time",
+    and "Recalculate live track" of an uploaded flight): the uploaded track if there is one (complete by definition,
+    and kept), otherwise its stored positions. Nothing is changed when there are none.
+    """
+    if has_uploaded_track(contestant):
+        positions = list(contestant.contestantuploadedtrack.track)
+        source = "the uploaded track"
     else:
-        logger.warning(f"No existing positions found for contestant {contestant}")
+        positions = stored_positions(contestant)
+        source = "the stored positions"
+    if positions:
+        logger.info(f"{contestant}: Recalculating from {len(positions)} positions of {source}")
+        _recalculate_from_positions(contestant, positions)
+    else:
+        logger.warning(f"{contestant}: No positions in {source}, nothing was changed")
     Contestant.objects.filter(pk=contestant.pk).update(track_version=F("track_version") + 1)
 
 

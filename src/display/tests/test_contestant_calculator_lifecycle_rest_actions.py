@@ -32,6 +32,7 @@ from display.models import (
     TeamTestScore,
 )
 from display.services import tracking_window
+from display.utilities.simulator_policy import FLIGHT_MODE_SIMULATOR
 from display.tests.test_termination_request_lifetime import preserve_termination_request
 from display.utilities.calculator_termination_utilities import is_termination_requested, request_termination
 from utilities.mock_utilities import TraccarMock
@@ -394,19 +395,19 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
             },
         )
 
-    @patch("display.viewsets.tracker_track", return_value=[TRACKER_POSITION])
-    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
+    @patch("display.viewsets.recalculate_existing_positions")
     @patch(
         "display.models.contestant.Contestant.flight_duration",
         new_callable=PropertyMock,
         return_value=datetime.timedelta(hours=1),
     )
     def test_creates_new_contestant_with_derived_schedule_and_moves_positions(
-        self, _mock_flight_duration, mock_recalculate, mock_tracker, *args
+        self, _mock_flight_duration, mock_recalculate, *args
     ):
         from display.models.contestant_utility_models import ContestantReceivedPosition
 
         old_pk = self.contestant.pk
+        Contestant.objects.filter(pk=old_pk).update(flight_mode=FLIGHT_MODE_SIMULATOR, is_test_flight=True)
         position_time = self.navigation_task.start_time + datetime.timedelta(minutes=5)
         ContestantReceivedPosition.objects.create(
             contestant=self.contestant, time=position_time, latitude=60.0, longitude=11.0
@@ -437,16 +438,16 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
         )
         self.assertEqual(new_contestant.contestantreceivedposition_set.count(), 1)
         self.assertEqual(new_contestant.contestantreceivedposition_set.first().time, position_time)
-        mock_recalculate.apply_async.assert_called_once_with((new_pk,))
-        # The tracker was asked for the positions of the new window
-        _contestant, tracker_start_time, finished_by_time = mock_tracker.call_args.args
-        self.assertEqual(tracker_start_time, new_contestant.tracker_start_time)
-        self.assertEqual(finished_by_time, new_contestant.finished_by_time)
+        # Replayed from the flight's own stored positions, moved to the replacement
+        mock_recalculate.delay.assert_called_once_with(new_pk)
+        # What the pilot declared goes along
+        self.assertEqual(new_contestant.flight_mode, FLIGHT_MODE_SIMULATOR)
+        self.assertTrue(new_contestant.is_test_flight)
 
-    @patch("display.viewsets.tracker_track", return_value=[TRACKER_POSITION])
-    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
-    def test_the_unchanged_starting_point_time_keeps_the_flight_s_window(self, mock_recalculate, _mock_tracker, *args):
+    @patch("display.viewsets.recalculate_existing_positions")
+    def test_the_unchanged_starting_point_time_keeps_the_flight_s_window(self, mock_recalculate, *args):
         # The time the dialog opens with, sent back to the millisecond: the flight is only scored again
+        self._store_a_position()
         original = Contestant.objects.get(pk=self.contestant.pk)
         starting_point_time = original.takeoff_time + datetime.timedelta(minutes=8)
         iso = starting_point_time.isoformat(timespec="milliseconds")
@@ -459,17 +460,16 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
         self.assertEqual(new_contestant.tracker_start_time, original.tracker_start_time)
         self.assertEqual(new_contestant.finished_by_time, original.finished_by_time)
         self.assertEqual(new_contestant.minutes_to_starting_point, 8)
-        mock_recalculate.apply_async.assert_called_once_with((new_contestant.pk,))
+        mock_recalculate.delay.assert_called_once_with(new_contestant.pk)
 
-    @patch("display.viewsets.tracker_track", return_value=[])
-    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
+    @patch("display.viewsets.recalculate_existing_positions")
     @patch(
         "display.models.contestant.Contestant.flight_duration",
         new_callable=PropertyMock,
         return_value=datetime.timedelta(hours=1),
     )
-    def test_refuses_without_positions_and_changes_nothing(
-        self, _mock_flight_duration, mock_recalculate, _mock_tracker, *args
+    def test_refuses_without_stored_positions_or_upload_and_changes_nothing(
+        self, _mock_flight_duration, mock_recalculate, *args
     ):
         starting_point_time = self.navigation_task.start_time + datetime.timedelta(hours=3)
 
@@ -483,28 +483,31 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
             [self.contestant.pk],
             list(Contestant.objects.filter(navigation_task=self.navigation_task).values_list("pk", flat=True)),
         )
-        mock_recalculate.apply_async.assert_not_called()
+        mock_recalculate.delay.assert_not_called()
+
+    def _store_a_position(self):
+        ContestantReceivedPosition.objects.create(
+            contestant=self.contestant, time=self.navigation_task.start_time, latitude=60.0, longitude=11.0
+        )
 
     def test_requires_starting_point_time(self, *args):
         response = self.client.post(self.url, data={}, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertTrue(Contestant.objects.filter(pk=self.contestant.pk).exists())
 
-    @patch("display.viewsets.tracker_track", return_value=[TRACKER_POSITION])
-    @patch("display.viewsets.recalculate_contestant_keeping_stored_positions")
+    @patch("display.viewsets.recalculate_existing_positions")
     @patch(
         "display.models.contestant.Contestant.flight_duration",
         new_callable=PropertyMock,
         return_value=datetime.timedelta(hours=1),
     )
-    def test_deleting_old_contestant_clears_its_team_test_score(
-        self, _mock_flight_duration, mock_recalculate, _mock_tracker, *args
-    ):
+    def test_deleting_old_contestant_clears_its_team_test_score(self, _mock_flight_duration, mock_recalculate, *args):
         # recalculate_with_start_time deletes the old contestant (a new one, with a new pk,
         # takes over its positions/track) - before the pre_delete(Contestant) signal added for
         # deleting a contestant outright, this was actually the worst case of that bug: the old
         # contestant's score for this navigation task's TaskTest would survive forever as an
         # orphan, since nothing about "replace this contestant" ever touched TeamTestScore.
+        self._store_a_position()
         team = self.contestant.team
         self.contestant.contestanttrack.update_score(77)
         task_test = self.navigation_task.tasktest

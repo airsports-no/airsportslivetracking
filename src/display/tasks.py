@@ -283,9 +283,8 @@ def recalculate_live_data_for_contestant(contestant_pk: int):
 @app.task
 def recalculate_contestant_keeping_stored_positions(contestant_pk: int):
     """
-    "Recalculate live track" and the replacement flight of "Recalculate with new start time"
-    (playback_tools.playback.recalculate_live_contestant): replays the uploaded track or the tracker's positions, and
-    changes nothing when there are none.
+    "Recalculate live track" (playback_tools.playback.recalculate_live_contestant): replays the uploaded track or the
+    tracker's positions, and changes nothing when there are none.
 
     A name of its own so that a worker still running the old code while a deploy rolls out (which deleted the stored
     positions and the uploaded track before loading from Traccar) cannot run it: it does not know the name and drops
@@ -312,8 +311,11 @@ def _recalculate_live_data(contestant_pk: int):
 
 @app.task
 def recalculate_existing_positions(contestant_pk: int):
-    """No longer sent by the views (see recalculate_contestant_keeping_stored_positions); kept for the messages of web
-    pods on the old code while a deploy rolls out."""
+    """
+    "Recalculate with new start time": replays the replacement flight's uploaded track or, without one, its stored
+    positions (playback_tools.playback.recalculate_from_existing_positions_sync). The old code under this name
+    replayed the stored positions as well, so a worker still running it during a deploy deletes nothing either.
+    """
     try:
         contestant = Contestant.objects.get(pk=contestant_pk)
     except ObjectDoesNotExist:

@@ -69,7 +69,7 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
             contestant=self.contestant, time=self.stored_time, latitude=60.5, longitude=11.5
         )
 
-    def recalculate(self, traccar_track=None, traccar_error=None):
+    def recalculate(self, traccar_track=None, traccar_error=None, recalculate=None):
         """
         Runs the recalculation with the calculator and its queue replaced: returns the positions given to the
         calculator (None when it was not started) and the mock of the Traccar fetch.
@@ -85,7 +85,7 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
             patch.object(Contestant, "get_traccar_track", get_traccar_track),
         ):
             contestant = Contestant.objects.get(pk=self.contestant.pk)
-            playback.recalculate_live_contestant(contestant)
+            (recalculate or playback.recalculate_live_contestant)(contestant)
         if not processor_class.called:
             return None, get_traccar_track
         self.assertTrue(processor_class.call_args.kwargs["recalculate"])
@@ -100,6 +100,11 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
         get_traccar_track.assert_not_called()
         self.assertEqual([{"latitude": 1, "longitude": 2}], queued)
         self.assertTrue(ContestantUploadedTrack.objects.filter(contestant=self.contestant).exists())
+
+    def test_a_failed_request_is_not_taken_for_a_flight_without_positions(self, *args):
+        _, get_traccar_track = self.recalculate(traccar_track=[])
+
+        get_traccar_track.assert_called_once_with(raise_on_failure=True)
 
     def test_without_positions_from_the_tracker_nothing_is_changed(self, *args):
         finished_by_time = Contestant.objects.get(pk=self.contestant.pk).finished_by_time
@@ -126,3 +131,20 @@ class TestRecalculateLiveTrackKeepsStoredPositions(APITestCase):
         self.assertEqual([position], queued)
         # Not deleted before the calculator starts: its reset (recalculate=True) replaces them
         self.assertEqual(1, ContestantReceivedPosition.objects.filter(contestant=self.contestant).count())
+
+    def test_with_new_start_time_the_stored_positions_are_replayed_without_the_tracker(self, *args):
+        queued, get_traccar_track = self.recalculate(
+            traccar_track=[{"latitude": 70, "longitude": 20}],
+            recalculate=playback.recalculate_from_existing_positions_sync,
+        )
+
+        get_traccar_track.assert_not_called()
+        self.assertEqual([(60.5, 11.5)], [(p["latitude"], p["longitude"]) for p in queued])
+
+    def test_with_new_start_time_an_uploaded_track_is_replayed_from_the_upload(self, *args):
+        ContestantUploadedTrack.objects.create(contestant=self.contestant, track=[{"latitude": 1, "longitude": 2}])
+
+        queued, _ = self.recalculate(recalculate=playback.recalculate_from_existing_positions_sync)
+
+        self.assertEqual([{"latitude": 1, "longitude": 2}], queued)
+        self.assertTrue(ContestantUploadedTrack.objects.filter(contestant=self.contestant).exists())

@@ -29,6 +29,10 @@ SESSION_LIFETIME = 3600
 REQUEST_TIMEOUT_SECONDS = 10
 
 
+class TraccarRequestFailed(Exception):
+    """A request to Traccar failed (an error status), as opposed to an answer without data."""
+
+
 class Traccar:
     def __init__(self, protocol, address, username, password):
         self.protocol = protocol
@@ -96,8 +100,12 @@ class Traccar:
         device_id: int,
         start_time: datetime.datetime,
         finish_time: datetime.datetime,
+        raise_on_failure: bool = False,
     ) -> List[Dict]:
         """
+        The device's positions between the times. A failed request is logged and gives no positions, or raises
+        TraccarRequestFailed with `raise_on_failure` (to tell a failure from a device without positions).
+
          {
         "id": 4565767,
         "attributes":
@@ -140,6 +148,10 @@ class Traccar:
             return response.json()
         else:
             logger.error(f"Failed fetching positions for device {device_id}, {response.text}")
+            if raise_on_failure:
+                raise TraccarRequestFailed(
+                    f"Traccar answered {response.status_code} for the positions of device {device_id}"
+                )
             return []
 
     def get_device_ids_for_contestant(self, contestant: "Contestant") -> List[int]:

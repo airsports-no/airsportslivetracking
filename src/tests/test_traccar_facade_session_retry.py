@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from traccar_facade import Traccar
+from traccar_facade import Traccar, TraccarRequestFailed
 
 
 def _make_response(status_code, json_data=None):
@@ -85,3 +85,23 @@ class TestTraccarSessionRetryOn401(SimpleTestCase):
         self.assertEqual(result, [])
         mock_get_authenticated_session.assert_called_once()
         session.get.assert_called_once()
+
+    @patch.object(Traccar, "get_authenticated_session")
+    def test_a_failure_raises_when_asked_to(self, mock_get_authenticated_session):
+        # "Recalculate live track" must tell a failed request (503) from a device without positions
+        session = MagicMock()
+        session.get.return_value = _make_response(503)
+        mock_get_authenticated_session.return_value = session
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        with self.assertRaises(TraccarRequestFailed):
+            self.traccar.get_positions_for_device_id(14565, now, now, raise_on_failure=True)
+
+    @patch.object(Traccar, "get_authenticated_session")
+    def test_an_empty_answer_does_not_raise(self, mock_get_authenticated_session):
+        session = MagicMock()
+        session.get.return_value = _make_response(200, json_data=[])
+        mock_get_authenticated_session.return_value = session
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        self.assertEqual([], self.traccar.get_positions_for_device_id(14565, now, now, raise_on_failure=True))

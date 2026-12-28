@@ -1480,14 +1480,10 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             return False
         return True
 
-    def get_traccar_track(
-        self,
-        tracker_start_time: Optional[datetime.datetime] = None,
-        finished_by_time: Optional[datetime.datetime] = None,
-    ) -> list[dict]:
+    def get_traccar_track(self, raise_on_failure: bool = False) -> list[dict]:
         """
-        Return the full track for the contestant interval (or the one given) from traccar. All available tracking for
-        the contestant is merged.
+        Return the full track for the contestant interval from traccar. All available tracking for the contestant is
+        merged. `raise_on_failure`: a failed request raises TraccarRequestFailed instead of counting as no positions.
         """
         traccar = get_traccar_instance()
         device_ids = traccar.get_device_ids_for_contestant(self)
@@ -1495,23 +1491,19 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
         tracks = []
         for device_id in device_ids:
             track = traccar.get_positions_for_device_id(
-                device_id, tracker_start_time or self.tracker_start_time, finished_by_time or self.finished_by_time
+                device_id, self.tracker_start_time, self.finished_by_time, raise_on_failure=raise_on_failure
             )
             augment_positions_from_traccar(track)
             tracks.append(track)
         logger.debug(f"Returned {len(tracks)} with lengths {', '.join([str(len(item)) for item in tracks])}")
         return merge_tracks(tracks)
 
-    def get_flymaster_track(
-        self,
-        tracker_start_time: Optional[datetime.datetime] = None,
-        finished_by_time: Optional[datetime.datetime] = None,
-    ) -> list[dict]:
+    def get_flymaster_track(self) -> list[dict]:
         track = []
         for report in FlymasterData.objects.filter(
             identifier=self.tracker_device_id,
-            timestamp__gte=tracker_start_time or self.tracker_start_time,
-            timestamp__lte=(finished_by_time or self.finished_by_time) + datetime.timedelta(minutes=1),
+            timestamp__gte=self.tracker_start_time,
+            timestamp__lte=self.finished_by_time + datetime.timedelta(minutes=1),
         ).order_by("timestamp"):
             contestant, identifier, positions = build_positions_from_flymaster(report.data)
             track.extend(positions)
