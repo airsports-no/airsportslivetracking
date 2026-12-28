@@ -44,6 +44,14 @@ log entry is given the time of its crossing (`time_cards_at_crossings`; the site
 A pilot of a gate-timed task with declared times (2.A1, 2.A2, 2.A4) can be told to declare a time at single points before flying
 (`declare_times`, by place: seconds added to the calculated time, `declare_shifted_times`); the flight then flies to the declared
 time, so that a video can show what a declaration changes.
+
+A turnpoint hunt pilot can also fly the round the other way (`reverse_gates`: the compulsory points declared and flown in the
+reverse of the shortest order, the targets placed on the way as usual), which 2.B2 scores like any other order, and a 2.B2 pilot
+can declare a fuel endurance (`fuel_endurance`, minutes after take-off): every gate crossed after it costs the fuel deadline
+penalty. Both are saved as a declaration before the flight, as the pilot's declaration page saves it, and the flight is then
+flown to it. `declare_sequence` makes every 2.B2 pilot declare the sequence it flies as well (where the declaration is optional): without
+a sequence the site lays each target's gate line along the list of compulsory points and targets, not the pilot's way, and a target can
+lie along the track and never be crossed (finding 2026-12-28).
 """
 
 import dataclasses
@@ -67,9 +75,14 @@ from display.services.synthetic_flight import Deviation, LateralOffset, Procedur
 from display.services.synthetic_flight_choices import (
     DEFAULT_CIRCLE_RADIUS_M,
     SyntheticFlightError,
+    _choose_hunt_order,
     _declare,
     _default_airborne_minutes,
+    _distance,
     _fresh,
+    _hunt_points,
+    _isoformat_utc,
+    _whole_seconds,
     synthetic_flight_for,
 )
 from display.services.test_flights import (
@@ -269,6 +282,70 @@ def parse_skip_gates(text: Optional[str]) -> dict[int, list[str]]:
             raise FlightsError(f"--skip-gates: {item.strip()!r} is not <place>:<gate>[,<gate>] (for example '2:WP 3').")
         skips.setdefault(int(place), []).extend(names)
     return skips
+
+
+def parse_fuel_endurance(text: Optional[str]) -> dict[int, int]:
+    """The declarations of --fuel-endurance: "<place>:<minutes>" separated by ',' or ';' (the place among the pilots made, 1 = the
+    first). Raises FlightsError for what it cannot read."""
+    minutes: dict[int, int] = {}
+    for item in re.split(r"[;,]", text or ""):
+        if not item.strip():
+            continue
+        place, separator, raw = item.partition(":")
+        if not separator or not place.strip().isdigit() or int(place) < 1 or not raw.strip().isdigit() or int(raw) < 1:
+            raise FlightsError(f"--fuel-endurance: {item.strip()!r} is not <place>:<minutes> (for example '3:9').")
+        minutes[int(place)] = int(raw)
+    return minutes
+
+
+def declare_hunt_round(
+    contestant,
+    *,
+    reverse: bool,
+    fuel_minutes: Optional[int],
+    targets: Sequence[str],
+    seed: int,
+    declare_sequence: bool = False,
+):
+    """Saves for a turnpoint hunt [contestant] the declaration the generator would make (a time at each compulsory point, in the
+    order of the shortest round, with the targets put on the way), but with the round flown the other way when [reverse], the
+    fuel endurance [fuel_minutes] (2.B2) when given, and the sequence flown also in 2.B2 when [declare_sequence] (2.A6 always
+    declares it). The flight generated afterwards flies this declaration. Returns the contestant read again."""
+    from display.utilities.task_types import TURNPOINT_HUNT, stored_task_type
+
+    definition = stored_task_type(contestant.navigation_task)
+    if fuel_minutes is not None and not definition.has_fuel_deadline:
+        raise SyntheticFlightError("--fuel-endurance is for the limited fuel turnpoint hunt (2.B2) only.")
+    contestant = _fresh(contestant)
+    projector = contestant.navigation_task.get_projector()
+    compulsory, available = _hunt_points(contestant, projector)
+    if len(compulsory) != 3:
+        raise SyntheticFlightError(f"The task needs three compulsory timed points, it has {len(compulsory)}.")
+    rng = random.Random(seed * 1000 + contestant.contestant_number)
+    shortest, _ = _choose_hunt_order(compulsory, {}, 0, rng)
+    if reverse:
+        shortest = list(reversed(shortest))
+    # The targets go where they add least to the round, as the generator puts them
+    from display.services.synthetic_flight_choices import _insert_targets
+
+    positions = {**compulsory, **available}
+    order, _ = _insert_targets(shortest, positions, sorted(available), len(targets) or 2, rng, targets)
+    speed = float(contestant.air_speed) * 1852.0 / 3600.0
+    start = contestant.takeoff_time + datetime.timedelta(minutes=contestant.minutes_to_starting_point)
+    flown = 0.0
+    times: dict[str, datetime.datetime] = {}
+    for index, name in enumerate(order):
+        if index:
+            flown += _distance(positions[order[index - 1]], positions[name])
+        if name in compulsory:
+            times[name] = start + datetime.timedelta(seconds=_whole_seconds(flown / speed))
+    declaration: dict = {"compulsory_point_times": {name: _isoformat_utc(time) for name, time in times.items()}}
+    if definition.key == TURNPOINT_HUNT or declare_sequence:
+        declaration["declared_sequence"] = order
+    if fuel_minutes is not None:
+        declaration["fuel_metadata"] = {"declared_endurance_minutes": fuel_minutes}
+    _declare(contestant, declaration)
+    return _fresh(contestant)
 
 
 def parse_declare_times(text: Optional[str]) -> dict[int, dict[str, float]]:
@@ -616,21 +693,39 @@ def _fly_family(
     reverse: bool = False,
     path: Optional[list[tuple[str, object]]] = None,
     targets: Sequence[str] = (),
+    fuel_minutes: Optional[int] = None,
+    declare_sequence: bool = False,
 ):
     """The flight of a pilot of a family other than the gate-timed one: the errors of family_errors, and when the generator
     refuses them for this route, the mild ones (timing), and then none. The plan says what was flown. [skip_gates] (poker run):
     gates this pilot leaves out as well, asked for by name, which are never dropped; [reverse] (poker run): the gates are flown from
     the last to the first. [path] (contract, hunts; the recipe `paths`): this pilot's errors instead, flown as asked or not at all.
-    [targets] (contract, hunts): catalogue points every pilot declares and flies (more may be chosen besides)."""
+    [targets] (contract, hunts): catalogue points every pilot declares and flies (more may be chosen besides). In a turnpoint hunt
+    [reverse] flies the round the other way, [fuel_minutes] (2.B2) declares that fuel endurance and [declare_sequence] (2.B2)
+    declares the sequence flown (declare_hunt_round)."""
     task = contestant.navigation_task
     number = contestant.contestant_number
+    if family == HUNT and (reverse or fuel_minutes is not None or declare_sequence):
+        contestant = declare_hunt_round(
+            contestant,
+            reverse=reverse,
+            fuel_minutes=fuel_minutes,
+            targets=targets,
+            seed=seed,
+            declare_sequence=declare_sequence,
+        )
+        reverse = False
+    elif fuel_minutes is not None or declare_sequence:
+        raise SyntheticFlightError("--fuel-endurance and --declare-sequence are for the turnpoint hunts only.")
     if path is not None:
         return _fly_family_path(contestant, plan, seed, family, path, targets)
     rng = random.Random(seed * 1000 + number)
     errors = family_errors(task, family, plan.role, rng, clean_seen, contestant)
     if skip_gates or reverse:
         if family != POKER_FAMILY:
-            raise SyntheticFlightError("--skip-gates and --reverse-gates are for a poker run only.")
+            raise SyntheticFlightError(
+                "--skip-gates is for a poker run only, --reverse-gates for a poker run and the turnpoint hunts."
+            )
         every = gate_names(task, family)["gates"]
         unknown = [gate for gate in skip_gates if gate not in every]
         if unknown:
@@ -744,6 +839,8 @@ def make_flight(
     reverse_gates: frozenset[int] = frozenset(),
     declare_times: Optional[dict[int, dict[str, float]]] = None,
     targets: Sequence[str] = (),
+    fuel_endurance: Optional[dict[int, int]] = None,
+    declare_sequence: bool = False,
 ):
     """The function that makes a pilot's flight on the route of the contestant's own task: the errors of the plan's role on the
     gates the route has (not the demonstration route's), by the family of the task type (see the module text).
@@ -769,7 +866,8 @@ def make_flight(
             if paths and plan.role == ROLE_WIDE_TURN:
                 rank = sorted(n for n, role in recipe_roles.items() if role == ROLE_WIDE_TURN).index(number)
                 path = paths[rank % len(paths)]
-            return _fly_family(
+            fuel_minutes = (fuel_endurance or {}).get(place)
+            flight = _fly_family(
                 contestant,
                 plan,
                 seed,
@@ -779,7 +877,16 @@ def make_flight(
                 reverse=place in reverse_gates,
                 path=path,
                 targets=targets,
+                fuel_minutes=fuel_minutes,
+                declare_sequence=declare_sequence,
             )
+            if family == HUNT and place in reverse_gates:
+                plan.extra = [*plan.extra, "the round of compulsory points flown the other way"]
+            if fuel_minutes is not None:
+                plan.extra = [*plan.extra, f"fuel endurance of {fuel_minutes} min declared"]
+            return flight
+        if fuel_endurance or declare_sequence:
+            raise SyntheticFlightError("--fuel-endurance and --declare-sequence are for the turnpoint hunts only.")
         if targets:
             raise SyntheticFlightError("--targets is for contract navigation and the turnpoint hunts.")
         if (skip_gates or reverse_gates) and family == GATE_TIMED:
@@ -1011,6 +1118,8 @@ def add_flights(
     reverse_gates: frozenset[int] = frozenset(),
     declare_times: Optional[dict[int, dict[str, float]]] = None,
     targets: Sequence[str] = (),
+    fuel_endurance: Optional[dict[int, int]] = None,
+    declare_sequence: bool = False,
 ) -> FlightsResult:
     """Replaces the pilots this made for the task with [flights] new ones with generated, scored flights (or, with
     [remove_only], only removes them). With [contestant_id], instead: the flight of that existing contestant of the task, and
@@ -1026,15 +1135,22 @@ def add_flights(
         raise FlightsError(f"The number of flights must be between 1 and {MAXIMUM_FLIGHTS}.")
     if recipe not in RECIPES:
         raise FlightsError(f"The recipe must be one of {', '.join(RECIPES)}.")
-    if contestant_id is not None and (skip_procedure_turns or skip_gates or reverse_gates or declare_times):
+    if contestant_id is not None and (
+        skip_procedure_turns or skip_gates or reverse_gates or declare_times or fuel_endurance
+    ):
         raise FlightsError(
-            "--skip-procedure-turns, --skip-gates, --reverse-gates and --declare-times choose among the pilots made: they cannot be "
-            "combined with --contestant."
+            "--skip-procedure-turns, --skip-gates, --reverse-gates, --declare-times and --fuel-endurance choose among the pilots "
+            "made: they cannot be combined with --contestant."
         )
-    beyond = [place for place in [*(skip_gates or {}), *reverse_gates, *(declare_times or {})] if place > flights]
+    beyond = [
+        place
+        for place in [*(skip_gates or {}), *reverse_gates, *(declare_times or {}), *(fuel_endurance or {})]
+        if place > flights
+    ]
     if beyond:
         raise FlightsError(
-            f"--skip-gates/--reverse-gates/--declare-times: pilot {beyond[0]} is not made (--flights is {flights})."
+            f"--skip-gates/--reverse-gates/--declare-times/--fuel-endurance: pilot {beyond[0]} is not made "
+            f"(--flights is {flights})."
         )
     if (recipe == RECIPE_PATHS) != bool(paths):
         raise FlightsError("--recipe paths needs --paths, and --paths belongs to --recipe paths.")
@@ -1094,6 +1210,8 @@ def add_flights(
                         reverse_gates,
                         declare_times,
                         targets,
+                        fuel_endurance,
+                        declare_sequence,
                     )
                 )
             time_cards_at_crossings(task)

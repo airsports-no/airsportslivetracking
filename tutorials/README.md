@@ -336,6 +336,12 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   `<point>:<seconds>s` (late at a compulsory point) or `<point>:skip` (a declared target left out); for example
   `--paths "CP2:25s;TP 3:skip"`. `--targets "TP 1,TP 2,TP 3"` makes every pilot declare and fly those catalogue points (by default the
   generator picks some at random). `scripts/task2.a6.ts` uses both: 1000, 880 (CP2 25 s late) and 640 (TP 3 and the sequence bonus lost).
+  For the hunts (since 2026-12-28) `--reverse-gates <places>` makes those pilots declare and fly the round of compulsory points the other
+  way, `--fuel-endurance "3:12"` (2.B2) makes the third pilot declare a fuel endurance of 12 minutes (every gate crossed after it, counted
+  from take-off, costs the fuel deadline penalty), and `--declare-sequence` (2.B2) makes every pilot declare the sequence it flies. Use the
+  last in 2.B2: without a declared sequence the site lays each target's gate line along its own list of points, and a target whose line
+  lies along the track is never scored (finding 2026-12-28). `scripts/task2.b2.ts` flies `--recipe clean --targets "TP 1,TP 2,TP 3"
+  --declare-sequence --reverse-gates 2 --fuel-endurance 3:12`: 1000, 1000 (the other way round) and 800 (TP 3 and CP3 after the endurance).
 - **The circle** (2.A7; since 2026-12-27): `--recipe paths` takes `radius:<Rmin>-<Rmax>` (the radius varies between them over every
   turn) and `beside:<metres>` (the circle flown round a point that far beyond CM along the run in; CM is outside it when that is more
   than the radius). `scripts/task2.a7.ts` flies `--paths "radius:450-550;beside:1200"`: 249 (a perfect 500 m circle, Rmin 499 on the
@@ -344,6 +350,11 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   blocks the only local Celery worker (flight orders included) for good (finding 2026-12-27). Right after Save Route, run
   `backend("tutorial_skip_thumbnail", ["--owner", account.email, "--route", ROUTE])` in a hidden part: it kills that thumbnail task
   (development only).
+- **A Celery worker older than the code** (development): the worker's main process imports the site once and forks every task process
+  from it, so it keeps making flight orders (and route thumbnails) with the code it was started with until its container is restarted.
+  `backend("tutorial_flight_order", ["--owner", account.email, "--contestant", String(id), "--json"])`, run hidden before `flightOrder()`,
+  makes the flight order in the command's own process with the code on disk and stores it where the site keeps it, so `flightOrder()`
+  finds it complete (development only; `scripts/task2.b2.ts` uses it, since the worker of 2026-12-28 predated the hunt flight orders of #908).
 - **Procedure turns.** Every pilot of a gate-timed task flies the procedure turns its route asks for (a turn of 90 degrees or more at a
   turning point, in a task whose scorecard uses procedure turns, such as FAI Precision 2020): on past the gate, the long way round, and
   back across it onto the next leg. Until 2026-12-27 they flew straight on and every pilot got the missed procedure turn's 200 points.

@@ -129,7 +129,21 @@ class Command(BaseCommand):
         parser.add_argument(
             "--reverse-gates",
             metavar="PILOTS",
-            help="Poker run: the pilots (places among the pilots made, separated by ',') who fly the gates from the last to the first.",
+            help="Poker run: the pilots (places among the pilots made, separated by ',') who fly the gates from the last to the first. "
+            "Turnpoint hunts: the pilots who declare and fly the round of compulsory points the other way.",
+        )
+        parser.add_argument(
+            "--fuel-endurance",
+            metavar="PILOTS",
+            help="Limited fuel turnpoint hunt (2.B2): the given pilots declare a fuel endurance before they fly, as '<place>:<minutes>' "
+            "(minutes after take-off; several pilots separated by ','), e.g. '3:9'. Every gate crossed after it costs the "
+            "scorecard's fuel deadline penalty.",
+        )
+        parser.add_argument(
+            "--declare-sequence",
+            action="store_true",
+            help="Limited fuel turnpoint hunt (2.B2): every pilot also declares the sequence it flies (optional in 2.B2), so that "
+            "each target's gate line lies across the pilot's way.",
         )
         parser.add_argument(
             "--declare-times",
@@ -167,6 +181,8 @@ class Command(BaseCommand):
                 skip_gates=tutorial_flights.parse_skip_gates(options["skip_gates"]),
                 reverse_gates=tutorial_flights.parse_places(options["reverse_gates"], "--reverse-gates"),
                 declare_times=tutorial_flights.parse_declare_times(options["declare_times"]),
+                fuel_endurance=tutorial_flights.parse_fuel_endurance(options["fuel_endurance"]),
+                declare_sequence=options["declare_sequence"],
                 targets=[name.strip() for name in (options["targets"] or "").split(",") if name.strip()],
             )
         except SeedError as error:  # FlightsError is one

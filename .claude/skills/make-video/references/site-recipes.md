@@ -29,6 +29,47 @@ Recording size in these notes is 1920x1080 unless stated.
 - **Recording**: the generation page's spinners (and the photo page's loading animation) make thousands of frames during a hidden wait: the first recording was 10,443 files and the render refused it. Wait on a still page instead (the status JSON `/display/api/navigationtask/<t>/getflightordersstatus/`, polled with `page.request`), then open the page again: it shows the ticks. Four flight orders with photo pages took about 1.5 min. Record 7 min, render 2.5 min.
 - **Findings, 2026-12-27, not fixed**: (1) the generation page's Takeoff Time column shows UTC (08:55 for a 09:55 Oslo take-off): the template's `date` filter converts `takeoff_time_local` back to the server's time zone (`out/findings/flight-orders-takeoff-time-shown-in-utc-2026-12-27.png`, task page for comparison `...-task-page-takeoff-local-...png`). (2) The flight order map's title line is cut at both page edges ("rack: 'Elmwood ...' ... LN-DM2721-"), and the scale note under the map is printed in literal quotes (`out/findings/flight-orders-map-title-cut-at-both-edges-2026-12-27.png`).
 
+## 2.B2 Limited fuel turnpoint hunt: free order, fuel endurance, the stale Celery worker (checked 2026-12-28, making task2.b2)
+
+- **Facts** (code: `utilities/task_types.py` `LIMITED_FUEL_TURNPOINT_HUNT` (`free_order_gate_matching`, `has_fuel_deadline`, declaration
+  optional), `calculators/gate_calculator.py` `_score_limited_fuel_deadline` (each gate crossed after take-off + the declared minutes costs
+  `fuel_deadline_penalty`, 100), `services/contestant_task_compiler.py` `_build_turnpoint_hunt_payload` / effective waypoints; docs
+  `11_CIMA_Task_Guide.md` 2.B2): the route is that of 2.A6 (`scripts/task2.a6.ts`'s layout works). Guide choice
+  `getByRole("button", { name: /^2\.B2 Limited fuel turnpoint hunt/ })`, same steps and point names as 2.A6. Task type option
+  "2.B2 Limited fuel turnpoint hunt", scorecard "CIMA Precision 2026", no Continue dialog. The task dialog's "How this task is scored" box
+  only says best pilot / share; the scorecard page's box lists "may be flown in any order and direction" and the fuel penalty
+  (`getByText(/may be flown in any order/)`). Scorecard Duration > Advanced (9): `#fuel_deadline_penalty` (100), no sequence bonus used.
+  Declaration page: cards "Times", "Your targets, in order" and `.card` with "Fuel endurance (optional)" (input "Fuel endurance in minutes").
+- **Generated flights** (tool changes 2026-12-28 in `services/tutorial_flights.py`, `declare_hunt_round`): `--reverse-gates` now also
+  works for the hunts (the round of compulsory points declared and flown the other way), `--fuel-endurance "<place>:<minutes>"` (2.B2)
+  and `--declare-sequence` (2.B2: every pilot declares the sequence it flies). `--flights 3 --recipe clean --targets "TP 1,TP 2,TP 3"
+  --declare-sequence --reverse-gates 2 --fuel-endurance 3:12 --spacing-seconds 40-60` gives 1000 (Ace Demo, 105 kt, CP1 06:20:00 to CP3
+  06:27:14), 1000 (Chuck the Pilot, 80 kt, CP3 06:20:45 to CP1 06:30:14) and 800 (Wanda Windsock, 70 kt, take-off 06:16:31, endurance
+  ends 06:28:31: TP 3 and CP3 cost 100 each). Ace and Chuck cross TP 2 within seven seconds of each other.
+- **Finding 2026-12-28, not fixed** (`tutorials/out/findings/task2.b2-target-gate-line-along-track-not-scored-2026-12-28.png`): in 2.B2
+  without a declared sequence the effective route is the compulsory points in time order with every target appended
+  (`free_order_gate_matching` branch), and `calculate_and_update_legs` lays each target's gate line by that list, not by the pilot's way.
+  On the 2.A6 layout TP 1's line lies along the track from CP1 to CP2, so TP 1 is never scored for any pilot (900 of 1000 at best), while
+  the docs say every crossing scores. The live map also draws that list as blue lines (CP3 to TP 1 to TP 2 ...) and labels the targets
+  with a placeholder time ("TP 1 06:20:00"). The video works round it with `--declare-sequence` and says nothing false about it.
+- **Finding 2026-12-28, minor**: the hunt flight order's page 2 is empty (only "Flight order generated at ..."); the "Compulsory points
+  and targets" table is on page 3, the map on page 4. Zoom with `zoomPdf(3, ...)` / `zoomPdf(4, ...)`: `zoomPdf` takes the PDF's page
+  number, not the index among `showPdf`'s `pages`.
+- **#908 and #909 checked**: the flight order of a hunt works (table, "Your declared sequence is your plan ...", "Declared fuel
+  endurance: 12 minutes. Each gate passed after 06:28:31 costs 100 points."), and the live map ranking, follow bar and log show the hunt
+  scores (1000/1000/800). Selecting a pilot now sets the replay clock to that pilot's landing (#906), so the "select the last to land
+  first" workaround of 2.A2/2.A6 is no longer needed; but the ranking then shows the other pilots' scores at that moment, so the video
+  switches pilots in hidden parts.
+- **The local Celery worker runs old code** (environment, not the site): `tracker_celery`'s main process was started on 2026-12-12 and
+  forks every task process from it, so the route thumbnail still hung (10 GB) and the hunt flight order still failed with
+  `'NoneType' object has no attribute 'strftime'` although the code on disk has #908. Without restarting the container: keep
+  `tutorial_skip_thumbnail` after Save Route, and make the flight order with the new `tutorial_flight_order --owner ... --contestant <id>`
+  (runs the task function in the command's own process, stores it where `flightOrder()` finds it complete).
+- **Live map with nobody selected**: only the targets are drawn (blue circles), not the compulsory points; the map fits the targets, so
+  one wheel step out (`page.mouse.wheel(0, 120)` over the map) shows CP1 and CP3. `keyboard.press("Minus")` did nothing without a
+  selected pilot. Replay `&speed=10&time=<busy start - 5 s>`: asides with pauses 6, 20, 26 and 20 s put the lines at the start, TP 2 and
+  Wanda's endurance (the edit stretches them; check the frames).
+
 ## 2.A8 Precision navigation ANR: corridor, 2000 points, a fixed scale (checked 2026-12-27, making task2.a8)
 
 - **Facts** (code: `utilities/task_types.py` `ANR_CATALOGUE` (`QMAX_ABSOLUTE`, `fixed_quality=2000`, `absolute_reference=2000`, `start_finish_gate_width_nm=0.6`, pipeline `PIPELINE_ANR_STYLE`), `default_scorecards/default_scorecard_cima_anr.py` ("CIMA ANR 2026": FAI ANR 2022 with 1 s grace at SP/FP, take-off 100, backtracking no maximum); docs `11_CIMA_Task_Guide.md` 2.A8): guide choice `getByRole("button", { name: /^2\.A8 Precision navigation ANR/ })` (label of `taskTemplates.ts` `cima_a8`), one step `[data-step="route_waypoint"]`, points Start, WP 2..., Finish. Task type option `.my-react-select__option` `getByText(/^2\.A8/)` ("2.A8 Precision navigation Air Nav Race (ANR)"), then the Parameters step (Rounded corners, `getByLabel("Corridor width (NM)")`, Next disabled until a width), scorecard "CIMA ANR 2026", no Continue dialog, no declaration. The scorecard page's "How this task is scored" `getByText(/raw points are made of/).locator("xpath=following-sibling::ul[1]")` has six `li`: 2000 points, corridor, SP/FP timing, take-off, route to SP/from FP, backtracking; the scale is `getByText(/^From raw points to the task score/)` + `following-sibling::p[1]`; the Corridor card `getByRole("button", { name: /^Corridor/ })` opens its three fields without an Advanced toggle.
