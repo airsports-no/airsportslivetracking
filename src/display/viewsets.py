@@ -293,8 +293,8 @@ from display.tasks import (
     prepared_pdf_cache_key,
     import_gpx_track,
     person_picture_background_cache_key,
+    recalculate_contestant_keeping_stored_positions,
     recalculate_existing_positions,
-    recalculate_live_data_for_contestant,
     remove_person_picture_background_task,
 )
 from display.utilities.calculator_running_utilities import is_calculator_running, is_dispatch_pending
@@ -310,7 +310,7 @@ from display.utilities.task_types import (
 from display.utilities.show_slug_choices import ShowChoicesMetadata
 from display.utilities.tracking_definitions import TrackingService
 from live_tracking_map import settings
-from playback_tools.playback import summarise_gpx_points, validate_gpx_file
+from playback_tools.playback import has_uploaded_track, summarise_gpx_points, tracker_track, validate_gpx_file
 from websocket_channels import WebsocketFacade, generate_contestant_data_block
 
 
@@ -4035,6 +4035,11 @@ def _recalculate_finish_of_saved_flight(flight: Contestant, data: dict) -> None:
         data["finished_by_time"] = finish
 
 
+# A starting-point time this close to the flight's current one is the one "Recalculate with new start time" opened with,
+# sent back unchanged (the page sends it to the millisecond; a changed time differs by at least a second)
+UNCHANGED_STARTING_POINT_TOLERANCE = datetime.timedelta(milliseconds=500)
+
+
 @extend_schema_view(
     **{
         action_name: extend_schema(parameters=_NAVIGATION_TASK_NESTED_PATH_PARAMETERS)
@@ -4792,8 +4797,10 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
     @action(detail=True, methods=["post"])
     def recalculate_track(self, request, pk=None, **kwargs):
         """
-        Resets the track and score, then re-requests the contestant's track from Traccar and
-        recalculates from it - discarding any manually uploaded GPX track in the process.
+        Scores the flight again (playback_tools.playback.recalculate_live_contestant, on Celery) from its uploaded track
+        or, without one, from its track loaded again from the tracker. Refused, with nothing changed, when that source has
+        no positions for the flight; nothing is deleted here either way (the calculator replaces the stored positions
+        when it starts with the new ones).
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         if is_calculator_running(contestant.pk):
@@ -4801,9 +4808,48 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 {"detail": "Calculator is running, terminate it or wait until it is terminated."},
                 status=status.HTTP_409_CONFLICT,
             )
-        contestant.reset_track_and_score()
-        recalculate_live_data_for_contestant.apply_async((contestant.pk,))
-        return Response({"detail": "Started loading track."})
+        refusal = self._refusal_without_positions(contestant)
+        if refusal is not None:
+            return refusal
+        recalculate_contestant_keeping_stored_positions.apply_async((contestant.pk,))
+        return Response({"detail": self._queued_message(contestant)})
+
+    @staticmethod
+    def _queued_message(contestant) -> str:
+        source = "its uploaded track" if has_uploaded_track(contestant) else "its track loaded again from the tracker"
+        return f"Recalculation queued: the flight is scored again from {source} when a worker takes it."
+
+    @staticmethod
+    def _refusal_without_positions(contestant) -> Optional[Response]:
+        """
+        "Recalculate live track" replays the uploaded track or, without one, the tracker's positions in the flight's
+        window. None when there are positions to replay, otherwise the refusal (nothing has been changed).
+        """
+        if has_uploaded_track(contestant):
+            if contestant.contestantuploadedtrack.track:
+                return None
+            return Response(
+                {"detail": "The uploaded track of this flight has no positions. Nothing was changed."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        try:
+            positions = tracker_track(contestant)
+        except Exception:
+            # TraccarRequestFailed (an error status) or no connection at all
+            logger.exception(f"{contestant}: Could not load the track from the tracker")
+            return Response(
+                {"detail": "The track could not be loaded from the tracker. Nothing was changed; try again later."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if positions:
+            return None
+        return Response(
+            {
+                "detail": "The tracker has no positions for this flight in its tracking window, and it has no uploaded "
+                "track. Nothing was changed."
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
 
     def _assert_contestant_in_url_scope(self, contestant) -> None:
         """
@@ -5006,20 +5052,48 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
         Replaces the contestant with a new one sharing the same team/positions/uploaded track,
         but a new starting-point time (and therefore new takeoff/tracker-start/finished-by
         times derived from it) - the contestant_number unique-per-task constraint means this
-        can't be done as a simple in-place update. All current scores are discarded and
-        recalculation is triggered against the moved positions. Returns the new contestant
-        (its pk differs from the one this action was called on).
+        can't be done as a simple in-place update. All current scores are discarded and the
+        new contestant is recalculated from its uploaded track or, without one, from the flight's
+        own stored positions (moved to it); the tracker is not asked. Refused with nothing changed
+        when there are none. Returns the new contestant (its pk differs from the one this action
+        was called on).
         """
         contestant = self.get_object()  # This is important, this is where the object permissions are checked
         serialiser = self.get_serializer(data=request.data)
         serialiser.is_valid(raise_exception=True)
         starting_point_time = serialiser.validated_data["starting_point_time"]
         navigation_task = contestant.navigation_task
+        # The flight's own minutes from take-off to the starting point (the task's are only the default of new flights)
+        minutes_to_starting_point = contestant.minutes_to_starting_point
+        current_starting_point_time = contestant.takeoff_time + datetime.timedelta(minutes=minutes_to_starting_point)
 
-        takeoff_time = starting_point_time - datetime.timedelta(minutes=navigation_task.minutes_to_starting_point)
-        tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
-        # Whole seconds, rounded up as every finish is (display.services.tracking_window): the duration comes from gate times
-        finished_by_time = tracking_window.whole_seconds_up(starting_point_time + contestant.flight_duration)
+        unchanged = abs(starting_point_time - current_starting_point_time) < UNCHANGED_STARTING_POINT_TOLERANCE
+        if unchanged:
+            # The time the dialog opened with, sent back unchanged: only score the flight again, in its own window
+            takeoff_time = contestant.takeoff_time
+            tracker_start_time = contestant.tracker_start_time
+            finished_by_time = contestant.finished_by_time
+        else:
+            takeoff_time = starting_point_time - datetime.timedelta(minutes=minutes_to_starting_point)
+            tracker_start_time = takeoff_time - datetime.timedelta(minutes=10)
+            # Whole seconds, rounded up as every finish is (display.services.tracking_window): the duration comes from
+            # gate times
+            finished_by_time = tracking_window.whole_seconds_up(starting_point_time + contestant.flight_duration)
+
+        # Replayed from the uploaded track or, without one, the flight's own stored positions (moved to the replacement):
+        # refused, before anything is changed, when there are none
+        if has_uploaded_track(contestant):
+            has_positions = bool(contestant.contestantuploadedtrack.track)
+        else:
+            has_positions = contestant.contestantreceivedposition_set.filter(interpolated=False).exists()
+        if not has_positions:
+            return Response(
+                {
+                    "detail": "This flight has no stored positions and no uploaded track to recalculate from. "
+                    "Nothing was changed."
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
         with transaction.atomic():
             original_number = contestant.contestant_number
@@ -5036,7 +5110,7 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 takeoff_time=takeoff_time,
                 tracker_start_time=tracker_start_time,
                 finished_by_time=finished_by_time,
-                minutes_to_starting_point=navigation_task.minutes_to_starting_point,
+                minutes_to_starting_point=minutes_to_starting_point,
                 air_speed=contestant.air_speed,
                 wind_speed=contestant.wind_speed,
                 wind_direction=contestant.wind_direction,
@@ -5046,6 +5120,14 @@ class ContestantViewSet(NavigationTaskInContestMixin, ModelViewSet):
                 competition_class_longform=contestant.competition_class_longform,
                 competition_class_shortform=contestant.competition_class_shortform,
                 schedule_locked=contestant.schedule_locked,
+                flight_mode=contestant.flight_mode,
+                has_been_tracked_by_simulator=contestant.has_been_tracked_by_simulator,
+                self_registered=contestant.self_registered,
+                blocked_positions_at=contestant.blocked_positions_at,
+                mock_positions_at=contestant.mock_positions_at,
+                is_test_flight=contestant.is_test_flight,
+                # Absolute gate times hold only while the flight keeps its times
+                predefined_gate_times=contestant.predefined_gate_times if unchanged else None,
             )
             ContestantReceivedPosition.objects.filter(contestant=contestant).update(contestant=new_contestant)
             try:

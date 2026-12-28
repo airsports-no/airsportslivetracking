@@ -47,7 +47,9 @@ const ContestantActionsMenu: React.FC<ContestantActionsMenuProps> = ({
   const flightSummaryModalRef = useRef<FlightSummaryModalHandle>(null);
 
   const handleRecalculateTrack = async () => {
-    if (recalculating || !window.confirm('Reset the track/score and reload it from the tracker?')) return;
+    if (recalculating || !window.confirm(
+        'Score this flight again from its track loaded again from the tracker (or from its uploaded track, if it has one)? If there are no positions, nothing is changed.'
+      )) return;
     setRecalculating(true);
     try {
       await recalculateTrack(contestId, navigationTaskId, contestant.pk);
@@ -203,6 +205,8 @@ const ContestantActionsMenu: React.FC<ContestantActionsMenuProps> = ({
             contestId={contestId}
             navigationTaskId={navigationTaskId}
             contestantId={contestant.pk}
+            takeoffTime={contestant.takeoff_time}
+            minutesToStartingPoint={contestant.minutes_to_starting_point}
             onRecalculated={onRefresh}
           />
           {isPokerRun && (

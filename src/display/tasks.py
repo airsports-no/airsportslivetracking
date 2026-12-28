@@ -272,22 +272,50 @@ def debug():
 
 @app.task
 def recalculate_live_data_for_contestant(contestant_pk: int):
+    """
+    The name the web pods sent "Recalculate live track" under before it kept the stored positions (they reset the
+    flight themselves before sending it). Kept, doing the same as recalculate_contestant_keeping_stored_positions, for
+    the messages sent under it while a deploy rolls out.
+    """
+    _recalculate_live_data(contestant_pk)
+
+
+@app.task
+def recalculate_contestant_keeping_stored_positions(contestant_pk: int):
+    """
+    "Recalculate live track" (playback_tools.playback.recalculate_live_contestant): replays the uploaded track or the
+    tracker's positions, and changes nothing when there are none.
+
+    A name of its own so that a worker still running the old code while a deploy rolls out (which deleted the stored
+    positions and the uploaded track before loading from Traccar) cannot run it: it does not know the name and drops
+    the message, so at worst a recalculation queued in that window does not happen (the views say "queued", not
+    "done") and is asked for again; nothing is deleted.
+    """
+    _recalculate_live_data(contestant_pk)
+
+
+def _recalculate_live_data(contestant_pk: int):
     try:
         contestant = Contestant.objects.get(pk=contestant_pk)
     except ObjectDoesNotExist:
         logger.exception("Could not find contestant for contestant key {}".format(contestant_pk))
         return
-    logger.info(f"{contestant}: About recalculate traccar track")
+    logger.info(f"{contestant}: About to recalculate the track")
     try:
         from playback_tools.playback import recalculate_live_contestant
 
         recalculate_live_contestant(contestant)
     except:
-        logger.exception("Exception in revert_gpx_track_to_traccar")
+        logger.exception("Exception in recalculate_live_contestant")
 
 
 @app.task
 def recalculate_existing_positions(contestant_pk: int):
+    """
+    "Recalculate with new start time": replays the replacement flight's uploaded track or, without one, its stored
+    positions (playback_tools.playback.recalculate_from_existing_positions_sync). The old code under this name
+    replayed the stored positions as well, so a worker still running it during a deploy deletes nothing either.
+    """
     try:
         contestant = Contestant.objects.get(pk=contestant_pk)
     except ObjectDoesNotExist:

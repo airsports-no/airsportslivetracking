@@ -1480,17 +1480,19 @@ Flying off track by more than {"{:.0f}".format(scorecard.backtracking_bearing_di
             return False
         return True
 
-    def get_traccar_track(self) -> list[dict]:
+    def get_traccar_track(self, raise_on_failure: bool = False) -> list[dict]:
         """
         Return the full track for the contestant interval from traccar. All available tracking for the contestant is
-        merged.
+        merged. `raise_on_failure`: a failed request raises TraccarRequestFailed instead of counting as no positions.
         """
         traccar = get_traccar_instance()
         device_ids = traccar.get_device_ids_for_contestant(self)
 
         tracks = []
         for device_id in device_ids:
-            track = traccar.get_positions_for_device_id(device_id, self.tracker_start_time, self.finished_by_time)
+            track = traccar.get_positions_for_device_id(
+                device_id, self.tracker_start_time, self.finished_by_time, raise_on_failure=raise_on_failure
+            )
             augment_positions_from_traccar(track)
             tracks.append(track)
         logger.debug(f"Returned {len(tracks)} with lengths {', '.join([str(len(item)) for item in tracks])}")

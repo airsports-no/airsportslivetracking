@@ -82,7 +82,7 @@ The same explanation, "How this task is scored", is on the task's page, at the t
 
 ### Tuning the scorecard for your CIMA task
 
-On the task's page, open the **Scorecard**. This is the private copy. Press **Save changes** to keep your changes. The scores of the task are then worked out again. The groups are:
+On the task's page, open the **Scorecard**. This is the private copy. Press **Save changes** to keep your changes. Saving works the scores of flights already flown out again at once: each flight's raw points are rebuilt from the penalties already logged for it, with the starting points and theoretical maximum of the new scorecard, and its task score with the new **Task value** and **Scaled to**. A penalty already logged keeps the value it was given, though: for changed penalty values, recalculate each flown flight (**Actions** → **Recalculate live track** or **Recalculate with new start time** on the task's page), which replays the flight and logs its penalties again. The groups are:
 
 | Group | Fields (as labelled) | Used by |
 |---|---|---|

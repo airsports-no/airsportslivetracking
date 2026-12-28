@@ -58,3 +58,26 @@ export const createLatestGuard = () => {
     },
   };
 };
+
+/** The instant the flight crosses the starting point by its schedule: take-off plus its own minutes to the starting point. */
+export const scheduledStartingPoint = (takeoffTime: string, minutesToStartingPoint: number): Date | null => {
+  const takeoff = new Date(takeoffTime);
+  if (Number.isNaN(takeoff.getTime())) return null;
+  return new Date(takeoff.getTime() + (minutesToStartingPoint || 0) * 60_000);
+};
+
+/**
+ * The flight's current starting-point time as a datetime-local value (browser time, whole seconds), for the field of
+ * "Recalculate with new start time". Only for showing: sent back unchanged, the exact instant of
+ * scheduledStartingPoint is sent instead, since a wall-clock time can be ambiguous (the hour repeated when daylight
+ * saving time ends) and has no milliseconds.
+ */
+export const currentStartingPointValue = (takeoffTime: string, minutesToStartingPoint: number): string => {
+  const date = scheduledStartingPoint(takeoffTime, minutesToStartingPoint);
+  if (!date) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  );
+};

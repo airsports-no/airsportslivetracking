@@ -179,6 +179,8 @@ class RecalculationQueueTest(SimpleTestCase):
         contestant.finished_by_time = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
         contestant.tracking_service = TrackingService.TRACCAR
         contestant.get_traccar_track.return_value = [{"id": 1}]
+        # No uploaded track (Django raises RelatedObjectDoesNotExist, an AttributeError), so the track is the tracker's
+        del contestant.contestantuploadedtrack
 
         with self.assertRaises(RuntimeError):
             recalculate_live_contestant(contestant)
