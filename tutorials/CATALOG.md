@@ -38,7 +38,7 @@ One video per task type, each from an empty map to a flown and scored task, in t
 | C7 | `task2.a7` | Task 2.A7 Circle | draft (awaiting review) (2026-12-27; three circles: 249, 159 with the radius 450 to 550 m, 0 with CM outside, made with the new `--paths "radius:450-550;beside:1200"`; no flight order chapter, because the 2.A7 flight order fails like 2.A6; results read from the penalties window, as the live map ranking ignores the circle score; website findings, see site-recipes) |
 | C8 | `task2.a8` | Task 2.A8 Precision navigation Air Nav Race | draft (awaiting review) (2026-12-27; three pilots: 1000, 843 with 110 s outside the corridor, 964 with the finish 25 s late; fixed scale of 2000 points; two website findings, see site-recipes) |
 | C9 | `task2.b2` | Task 2.B2 Limited fuel turnpoint hunt | draft (awaiting review) (2026-12-28; three pilots: 1000 clockwise, 1000 the other way round, 800 with a 12-minute fuel endurance (TP 3 and CP3 after it); flight order made with the new `tutorial_flight_order`, as the local Celery worker predates #908; new `--reverse-gates` for hunts, `--fuel-endurance`, `--declare-sequence`; website finding: without a declared sequence a target can never be scored, see site-recipes) |
-| C10 | `task2.b3` | Task 2.B3 Duration | planned |
+| C10 | `task2.b3` | Task 2.B3 Duration | draft (awaiting review) (2026-12-28; landing area and both gates round the runway of Hamar Stafsberg; three pilots: 1000 (ten minutes), 600 (six), 500 (ten, landed outside the area) made with the new `--paths "airborne:6;landing:outside"`; flight order with `tutorial_flight_order`; website finding: the live map never finds a 2.B3 route and opens over London, see site-recipes) |
 
 ## For pilots
 

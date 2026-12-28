@@ -171,6 +171,12 @@ PATH_CIRCLE_BESIDE = "beside"
 # alike (a pilot held before take-off): scored against the planned start time every gate is late, and recalculated with the
 # start time moved by as much ("Recalculate with new start time") the flight is on time again.
 PATH_LATE_START = "late"
+# The duration task (2.B3) has no gates to be wide of or late at either: its items of --paths are "airborne:<minutes>" (the pilot
+# stays in the air that many minutes, where the perfect first pilot flies the default) and "landing:outside" (the aircraft comes to
+# rest beyond the landing area, which costs the landing outside the area penalty).
+PATH_DURATION_AIRBORNE = "airborne"
+PATH_DURATION_LANDING = "landing"
+PATH_OUTSIDE = "outside"
 _RANGE = re.compile(r"^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$")
 
 
@@ -188,7 +194,7 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
             gate, separator, raw = item.rpartition(":")
             raw = raw.strip()
             value: object = None
-            if raw.lower() in (PATH_CUT, PATH_SKIP):
+            if raw.lower() in (PATH_CUT, PATH_SKIP, PATH_OUTSIDE):
                 value = raw.lower()
             elif _RANGE.match(raw):
                 low, high = _RANGE.match(raw).groups()
@@ -204,8 +210,8 @@ def parse_paths(text: Optional[str]) -> list[list[tuple[str, object]]]:
             if not separator or not gate.strip() or value is None:
                 raise FlightsError(
                     f"--paths: {item.strip()!r} is not <gate>:<metres>, <gate>:<seconds>s, <gate>:cut, <point>:skip, "
-                    "radius:<Rmin>-<Rmax> or beside:<metres> (for example 'WP 3:-700', 'WP 3:15s', 'WP 3:cut', 'TP 2:skip', "
-                    "'radius:450-550' or 'beside:1200')."
+                    "radius:<Rmin>-<Rmax>, beside:<metres>, airborne:<minutes> or landing:outside (for example 'WP 3:-700', "
+                    "'WP 3:15s', 'WP 3:cut', 'TP 2:skip', 'radius:450-550', 'beside:1200', 'airborne:6' or 'landing:outside')."
                 )
             offsets.append((gate.strip(), value))
         if offsets:
@@ -786,12 +792,24 @@ def _fly_family_path(
     """A contract or hunt pilot's flight with exactly the errors of [path] (the recipe `paths`): "<gate>:<seconds>s" late at a
     timed point, "<point>:skip" a declared catalogue point not flown, "<gate>:<metres>" wide of a gate. No fallback: a path that
     cannot be flown fails the command rather than become another flight unseen."""
-    if family not in (CONTRACT, HUNT, CIRCLE_FAMILY):
+    if family not in (CONTRACT, HUNT, CIRCLE_FAMILY, DURATION_FAMILY):
         raise SyntheticFlightError(
-            "--paths is for gate-timed tasks, contract navigation, the turnpoint hunts and the circle, not for this task type."
+            "--paths is for gate-timed tasks, contract navigation, the turnpoint hunts, the circle and the duration task, not for "
+            "this task type."
         )
     errors: list[dict] = []
     for gate, value in path:
+        if family == DURATION_FAMILY:
+            if gate == PATH_DURATION_AIRBORNE and isinstance(value, float) and value > 0:
+                errors.append({"key": "short_flight", "minutes": value})
+            elif gate == PATH_DURATION_LANDING and value == PATH_OUTSIDE:
+                errors.append({"key": "landing_outside_area"})
+            else:
+                raise SyntheticFlightError(
+                    "--paths: the duration task's items are 'airborne:<minutes>' and 'landing:outside', "
+                    f"e.g. 'airborne:6;landing:outside', not {gate!r}."
+                )
+            continue
         if family == CIRCLE_FAMILY:
             if gate == PATH_CIRCLE_RADIUS and isinstance(value, PathRange):
                 errors.append({"key": "radius_varies", "rmin_m": value.low, "rmax_m": value.high})
@@ -805,6 +823,8 @@ def _fly_family_path(
             continue
         if isinstance(value, PathRange):
             raise SyntheticFlightError("--paths: '<low>-<high>' is only for the circle's 'radius:<Rmin>-<Rmax>'.")
+        if value == PATH_OUTSIDE:
+            raise SyntheticFlightError("--paths: 'landing:outside' is for the duration task.")
         if value == PATH_SKIP:
             errors.append({"key": "skipped_point", "point": gate})
         elif value == PATH_CUT:
@@ -920,6 +940,8 @@ def make_flight(
                     raise SyntheticFlightError(
                         "--paths: '<point>:skip' is for contract navigation and the turnpoint hunts."
                     )
+                if value == PATH_OUTSIDE:
+                    raise SyntheticFlightError("--paths: 'landing:outside' is for the duration task.")
                 if value == PATH_CUT:
                     deviations.append(CutCurve(gate, _gate_before_curve(contestant.navigation_task, gate)))
                 elif isinstance(value, PathSeconds):

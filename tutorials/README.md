@@ -346,6 +346,10 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   turn) and `beside:<metres>` (the circle flown round a point that far beyond CM along the run in; CM is outside it when that is more
   than the radius). `scripts/task2.a7.ts` flies `--paths "radius:450-550;beside:1200"`: 249 (a perfect 500 m circle, Rmin 499 on the
   one-second samples), 159 and 0 (CM outside the circle, 100%).
+- **The duration task** (2.B3; since 2026-12-28): `--recipe paths` takes `airborne:<minutes>` (the pilot stays in the air that
+  many minutes; the perfect first pilot flies the generator's ten) and `landing:outside` (the aircraft comes to rest beyond the landing
+  area, which costs the landing outside the area penalty). `scripts/task2.b3.ts` flies `--paths "airborne:6;landing:outside"`: 1000
+  (ten minutes), 600 (six) and 500 (ten, landed outside: 50%).
 - **A route without a route path** (2.A6, 2.B2, 2.A7, 2.B3): saving it queues a thumbnail that fetches map tiles for the whole world and
   blocks the only local Celery worker (flight orders included) for good (finding 2026-12-27). Right after Save Route, run
   `backend("tutorial_skip_thumbnail", ["--owner", account.email, "--route", ROUTE])` in a hidden part: it kills that thumbnail task

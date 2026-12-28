@@ -29,6 +29,47 @@ Recording size in these notes is 1920x1080 unless stated.
 - **Recording**: the generation page's spinners (and the photo page's loading animation) make thousands of frames during a hidden wait: the first recording was 10,443 files and the render refused it. Wait on a still page instead (the status JSON `/display/api/navigationtask/<t>/getflightordersstatus/`, polled with `page.request`), then open the page again: it shows the ticks. Four flight orders with photo pages took about 1.5 min. Record 7 min, render 2.5 min.
 - **Findings, 2026-12-27, not fixed**: (1) the generation page's Takeoff Time column shows UTC (08:55 for a 09:55 Oslo take-off): the template's `date` filter converts `takeoff_time_local` back to the server's time zone (`out/findings/flight-orders-takeoff-time-shown-in-utc-2026-12-27.png`, task page for comparison `...-task-page-takeoff-local-...png`). (2) The flight order map's title line is cut at both page edges ("rack: 'Elmwood ...' ... LN-DM2721-"), and the scale note under the map is printed in literal quotes (`out/findings/flight-orders-map-title-cut-at-both-edges-2026-12-27.png`).
 
+## 2.B3 Duration: landing area, optional gates, a live map that opens over London (checked 2026-12-28, making task2.b3)
+
+- **Facts** (code: `utilities/task_types.py` `DURATION` (`PIPELINE_DURATION` with the speed-inferred take-off/landing fallback,
+  `landing_gate_without_finish_point`), `calculators/duration_calculator.py` (one raw point per minute from the take-off event to
+  the landing event; the landing position is where the aircraft comes to rest within the roll-out window after the landing gate),
+  `takeoff_and_landing_gate_calculator.py` `_check_landing_without_finish_point`, `default_scorecards/default_scorecard_cima_duration.py`
+  (`duration_landing_area_penalty_percent` 50); React `route-editor/guideTools.ts` `landing_area`/`takeoff_gate`/`landing_gate`; docs
+  `11_CIMA_Task_Guide.md` 2.B3): guide choice `getByRole("button", { name: /^2\.B3 Duration/ })`. Steps `[data-step="landing_area"]`
+  (its polygon tool is on: click the corners, then the first corner again to close; the area is named "Zone 1"), and under "Optional
+  steps" `[data-step="takeoff_gate"]` / `[data-step="landing_gate"]`, each with `getByRole("button", { name: "Place gate" })`, then two
+  map clicks (the gate's ends show as small markers, "TO Gate 1", "L Gate 2"). `getByText("Optional steps", { exact: true })` works
+  (CSS upper case). Task type option "2.B3 Duration" (the route list also offers Landing), scorecard "CIMA Duration 2026", no Continue
+  dialog, no declaration. Scorecard: "raw points are made of" list (time in the air), "Percentage penalties" list (landing outside 50%);
+  Duration > `.collapse > input` "Advanced (9)", field `#duration_landing_area_penalty_percent`.
+- **Route of the video**: Hamar Stafsberg airfield, runway 15/33, `map.view(60.818, 11.068, 15)`; area corners (60.82366, 11.06444),
+  (60.81523, 11.07431), (60.81398, 11.06984), (60.8224, 11.05998); take-off gate (60.82111, 11.06667)-(60.82019, 11.06332), landing gate
+  (60.81744, 11.07096)-(60.81652, 11.06761). Save, then the hidden `tutorial_skip_thumbnail` (no route path).
+- **Generated flights** (tool change 2026-12-28: `--recipe paths` items for the duration task, `airborne:<minutes>` and
+  `landing:outside`, `_fly_family_path` in `services/tutorial_flights.py`): `--flights 3 --recipe paths --paths
+  "airborne:6;landing:outside" --spacing-seconds 40-60` gives 1000 (Ace Demo, 105 kt, ten minutes, take-off 06:15:00, landing 06:25:00),
+  600 (Chuck the Pilot, 80 kt, six minutes, take-off +44 s) and 500 (Wanda Windsock, 70 kt, ten minutes, take-off +91 s, rolls to a stop
+  beyond the north-west end of the area). The generator flies a long thin triangle to the east-north-east (Ace's apex some 16 km out) and
+  approaches from 2 to 3 km south-east. The ranking fills in as they land: Chuck shows 1000 until Ace lands, then 600.
+- **Flight order**: made with `tutorial_flight_order` (works). Page 1 has a "Rules & Regulations" box written for 2.B3
+  (`zoomPdf(1, { y: 0.41, height: 0.38, x: 0.03, width: 0.94 })`), page 2 a "Points" table (Takeoff gate with its time, Landing gate "-"),
+  page 3 the map (the area is tiny at its scale).
+- **Finding 2026-12-28, not fixed** (`tutorials/out/findings/task2.b3-live-map-opens-over-london-2026-12-28.png`): the live map never
+  fits a 2.B3 task: the route has no waypoints and the landing area and gates are not among the layers the initial fit uses
+  (`RouteRenderer.tsx`), so it opens on the map's default view, London; "Clear" (`fitRoute`) does nothing either. Selecting a pilot
+  without playing does not move it. Workaround in the video (hidden): open the replay with `&contestant=<id>`, Play for a second (the
+  follow camera centres the aircraft), Pause, Clear, set the zoom with the keyboard (`Minus`/`Equal` on the focused `.leaflet-container`,
+  read back from the metric scale line: 1 km at zoom 12, 500 m at 13, 300 m at 14, 200 m at 15) and drag the map. That moves the replay
+  clock on: set it back by setting the "Replay time" slider (`getByRole("slider", { name: "Replay time" })`, a React range input: set
+  `value` with the native setter and dispatch `input`).
+- **Replay narration**: `&speed=10`, clock at Ace's take-off - 12 s; asides with pauses 5, 13, 22, 20, 9 and 9 s put the lines at the
+  take-offs, Chuck's landing (+42 s), Ace's (+61 s) and Wanda's (+70 s). Checked on frames: each line within about 3 s of its event.
+- **Minor**: the task page's eyebrow says "PRECISION · 2.B3 DURATION"; the scorecard shows a Backtracking card (200) for a task
+  without a route. Not reported as faults.
+- **Recording**: record 5 to 9 min, render 3 min, video 4:53; lint clean (46 lines). The close-up line was changed with a `text` in
+  the timing file after recording.
+
 ## 2.B2 Limited fuel turnpoint hunt: free order, fuel endurance, the stale Celery worker (checked 2026-12-28, making task2.b2)
 
 - **Facts** (code: `utilities/task_types.py` `LIMITED_FUEL_TURNPOINT_HUNT` (`free_order_gate_matching`, `has_fuel_deadline`, declaration
