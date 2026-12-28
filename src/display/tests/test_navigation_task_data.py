@@ -371,6 +371,19 @@ class TestNavigationTaskCreationFlow(TestCase):
             },
         )
 
+        # The live map draws the compulsory points as well as the targets: a hunt has no route to show them otherwise.
+        detail_response = self.client.get(f"/api/v1/contests/{self.contest.pk}/navigationtasks/{payload['id']}/")
+        self.assertEqual(detail_response.status_code, status.HTTP_200_OK, detail_response.content)
+        self.assertEqual(
+            [(target["name"], target["kind"]) for target in detail_response.json()["task_catalogue_targets"]],
+            [
+                ("CTP1", "catalogue_turnpoint"),
+                ("KTG1", "known_time_gate"),
+                ("KTG2", "known_time_gate"),
+                ("KTG3", "known_time_gate"),
+            ],
+        )
+
     def test_post_navigation_task_rejects_turnpoint_hunt_route_with_a_backbone(self, *args):
         # get_blocking_reasons alone only checks primitive presence (catalogue_turnpoint/
         # known_time_gate exist somewhere), not the CodeRabbit-reviewed structural rules

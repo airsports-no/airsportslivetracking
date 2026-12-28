@@ -1,4 +1,4 @@
-import { getUnknownLegHiddenStretchNames, buildUnknownLegRouteDataFromTargets, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, isCircleTask, routeLinePoints } from './routeSelection';
+import { getUnknownLegHiddenStretchNames, buildUnknownLegRouteDataFromTargets, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, isCircleTask, isTurnpointHunt, routeLinePoints, splitHuntRouteAtDeclaredSequence } from './routeSelection';
 import type { Contestant, NavigationTaskCatalogueTarget, RouteData, Waypoint } from '../../types';
 
 // This file locks in the decision logic behind "the live map always shows
@@ -343,5 +343,75 @@ describe('a circle task (2.A7) with a pilot selected', () => {
 
   it('keeps the task route, so the effective SP, X, CM, WP are not drawn as gate lines', () => {
     expect(getRenderedRoute(route, circleTargets, contestants, 7, false, false, 'circle')).toBe(route);
+  });
+});
+
+describe('a turnpoint hunt (2.A6, 2.B2)', () => {
+  const route = makeRoute([]);
+  const B2 = 'limited_fuel_turnpoint_hunt';
+  const point = (name: string, latitude: number, longitude: number) =>
+    makeWaypoint({ name, type: 'tp', latitude, longitude, gate_check: true, gate_line: [[latitude, longitude - 0.01], [latitude, longitude + 0.01]] });
+  // As the compiler lists them: the declared sequence first, then the points it leaves out; without a sequence the
+  // compulsory points in time order, then the targets
+  const cp1 = point('CP1', 60.0, 11.0);
+  const cp2 = point('CP2', 60.1, 11.1);
+  const cp3 = point('CP3', 60.2, 11.2);
+  const tp1 = point('TP 1', 60.3, 11.3);
+  const tp2 = point('TP 2', 60.4, 11.4);
+  const huntPayload = (declared: string[] | undefined, effective: Waypoint[]) => ({
+    compulsory_point_names: ['CP1', 'CP2', 'CP3'],
+    free_target_names: ['TP 1', 'TP 2'],
+    ...(declared === undefined ? {} : { declared_sequence: declared }),
+    effective_waypoints: effective,
+  });
+
+  it('is recognised by its task subtype', () => {
+    expect(isTurnpointHunt('turnpoint_hunt')).toBe(true);
+    expect(isTurnpointHunt(B2)).toBe(true);
+    expect(isTurnpointHunt('circle')).toBe(false);
+    expect(isTurnpointHunt(null)).toBe(false);
+  });
+
+  it('draws no route for a pilot without a declared sequence: every point is drawn as a point, without a time', () => {
+    for (const declared of [undefined, []]) {
+      const contestants = { 4: makeContestant(4, huntPayload(declared, [cp1, cp2, cp3, tp1, tp2])) };
+      expect(getRenderedRoute(route, [], contestants, 4, false, false, B2).waypoints).toEqual([]);
+      expect(getRenderedCatalogueTargets([], route, contestants, 4, false, false, B2)).toEqual([
+        { name: 'CP1', coordinates: [11.0, 60.0], kind: 'known_time_gate' },
+        { name: 'CP2', coordinates: [11.1, 60.1], kind: 'known_time_gate' },
+        { name: 'CP3', coordinates: [11.2, 60.2], kind: 'known_time_gate' },
+        { name: 'TP 1', coordinates: [11.3, 60.3], kind: 'catalogue_turnpoint' },
+        { name: 'TP 2', coordinates: [11.4, 60.4], kind: 'catalogue_turnpoint' },
+      ]);
+    }
+  });
+
+  it('draws the declared sequence as the route and the points it leaves out as points (2.B2)', () => {
+    const contestants = { 4: makeContestant(4, huntPayload(['CP1', 'TP 2', 'CP2', 'CP3'], [cp1, tp2, cp2, cp3, tp1])) };
+    expect(getRenderedRoute(route, [], contestants, 4, false, false, B2).waypoints).toEqual([cp1, tp2, cp2, cp3]);
+    expect(getRenderedCatalogueTargets([], route, contestants, 4, false, false, B2)).toEqual([
+      { name: 'TP 1', coordinates: [11.3, 60.3], kind: 'catalogue_turnpoint' },
+    ]);
+  });
+
+  it('keeps the whole route when the sequence names every point (2.A6)', () => {
+    const effective = [cp1, tp1, cp2, tp2, cp3];
+    const contestants = { 4: makeContestant(4, huntPayload(['CP1', 'TP 1', 'CP2', 'TP 2', 'CP3'], effective)) };
+    expect(splitHuntRouteAtDeclaredSequence(contestants[4].compiled_effective_route_payload)).toBeNull();
+    expect(getRenderedRoute(route, [], contestants, 4, false, false, 'turnpoint_hunt').waypoints).toBe(effective);
+    expect(getRenderedCatalogueTargets([], route, contestants, 4, false, false, 'turnpoint_hunt')).toEqual([]);
+  });
+
+  it('leaves other tasks alone: a route without hunt targets is not split', () => {
+    expect(splitHuntRouteAtDeclaredSequence({ effective_waypoints: [cp1, cp2] })).toBeNull();
+    expect(splitHuntRouteAtDeclaredSequence(undefined)).toBeNull();
+  });
+
+  it('draws the compulsory points and the targets with no pilot selected', () => {
+    const targets: NavigationTaskCatalogueTarget[] = [
+      { name: 'TP 1', coordinates: [11.3, 60.3], kind: 'catalogue_turnpoint' },
+      { name: 'CP1', coordinates: [11.0, 60.0], kind: 'known_time_gate' },
+    ];
+    expect(getRenderedCatalogueTargets(targets, route, {}, null, false, false, B2)).toBe(targets);
   });
 });
