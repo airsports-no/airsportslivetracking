@@ -445,6 +445,8 @@ A late gate can cost more than its value, because the points per second are not 
 
 **What the pilot does.** The same hunt as 2.A6, on a limited amount of fuel. Every crossing scores, **in any order and in either direction**.
 
+A point counts as flown when the aircraft passes within half its gate width of it (0.5 NM for a 1 NM gate), from any direction, and its time is the moment the aircraft is nearest to it. No gate line is used, so whether and what sequence was declared makes no difference to which points score.
+
 **What the route needs.** As 2.A6: no route path, three timed turnpoints, at least one catalogue turnpoint and a Score Value on each target.
 
 **What is declared (optional).** Times for the compulsory points, a sequence, and the **fuel endurance** in minutes. A declaration is not needed to fly and score. A compulsory point without a declared time earns its value without a timing penalty.

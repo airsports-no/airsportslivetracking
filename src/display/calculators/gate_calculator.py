@@ -597,16 +597,19 @@ class GateCalculator(Calculator):
         self, state: OrchestratorState, track: Sequence[ContestantReceivedPosition]
     ) -> List[OrchestratorEvent]:
         """
-        2.B2 ("all gate crossings provide points"): a gate counts when it is crossed, whichever it is, in either
-        direction, and flying one gate before another never marks the other as missed. Every outstanding gate is tested
-        against the latest positions, which costs the distance to its centre per position (the crossing test returns at
-        once for a gate more than its radius plus 500 m away) and a line intersection only for the gate the aircraft is
-        at; gates already crossed leave the list, so the cost falls as the flight proceeds. Gates not crossed are charged
-        nothing, so there is no missed-gate detection either.
+        2.B2 ("all gate crossings provide points"): a gate counts when it is flown, whichever it is, from any
+        direction, and flying one gate before another never marks the other as missed. A gate is flown when the track
+        passes within its half width of the point, at the closest approach (Gate.get_overflight_time), not when it
+        crosses the compiled gate line: the points have no order, and a line laid along the order the effective route
+        happens to list them in (the compulsory points by time, then the targets) can lie along the track the pilot
+        flies and never be crossed. Every outstanding gate is tested against the latest positions, which costs the
+        distance to its centre per position (the test returns at once for a gate far away); gates already flown leave
+        the list, so the cost falls as the flight proceeds. Gates not flown are charged nothing, so there is no
+        missed-gate detection either.
         """
         crossed = []
         for gate in self.outstanding_gates:
-            intersection_time = gate.get_gate_intersection_time(state.projector, track)
+            intersection_time = gate.get_overflight_time(track)
             if intersection_time:
                 crossed.append((intersection_time, gate))
         events: List[OrchestratorEvent] = []

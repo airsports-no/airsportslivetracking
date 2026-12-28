@@ -290,9 +290,11 @@ class TaskTypeDefinition:
     # Turnpoints are targets that earn points when collected: compulsory timing gates, target values, the order they
     # were collected in, the sequence bonus and the maximum duration (2.A6, 2.B2).
     scores_turnpoint_hunt_targets: bool = False
-    # The targets (and the timed points) may be flown in any order and every one flown scores, in either direction; the
-    # gates are matched as they are crossed, not in the declared order, and no gate is missed by flying another first
-    # (2.B2: "all gate crossings provide points"). 2.A6 follows its declared sequence.
+    # The targets (and the timed points) may be flown in any order and every one flown scores, from any direction; the
+    # gates are matched as they are flown, not in the declared order, and no gate is missed by flying another first
+    # (2.B2: "all gate crossings provide points"). A gate is flown when the track passes within its half width of the
+    # point (Gate.get_overflight_time), not by a gate line, which would need an order to be laid by. 2.A6 follows its
+    # declared sequence.
     free_order_gate_matching: bool = False
     # The flight is penalised for gates passed after the declared fuel endurance (2.B2).
     has_fuel_deadline: bool = False
