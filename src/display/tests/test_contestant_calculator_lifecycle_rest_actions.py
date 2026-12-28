@@ -521,6 +521,9 @@ class TestContestantRecalculateWithStartTimeRestAction(APITransactionTestCase):
         )
 
         self.assertEqual(response.status_code, 201, response.content)
-        self.assertFalse(TeamTestScore.objects.filter(task_test=task_test, team=team).exists())
+        # The replacement holds the flight's positions, so it counts as flown: the team's row is rebuilt from its (not
+        # yet recalculated) score instead of being deleted (clear_team_test_score_on_contestant_delete). Either way the
+        # old 77 must not survive.
+        self.assertFalse(TeamTestScore.objects.filter(task_test=task_test, team=team).exclude(points=0).exists())
         self.assertEqual(TaskSummary.objects.get(task=task_test.task, team=team).points, 0)
         self.assertEqual(ContestSummary.objects.get(contest=self.contest, team=team).points, 0)
