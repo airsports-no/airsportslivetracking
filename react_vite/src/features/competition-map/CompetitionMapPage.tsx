@@ -21,6 +21,7 @@ import { fetchContestDetails, fetchPhotoObservations, fetchPhotos } from './api'
 
 import ProhibitedRenderer from "./components/track-renderers/ProhibitedRenderer";
 import RouteRenderer from "./components/track-renderers/RouteRenderer";
+import { isFittable, taskBounds } from "./components/track-renderers/taskBounds";
 import Disclaimer from './components/Disclaimer';
 import SidePanel, { PanelTab } from './components/hud/SidePanel';
 import RankingList from './components/hud/RankingList';
@@ -539,15 +540,22 @@ export default function CompetitionMapPage() {
     header.style.display = display === 'broadcast' ? 'none' : '';
     return () => { header.style.display = ''; };
   }, [display]);
-  /** The whole route in view; the follow camera waits until "Follow again". */
+  /**
+   * The whole route in view (a task without a route: its zones, gates and targets); the follow camera waits until
+   * "Follow again".
+   */
   const fitRoute = () => {
     const map = mapRef.current;
-    const points = (staticNavTaskData?.route.waypoints ?? []).map(w => [w.latitude, w.longitude] as [number, number]);
-    if (!map || points.length === 0) return;
+    const bounds = taskBounds(
+      staticNavTaskData?.route,
+      staticNavTaskData?.task_catalogue_targets ?? [],
+      staticNavTaskData?.scorecard?.circle_radius_max_m,
+    );
+    if (!map || !isFittable(bounds)) return;
     camera.pause();
     // On air the bars float over the map's foot: keep the route clear of them.
     const covered = display === 'broadcast' ? (overlayBarsRef.current?.offsetHeight ?? 0) : 0;
-    map.fitBounds(L.latLngBounds(points), { paddingTopLeft: [48, 48], paddingBottomRight: [48, 48 + covered], animate: true });
+    map.fitBounds(bounds, { paddingTopLeft: [48, 48], paddingBottomRight: [48, 48 + covered], animate: true });
   };
 
   // Clearing the selection (the contestant deselected, not another picked) shows the whole route again, instead of

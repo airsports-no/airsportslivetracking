@@ -6,6 +6,7 @@ import './WaypointLabel.css';
 import { textLabel } from './textLabel';
 import { waypointLabelText } from './waypointLabel';
 import { gateTimesForLabels } from '../../utils/pokerRun';
+import { isFittable, taskBounds } from './taskBounds';
 
 function renderWaypointLabels(
     map: L.Map,
@@ -638,16 +639,21 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
     handleZoom(); // Initial check
 
     let pendingFitCleanup: (() => void) | null = null;
-    if (layers.length > 0 && isInitialLoad) {
-        const bounds = new L.FeatureGroup(layers).getBounds();
+    // A task without a route (2.A6, 2.A7, 2.B2, 2.B3...) may draw nothing here: its zones (the landing area among
+    // them), take-off and landing gates and targets are what the map should open on.
+    const fitBounds = layers.length > 0 ? new L.FeatureGroup(layers).getBounds() : L.latLngBounds([]);
+    if (renderedRoute.waypoints.length === 0) {
+        const extra = taskBounds(route, taskCatalogueTargets || [], scorecard?.circle_radius_max_m);
+        if (extra.isValid()) fitBounds.extend(extra);
+    }
+    if (fitBounds.isValid() && isInitialLoad) {
+        const bounds = fitBounds;
         // bounds.isValid() only checks that the bounds were ever extended - it does not check
         // that the resulting corners are finite, so a single layer built from a bad coordinate
         // (e.g. a malformed catalogue-target marker) can pass isValid() yet still crash
         // map.fitBounds() -> ...unproject() with "Invalid LatLng object: (NaN, NaN)" (Sentry
         // JAVASCRIPT-REACT-A), taking down the whole map via the page's error boundary.
-        const boundsAreFinite =
-            bounds.isValid() &&
-            [bounds.getSouth(), bounds.getNorth(), bounds.getEast(), bounds.getWest()].every(Number.isFinite);
+        const boundsAreFinite = isFittable(bounds);
         // Finite bounds aren't enough: Leaflet derives the zoom by dividing by the map's pixel
         // size, so fitting while the container is still 0x0 (not laid out yet, e.g. iOS Safari)
         // yields a NaN centre and the same "Invalid LatLng object: (NaN, NaN)" crash. Wait for
