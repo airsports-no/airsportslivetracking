@@ -6,6 +6,41 @@ is wrong, and add what you learn.
 
 Recording size in these notes is 1920x1080 unless stated.
 
+## 2.A3 Contract navigation again: free turn points on the live map, three scored contracts (checked 2026-12-28, re-making task2.a3)
+
+- **Facts** (code: React `competition-map/.../RouteRenderer.tsx` `renderPrecisionRoute` / `renderCatalogueTargets` (`AVAILABLE_POINT_STYLE`),
+  `routeSelection.ts` `isAvailablePointsView` / `getRenderedCatalogueTargets` (#849); `pilot-declaration/declarationForm.ts`; backend
+  `utilities/task_types.py` `CONTRACT_NAVIGATION_TIME_CONTROLS`; docs `11_CIMA_Task_Guide.md` 2.A3): the route editor steps, the task dialog
+  and the old route layout of the 2026-11-29 entry below still work. With NOBODY selected the live map draws the SP, MP and FP gates and
+  every free catalogue point as a labelled amber ring, no lines; the labels are Leaflet tooltips `.available-point-label`, each present
+  twice in the DOM: `page.locator(".available-point-label").filter({ hasText: "TP 3", visible: true })`. Selecting a pilot replaces them by
+  that pilot's declared route (blue lines, labels with planned times) and fits the map to it.
+- **Generated flights**: `--flights 3 --recipe paths --paths "MP:8s;TP 2:skip" --targets "TP 1,TP 2,TP 4" --spacing-seconds 40-60` gives
+  1000 (Ace Demo, T 6:40), 995 (Chuck the Pilot, MP +8 s, "1532 of best 1540") and 567 (Wanda Windsock, TP 2 declared and not flown:
+  V +1 card, log "TP 2 V -1" at her TP 4 time, "873.3 of best 1540"), exactly the docs' example. On this route every pilot declares
+  TP 1 before MP and TP 2, TP 4 after it. Wanda (70 kt): SP 06:21:31, MP 06:31:31, TP 4 06:39:04, FP 06:41:31 on the day's clock.
+  Her planned MP time comes from `/api/v1/contests/<c>/navigationtasks/<t>/contestants/<id>/` (`gate_times.MP`).
+- **Finding 2026-12-28, not fixed** (`tutorials/out/findings/task2.a3-declaration-page-misreads-sequence-without-sp-2026-12-28.*`):
+  the pilot's declaration page (`declarationForm.ts` `splitSequence`) assumes the stored sequence starts with SP. A sequence without SP,
+  which the server accepts and scores and which the generator (Test flights window, `tutorial_flights`) and the API's
+  `declared_before_mp`/`declared_after_mp` input produce, is shown with the points before MP missing and those after MP in "Before MP";
+  saving the page would change it. Tool change: `tutorial_flights` now saves every contract declaration again with SP first
+  (`declare_start_point_first`), as the page saves it; scores unchanged.
+- **Replay**: setting the "Replay time" slider (native setter + `input`) PAUSES a running replay: press Play after it, in the hidden
+  part, or the next lines play over a frozen map (the first draft of this video). Selecting a pilot while the replay runs keeps it
+  running and limits the slider to that pilot's flight. `&speed=12`: from 10 s before Wanda's MP, TP 4 comes about 22 s later and FP
+  about 36 s later.
+- **Waiting for the live map**: `.leaflet-container` and `Downloading data` hidden can both be satisfied before the replay bar exists
+  (a screenshot showed "Downloading data: 94%" and no Play button): wait for `getByRole("button", { name: "Play", exact: true })` first.
+- **Replay narration of the selected pilot**: slider to 20 s before Wanda's MP, Play, `&speed=12`: an aside with a 32 s pause, then
+  the TP 4 line (said at 06:39:10 on the map clock), then 12 s. About 20 s of the leg to TP 4 run without narration.
+- **Recording**: record 4 to 7.5 min, render 3 min, video 4:52; lint clean (37 lines, 25 tied at +0.0 s). Review: 37 of 37 lines heard
+  as written, no findings. One line's text changed in the timing file after recording ("She has crossed MP", the jump lands after MP).
+- **`make --from` does not work** for a script whose steps carry ids of what it creates (a `showPdf` of the flight order path): the ids
+  change every run, and record refuses ("the steps before ... are not those of the last recording"). Record the whole tutorial.
+- **Flight order** made with `tutorial_flight_order` then `flightOrder()`; the regions of the 2026-11-29 entry still fit (page 3 table,
+  page 4 map).
+
 ## On the day: test flights, calculation delay, manager e-mails, results, a late start recalculated (checked 2026-12-27, making contest-day)
 
 - **Facts** (code: React `navigation-task-detail/components/TestFlightsModal.tsx`, `testFlights.ts`, `UpdateTaskDetailsModal.tsx`, `ContestantActionsMenu.tsx`, `NavigationTaskDetailPage.tsx`, `contest-management/components/TaskDetailsStep.tsx`, `contest-results/ContestResultsTable.tsx`; backend `services/test_flights.py`, `services/manager_notifications.py`, `viewsets.py` `recalculate_with_start_time`, `calculators/contestant_processor.py` (`self.delay`)): **Calculation delay (minutes)** is only in the Details step of "Add a navigation task" (`page.locator("label.form-control", { hasText: "Calculation delay (minutes)" })`, its `input`); the task page's Update window has no field for it, although `update_details` accepts it (finding). A delay does not disturb generated or recalculated flights hours in the past. **Test flights** (Manage > `getByRole("button", { name: "Test flights…" })`, dialog `dialog[open]` with heading "Test flights"): "A flight without errors" (ticked) / `getByLabel("A flight with errors")`; an error row `getByTestId("error-row")`, its selects `locator("select").nth(0)` (type, default "Late or early at a gate") and `.nth(1)` (gate: `getByLabel("Gate")` does NOT work, the label wraps the options), seconds `input[type="number"]`; "Add error"; start time defaults to the task's start (moved at least 3 h back when more recent), air speed 70; "Create test flights", then `getByText("The test flights were created.")`; the list `getByRole("list", { name: "Existing test flights" })` refreshes itself every 4 s ("Waiting to be scored", "Being scored", "Scored: 54"; both scored within about 20 s here); close `button[aria-label="Close"]` (a second "close" button in the backdrop makes `getByRole` ambiguous); "Remove test flights" then "Yes, remove" then "There are no test flights in this task.". Precision, 20 s late at WP 3: 0 and 54. The flights show a yellow "Test flight" badge in the contestant list. **E-mails**: Manage > `getByRole("button", { name: "Update", exact: true })`, fieldset "E-mail the contest managers", `getByLabel("When a contestant starts the task")`, `getByLabel("When a contestant has finished, with their score")`, Save. Nothing is sent for a test flight, for a flight whose tracking window is already over (every generated or recalculated flight), or twice per contestant; recipients are users with `change_contest` on the contest (not superusers), less the crew: on the local site that is only the tutorial account, and SMTP is not configured anyway. **Results**: the task page's "Results" link opens the contest table `/mission-dashboard/<c>/results` (Σ column, one column per task, "Full screen", "Export CSV"); a row `page.locator("table").first().locator("tbody tr", { hasText: firstName })`. "Publishing" is the task page's Visibility (Private/Public), highlighted only (a public contest would stay in the development database until the next run).
@@ -452,7 +487,7 @@ site when written.)
   y 0.30 to 0.66: `zoomPdf(4, { y: 0.295, height: 0.37, x: 0.035, width: 0.93 })`). The flight order of the first
   contestant must be generated first (`flightOrder(...)`) and the task page is a 2-contestant list
   only after a reload.
-- Live map: with nobody selected only SP, MP and FP are drawn (short bars, no lines). Selecting the pilot (the ranking
+- Live map (outdated since #849, see the 2026-12-28 entry): with nobody selected only SP, MP and FP were drawn (short bars, no lines). Selecting the pilot (the ranking
   rows are `getByRole('list', { name: 'Ranking' }).getByRole('button', { name: /Ace Demo/ })`; `getByText('Ace
   Demo')` also matches hidden header text) draws the declared route with the planned times and opens the score log.
   The flight 06:20 to 06:34 takes about 45 s at `&speed=20`.

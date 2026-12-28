@@ -82,6 +82,7 @@ from display.services.synthetic_flight_choices import (
     _fresh,
     _hunt_points,
     _isoformat_utc,
+    _stored_declaration,
     _whole_seconds,
     synthetic_flight_for,
 )
@@ -352,6 +353,17 @@ def declare_hunt_round(
         declaration["fuel_metadata"] = {"declared_endurance_minutes": fuel_minutes}
     _declare(contestant, declaration)
     return _fresh(contestant)
+
+
+def declare_start_point_first(contestant):
+    """Saves a contract navigation (2.A3) declaration again with SP first in its sequence, as the pilot's declaration page saves
+    it. The generator (as the API's declared_before_mp/declared_after_mp input) saves the sequence without SP, and the pilot's page
+    then shows the points before MP as left out and those after MP as before it (finding 2026-12-28). The compiled route does not change: the
+    compiler skips SP in the sequence. Nothing is done when the sequence already starts with SP."""
+    declaration = _stored_declaration(contestant)
+    sequence = list(declaration.get("declared_sequence") or [])
+    if sequence and sequence[0] != "SP":
+        _declare(contestant, {**declaration, "declared_sequence": ["SP", *sequence]})
 
 
 def parse_declare_times(text: Optional[str]) -> dict[int, dict[str, float]]:
@@ -904,6 +916,8 @@ def make_flight(
                 plan.extra = [*plan.extra, "the round of compulsory points flown the other way"]
             if fuel_minutes is not None:
                 plan.extra = [*plan.extra, f"fuel endurance of {fuel_minutes} min declared"]
+            if family == CONTRACT:
+                declare_start_point_first(contestant)
             return flight
         if fuel_endurance or declare_sequence:
             raise SyntheticFlightError("--fuel-endurance and --declare-sequence are for the turnpoint hunts only.")

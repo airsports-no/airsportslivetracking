@@ -342,6 +342,10 @@ start early enough for them to be over (`day(0)` at 06:00, as `task2.a5.ts` does
   last in 2.B2: without a declared sequence the site lays each target's gate line along its own list of points, and a target whose line
   lies along the track is never scored (finding 2026-12-28). `scripts/task2.b2.ts` flies `--recipe clean --targets "TP 1,TP 2,TP 3"
   --declare-sequence --reverse-gates 2 --fuel-endurance 3:12`: 1000, 1000 (the other way round) and 800 (TP 3 and CP3 after the endurance).
+  For contract navigation (since 2026-12-28) every pilot's declaration is saved again with SP first in its sequence, as the pilot's
+  declaration page saves it (`declare_start_point_first`): the generator saves it without SP, and the pilot's page then shows the points
+  before MP as left out and those after MP before it (finding 2026-12-28); the scores do not change. `scripts/task2.a3.ts` flies
+  `--recipe paths --paths "MP:8s;TP 2:skip" --targets "TP 1,TP 2,TP 4"`: 1000, 995 (MP 8 s late) and 567 (TP 2 declared and not flown).
 - **The circle** (2.A7; since 2026-12-27): `--recipe paths` takes `radius:<Rmin>-<Rmax>` (the radius varies between them over every
   turn) and `beside:<metres>` (the circle flown round a point that far beyond CM along the run in; CM is outside it when that is more
   than the radius). `scripts/task2.a7.ts` flies `--paths "radius:450-550;beside:1200"`: 249 (a perfect 500 m circle, Rmin 499 on the
