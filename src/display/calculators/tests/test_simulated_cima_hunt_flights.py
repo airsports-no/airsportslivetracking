@@ -294,3 +294,19 @@ class LimitedFuelTurnpointHuntFlightsTest(CimaScenarioCase):
         track = self.flown_in_order(order)
         result = self.task.run(track)
         self.assertEqual(result.raw_quality, PERFECT_2B2)
+
+    def test_a_target_whose_gate_line_lies_along_the_track_scores_without_a_declared_sequence(self):
+        """Without a declared sequence the effective route is the timed points in time order with the targets after
+        them, and the compiled gate line of a target is laid by that list: T's is square to CP3 -> T. The pilot flies
+        CP1, CP2, T, CP3 and turns at T, so the track touches that line at T and never crosses it (finding of the 2.B2
+        tutorial, 2026-12-28: TP 1 never scored for any pilot). A free-order gate is flown when the track passes
+        within its half width of the point, from any direction, so T scores."""
+        self.build(sequence=None, targets={"T": (11000, 3000, 100)})
+        by_name = {w.name: w for w in self.task.effective_waypoints}
+        self.assertEqual(list(by_name), ["CP1", "CP2", "CP3", "T"])
+        order = ["CP1", "CP2", "T", "CP3"]
+        times = {name: START + datetime.timedelta(seconds=offset) for name, offset in zip(order, (0, 174, 287, 348))}
+        track = generate_track([by_name[name] for name in order], times, projector=self.task.projector)
+        self.assertEqual(self.task.crossings(track, ["T"])["T"], [], "the compiled gate line of T is never crossed")
+        result = self.task.run(track)
+        self.assertEqual(result.raw_quality, oracle.q_limited_fuel_turnpoint_hunt([100], [0, 0, 0]))

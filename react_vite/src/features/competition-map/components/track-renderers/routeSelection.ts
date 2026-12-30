@@ -155,6 +155,52 @@ export function isCircleTask(taskSubtype: string | null | undefined): boolean {
   return taskSubtype === CIRCLE_SUBTYPE;
 }
 
+export const TURNPOINT_HUNT_SUBTYPES = ['turnpoint_hunt', 'limited_fuel_turnpoint_hunt'];
+
+/** True for a turnpoint hunt (2.A6, 2.B2): no route, only compulsory points and targets. */
+export function isTurnpointHunt(taskSubtype: string | null | undefined): boolean {
+  return TURNPOINT_HUNT_SUBTYPES.includes(taskSubtype ?? '');
+}
+
+export const LIMITED_FUEL_TURNPOINT_HUNT_SUBTYPE = 'limited_fuel_turnpoint_hunt';
+
+interface HuntSplit {
+  onSequence: Waypoint[];
+  offSequence: Waypoint[];
+  compulsoryNames: Set<string>;
+}
+
+/**
+ * A 2.B2 pilot's effective route holds every point that can score: the declared sequence, then the points it leaves
+ * out, and without a declared sequence the compulsory points in time order with the targets after them. Only the
+ * declared sequence is a route the pilot plans to fly. The rest is a list of points, without legs or times (their
+ * times in the route are placeholders), so it is drawn as points. Null for any other task (2.A6 is flown in its
+ * declared sequence, and its route is drawn whole), when nothing is off the sequence, or for a payload that is not a
+ * hunt's.
+ */
+export function splitHuntRouteAtDeclaredSequence(
+  payload: Record<string, any> | undefined,
+  taskSubtype: string | null | undefined,
+): HuntSplit | null {
+  if (taskSubtype !== LIMITED_FUEL_TURNPOINT_HUNT_SUBTYPE) {
+    return null;
+  }
+  if (!payload || !Array.isArray(payload.free_target_names) || !Array.isArray(payload.effective_waypoints)) {
+    return null;
+  }
+  const declared = new Set<string>(Array.isArray(payload.declared_sequence) ? payload.declared_sequence : []);
+  const waypoints = payload.effective_waypoints as Waypoint[];
+  const offSequence = waypoints.filter((waypoint) => !declared.has(waypoint.name));
+  if (offSequence.length === 0) {
+    return null;
+  }
+  return {
+    onSequence: waypoints.filter((waypoint) => declared.has(waypoint.name)),
+    offSequence,
+    compulsoryNames: new Set<string>(Array.isArray(payload.compulsory_point_names) ? payload.compulsory_point_names : []),
+  };
+}
+
 export function getRenderedRoute(
   route: RouteData,
   taskCatalogueTargets: NavigationTaskCatalogueTarget[],
@@ -193,6 +239,11 @@ export function getRenderedRoute(
   const effectiveWaypoints = payload.effective_waypoints;
   if (!Array.isArray(effectiveWaypoints) || effectiveWaypoints.length === 0) {
     return route;
+  }
+
+  const huntSplit = splitHuntRouteAtDeclaredSequence(payload, taskSubtype);
+  if (huntSplit) {
+    return { ...route, waypoints: huntSplit.onSequence };
   }
 
   return {
@@ -256,6 +307,16 @@ export function getRenderedCatalogueTargets(
 
   if (actualRouteWaypoints.length > 0 && Array.isArray(taskCatalogueTargets) && taskCatalogueTargets.length > 0) {
     return taskCatalogueTargets;
+  }
+
+  // A hunt's points off the declared sequence (all of them without one) are drawn as points, not as a route
+  const huntSplit = splitHuntRouteAtDeclaredSequence(payload, taskSubtype);
+  if (huntSplit) {
+    return huntSplit.offSequence.map((waypoint) => ({
+      name: waypoint.name,
+      coordinates: [waypoint.longitude, waypoint.latitude] as [number, number],
+      kind: huntSplit.compulsoryNames.has(waypoint.name) ? 'known_time_gate' as const : 'catalogue_turnpoint' as const,
+    }));
   }
 
   // Selected-contestant mode should prefer the contestant's declaration-backed

@@ -7,6 +7,7 @@ task has instead: the compulsory points with the pilot's declared times, the tar
 sequence (hunts), or the points of the task (circle).
 """
 
+import re
 from io import BytesIO
 from unittest.mock import Mock, patch
 
@@ -66,7 +67,12 @@ class RouteLessFlightOrderTests(TestCase):
         ):
             pdf = generate_flight_orders(contestant)
         self.assertTrue(pdf.startswith(b"%PDF"))
+        self.pdf = pdf
         return sources[0]
+
+    def page_count(self) -> int:
+        """The pages of the PDF last generated (its page objects, which Typst writes uncompressed)."""
+        return len(re.findall(rb"/Type\s*/Page(?![s\w])", self.pdf))
 
     def hunt(self, subtype, declared=None, **options):
         def configure(scorecard):
@@ -126,6 +132,21 @@ class RouteLessFlightOrderTests(TestCase):
         self.assertIn("No sequence is declared: the points may be flown in any order", source)
         # 2.B2 has no sequence bonus.
         self.assertNotIn("Sequence bonus", source)
+
+    def test_a_hunt_flight_order_has_no_page_with_only_the_generated_time(self, *_):
+        """The briefing page of a hunt has no point images to end it, and the rules all but fill it: the line with the
+        time the flight order was made, after "Good Luck!", went alone onto the second page (2.B2 tutorial, 2026-12-28).
+        The time is in the briefing table, so the briefing page, the points table and the map are three pages."""
+        task = self.hunt(LIMITED_FUEL_TURNPOINT_HUNT)
+        configuration = task.contestant.navigation_task.flightorderconfiguration
+        configuration.include_turning_point_images = False
+        configuration.save()
+
+        source = self.generate(task.contestant)
+
+        self.assertIn("[*Generated:*]", source)
+        self.assertNotIn("Flight order generated at", source)
+        self.assertEqual(self.page_count(), 3)
 
     def test_limited_fuel_hunt_with_a_declaration_and_fuel_endurance(self, *_):
         task = self.hunt(

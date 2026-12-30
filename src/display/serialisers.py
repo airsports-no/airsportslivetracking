@@ -3176,10 +3176,13 @@ class NavigationTaskNestedTeamRouteSerialiser(serializers.ModelSerializer):
         }
 
     def get_task_catalogue_targets(self, obj) -> list[dict]:
-        from display.flight_order_and_maps.effective_route_rendering import get_task_catalogue_targets
+        from display.flight_order_and_maps.effective_route_rendering import (
+            get_hunt_compulsory_point_targets,
+            get_task_catalogue_targets,
+        )
 
         contestant = self.context.get("contestant")
-        targets = get_task_catalogue_targets(obj, contestant=contestant)
+        targets = get_task_catalogue_targets(obj, contestant=contestant) + get_hunt_compulsory_point_targets(obj)
         if is_organiser_view(self.context):
             return targets
         return public_catalogue_targets(targets, task_hidden_names(obj), obj)

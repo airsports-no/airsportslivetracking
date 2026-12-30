@@ -150,6 +150,68 @@ class Gate:
             )
         return None
 
+    def get_overflight_time(self, track: Sequence[ContestantReceivedPosition]) -> Optional[datetime]:
+        """
+        When the track passed the point within the gate's half width, whatever the direction it was flown in: the time
+        of the closest approach, if the latest positions hold one. This is the crossing of a gate line as wide as the
+        gate, laid square to the direction actually flown, so it needs no route to orient the gate. It is used where the
+        gates have no order (2.B2): a gate line laid along an assumed order of the points can lie along the track the
+        pilot really flies, and is then never crossed.
+
+        A closest approach is a point on the track nearer the gate's centre than the track on either side of it: the
+        foot of the perpendicular from the centre strictly inside a segment between two positions, or a position the
+        track comes nearer up to (or no farther) and goes away from after (a sharp turn at the point, or a position on
+        the closest approach). The latest two segments and the position between them are looked at, so a closest
+        approach is found once the position after it has been received, and every segment is looked at as the track
+        grows. Nothing is taken as the closest approach before the track has gone away from it: the gate counts as flown
+        at the first time found, so a nearer position after it could not correct it.
+        """
+        if len(track) < 3:
+            return None
+        if self.center_x is None:
+            raise ValueError(f"Gate {self.name} is not projected")
+        points = []
+        # The track is a deque (Orchestrator.track), which cannot be sliced
+        for position in (track[-3], track[-2], track[-1]):
+            p_x = getattr(position, "projected_x", None)
+            p_y = getattr(position, "projected_y", None)
+            if p_x is None or p_y is None:
+                raise ValueError(f"Position at {position.time} is missing projected coordinates")
+            points.append((p_x - self.center_x, p_y - self.center_y, position.time))
+        radius = self.gate_radius
+        distances = [math.hypot(x, y) for x, y, _ in points]
+        # Fast path, as in get_gate_intersection_time: positions far from the gate cannot hold a closest approach in it.
+        if min(distances[1:]) > radius + 1000:
+            return None
+
+        def foot_time(start, finish) -> Optional[datetime]:
+            x0, y0, t0 = start
+            x1, y1, t1 = finish
+            dx, dy = x1 - x0, y1 - y0
+            length_sq = dx * dx + dy * dy
+            if length_sq == 0:
+                return None
+            fraction = -(x0 * dx + y0 * dy) / length_sq
+            # Strictly inside: a foot on a position is a closest approach only if the track goes away after it, which
+            # the test of the position between the segments makes once the next position is in (a later, nearer
+            # position would otherwise be too late: the gate is taken as flown at the first one)
+            if not 0 < fraction < 1:
+                return None
+            if math.hypot(x0 + fraction * dx, y0 + fraction * dy) > radius:
+                return None
+            return round_seconds(t0 + timedelta(seconds=fraction * (t1 - t0).total_seconds()))
+
+        first, middle, last = points
+        if (passing_time := foot_time(first, middle)) is not None:
+            return passing_time
+        # The position between the segments, if the track comes nearer up to it and goes away after it.
+        approaching = (middle[0] - first[0]) * middle[0] + (middle[1] - first[1]) * middle[1] <= 0
+        receding = (last[0] - middle[0]) * middle[0] + (last[1] - middle[1]) * middle[1] >= 0
+        receding = receding and distances[2] > distances[1]
+        if distances[1] <= radius and approaching and receding:
+            return round_seconds(middle[2])
+        return foot_time(middle, last)
+
     def get_gate_infinite_intersection_time(
         self, projector: Projector, track: Sequence[ContestantReceivedPosition]
     ) -> Optional[datetime]:

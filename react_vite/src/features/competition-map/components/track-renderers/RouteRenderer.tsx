@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import type { NavigationTask, Waypoint, Contestant, RouteData, NavigationTaskCatalogueTarget, Scorecard } from '../../types';
-import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, routeLinePoints } from './routeSelection';
+import { getUnknownLegHiddenStretchNames, getRenderedRoute, getRenderedCatalogueTargets, isAvailablePointsView, isTurnpointHunt, routeLinePoints } from './routeSelection';
 import './WaypointLabel.css';
 import { textLabel } from './textLabel';
 import { waypointLabelText } from './waypointLabel';
@@ -320,6 +320,8 @@ function renderCatalogueTargets(map: L.Map, targets: NavigationTaskCatalogueTarg
     unknown_leg_trigger: { radius: 8, color: '#6b7280', fillColor: '#6b7280', fillOpacity: 0.2, shape: 'diamond' },
     unknown_leg_connector_end: { radius: 7, color: '#9ca3af', fillColor: '#9ca3af', fillOpacity: 0.15 },
     hidden_gate: { radius: 7, color: '#7c3aed', fillColor: '#7c3aed', fillOpacity: 0.18, shape: 'square' },
+    // A hunt's compulsory (timed) point: filled, apart from the open rings of its targets
+    known_time_gate: { radius: 8, color: 'blue', fillColor: 'blue', fillOpacity: 0.35 },
   };
   // Matches the route editor's dummy_branch_waypoint styling (renderers.ts's
   // getRoutePointMarkerStyle/'#9ca3af') so a dummy-branch waypoint reads the same way in
@@ -596,7 +598,8 @@ export default function RouteRenderer({ map, route, taskCatalogueTargets, scorec
       const showUnknownLegOverlays = canSeeSecrets;
       const isUnknownLegsTask = (taskCatalogueTargets || []).some((target) => Boolean(target.segment_name));
       layers = layers.concat(renderCatalogueTargets(map, renderedCatalogueTargets, showUnknownLegOverlays, {
-        labelCatalogueTurnpoints: isUnknownLegsTask,
+        // A hunt's targets are named: they are the points of the task, not decoration of a route
+        labelCatalogueTurnpoints: isUnknownLegsTask || isTurnpointHunt(taskSubtype),
         availablePoints: isAvailablePointsView(taskSubtype, selectedContestantId),
         // renderPrecisionRoute draws these as gate lines when the real route is shown
         gateLineWaypointNames: isUnknownLegsTask && showUnknownLegOverlays && taskType.includes("precision")

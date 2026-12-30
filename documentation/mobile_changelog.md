@@ -13,6 +13,11 @@ that says what a pilot, an organiser or an admin gets.
 
 ## Changes after the initial development
 
+### 2026-12-28
+#### Backend
+- **2.B2 targets score from any direction (no app release needed; scores change, see below):** in a limited fuel turnpoint hunt a point (target or compulsory point) counts when the aircraft passes within half its gate width, at the moment it is nearest, instead of when it crosses a gate line laid by an assumed order of the points; without a declared sequence a target whose line lay along the pilot's track was never scored. Recalculated 2.B2 flights can gain such targets, and a point passed off its centre can be timed a few seconds differently.
+- **Hunts on the live map (no app release needed; the apps show the website's live map):** the navigation task's `task_catalogue_targets` of a turnpoint hunt (2.A6, 2.B2) also lists its three compulsory points, with `kind` `known_time_gate`, so the map without a pilot selected shows them as well as the targets; a selected 2.B2 pilot's points off the declared sequence (all of them without one) are drawn as named points, not as a route with placeholder times. The hunt's flight order no longer has a second page holding only the time it was generated (now a row of the briefing table).
+
 ### 2026-12-27
 #### Backend
 - **Turnpoint hunt and circle scores on the live map (no app release needed):** the score log the live map gets (websocket `score_log` and `score_data`, now format 8) also has every entry with points whatever its type (turnpoint hunt targets, time gates and the sequence bonus, 2.A3's declared points, 2.B3's duration, the 2.A7 circle's result), so a hunt pilot's replay ranking, follow bar and log are no longer 0 or empty and a circle pilot's no longer the full 250; in `gate_results` the hunt's sequence bonus and the deadline penalties are no longer the gate's points or offset, the gates table shows the bonus as its own row and total, and in a replay it shows only what had happened by the replay time. The navigation task payload has a new `relative_term_values` (what 2.A3's V and 2.A4's S are worth to the best pilot), with which the replay turns those measures into points of Q as the server does; the gates table shows them as measures, not penalties. Scoring is unchanged.

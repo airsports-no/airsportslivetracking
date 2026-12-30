@@ -298,6 +298,32 @@ def get_task_catalogue_targets(navigation_task, contestant=None) -> list[dict[st
     return targets
 
 
+def get_hunt_compulsory_point_targets(navigation_task) -> list[dict[str, Any]]:
+    """
+    The compulsory (timed) points of a turnpoint hunt (2.A6, 2.B2), as targets of kind known_time_gate, for the live
+    map. A hunt has no route, so without a pilot's own route these and the catalogue targets are all its map shows.
+    Not part of get_task_catalogue_targets, which the flight order and navigation maps draw from as well.
+    """
+    if not stored_task_type(navigation_task).scores_turnpoint_hunt_targets:
+        return []
+    editable_route = getattr(navigation_task, "editable_route", None)
+    if editable_route is None:
+        return []
+    targets = []
+    for feature in editable_route.get_known_time_gates():
+        coordinates = feature.get("geometry", {}).get("coordinates", [])
+        if len(coordinates) != 2:
+            continue
+        targets.append(
+            {
+                "name": feature.get("properties", {}).get("name") or "",
+                "coordinates": coordinates,
+                "kind": "known_time_gate",
+            }
+        )
+    return targets
+
+
 def get_effective_route_waypoints(
     navigation_task, contestant=None, include_contestant_declarations: bool = True, leg_geometry: bool = True
 ):
