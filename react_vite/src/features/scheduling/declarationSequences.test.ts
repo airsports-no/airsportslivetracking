@@ -58,6 +58,14 @@ describe('splitContractNavigationDeclaration', () => {
     expect(splitContractNavigationDeclaration(['SP', 'MP', 'FP'])).toEqual({ beforeMp: [], afterMp: [] });
   });
 
+  it('splits a sequence without SP (made through the API or for a test flight) on MP', () => {
+    expect(splitContractNavigationDeclaration(['A', 'MP', 'B', 'C', 'FP'])).toEqual({ beforeMp: ['A'], afterMp: ['B', 'C'] });
+  });
+
+  it('leaves SP out of both lanes wherever it is', () => {
+    expect(splitContractNavigationDeclaration(['A', 'SP', 'MP', 'SP', 'B', 'FP'])).toEqual({ beforeMp: ['A'], afterMp: ['B'] });
+  });
+
   it('returns empty lanes when MP is missing', () => {
     expect(splitContractNavigationDeclaration(['SP', 'A', 'FP'])).toEqual({ beforeMp: [], afterMp: [] });
   });

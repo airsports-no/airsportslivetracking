@@ -125,6 +125,15 @@ describe('sequences between fixed points', () => {
         expect(buildSequence(shape, [['A'], ['B', 'C']])).toEqual(['SP', 'A', 'MP', 'B', 'C', 'FP']);
         expect(splitSequence(['SP', 'A', 'MP', 'B', 'C', 'FP'], shape, ['A', 'B', 'C'])).toEqual([['A'], ['B', 'C']]);
     });
+    it('are split on MP whether SP and FP are there or not, as the server reads them', () => {
+        const options = ['A', 'B', 'C'];
+        expect(splitSequence(['A', 'MP', 'B', 'C', 'FP'], shape, options)).toEqual([['A'], ['B', 'C']]);
+        expect(splitSequence(['A', 'B', 'MP', 'C'], shape, options)).toEqual([['A', 'B'], ['C']]);
+        expect(splitSequence(['MP', 'A', 'FP'], shape, options)).toEqual([[], ['A']]);
+        expect(splitSequence(['A', 'SP', 'MP', 'B', 'FP'], shape, options)).toEqual([['A'], ['B']]);
+        // Without MP every point is before it
+        expect(splitSequence(['A', 'B', 'FP'], shape, options)).toEqual([['A', 'B'], []]);
+    });
     it('can be built by tapping and reordered with up and down', () => {
         let lanes: string[][] = [[], []];
         lanes = addToLane(lanes, 0, 'A');
@@ -166,6 +175,15 @@ describe('the declaration of each form shape', () => {
         const state = initialFormState(declaration(CONTRACT, { declared_sequence: ['SP', 'B', 'MP', 'A', 'FP'], declared_t_seconds: 82 }));
         expect(state.lanes).toEqual([['B'], ['A']]);
         expect(state.period).toEqual({ minutes: '1', seconds: '22' });
+    });
+    it('2.A3: a stored declaration without SP (made through the API or for a test flight) is split on MP and kept on save', () => {
+        const stored = { declared_sequence: ['A', 'MP', 'B', 'C', 'FP'], declared_t_seconds: 600 };
+        const state = initialFormState(declaration(CONTRACT, stored));
+        expect(state.lanes).toEqual([['A'], ['B', 'C']]);
+        expect(buildDeclarationPayload(CONTRACT, state).payload).toEqual({
+            declared_sequence: ['SP', 'A', 'MP', 'B', 'C', 'FP'],
+            declared_t_seconds: 600,
+        });
     });
     it('hunt: times, targets between the compulsory points and an optional fuel endurance', () => {
         const state = initialFormState(declaration(HUNT));

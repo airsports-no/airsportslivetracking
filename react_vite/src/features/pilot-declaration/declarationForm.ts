@@ -125,19 +125,30 @@ export const laneLabel = (shape: SequenceShape, index: number): string => {
     return index === 0 && anchors.length === 3 ? `Before ${anchors[1]}` : `Between ${anchors[index]} and ${anchors[index + 1]}`;
 };
 
-/** The declared sequence as the lists between the fixed points */
+/**
+ * The declared sequence as the lists between the fixed points. Of a contract task the points before MP go in the first list and
+ * those after MP in the second, wherever SP and FP are or whether they are there at all: the server reads a sequence the same
+ * way (a sequence made through the API or for a test flight has no SP).
+ */
 export const splitSequence = (sequence: unknown, shape: SequenceShape, options: string[]): string[][] => {
     const lanes: string[][] = Array.from({ length: laneCount(shape) }, () => []);
     if (!Array.isArray(sequence)) return lanes;
     const optionSet = new Set(options);
-    const anchorSet = new Set(shape.anchors);
+    const { anchors, openEnds } = shape;
     let seen = 0;
+    let lane = 0;
     for (const item of sequence) {
         if (typeof item !== 'string') continue;
-        if (anchorSet.has(item)) {
-            seen += 1;
+        const anchorIndex = anchors.indexOf(item);
+        if (anchorIndex !== -1) {
+            if (openEnds) {
+                seen += 1;
+                lane = seen;
+            } else if (anchorIndex > 0 && anchorIndex < anchors.length - 1) {
+                // An inner fixed point (MP) starts its list; the first and the last (SP, FP) are always at the ends
+                lane = anchorIndex;
+            }
         } else if (optionSet.has(item)) {
-            const lane = shape.openEnds ? seen : seen - 1;
             if (lane >= 0 && lane < lanes.length && !lanes.some((points) => points.includes(item))) lanes[lane].push(item);
         }
     }
