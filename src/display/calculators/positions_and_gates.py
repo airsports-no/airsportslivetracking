@@ -159,10 +159,12 @@ class Gate:
         pilot really flies, and is then never crossed.
 
         A closest approach is a point on the track nearer the gate's centre than the track on either side of it: the
-        foot of the perpendicular from the centre on a segment between two positions, or a position the track comes
-        nearer up to and goes away from after (a sharp turn at the point). The latest two segments and the position
-        between them are looked at, so a closest approach is found once the position after it has been received, and
-        every segment is looked at as the track grows.
+        foot of the perpendicular from the centre strictly inside a segment between two positions, or a position the
+        track comes nearer up to (or no farther) and goes away from after (a sharp turn at the point, or a position on
+        the closest approach). The latest two segments and the position between them are looked at, so a closest
+        approach is found once the position after it has been received, and every segment is looked at as the track
+        grows. Nothing is taken as the closest approach before the track has gone away from it: the gate counts as flown
+        at the first time found, so a nearer position after it could not correct it.
         """
         if len(track) < 3:
             return None
@@ -190,7 +192,10 @@ class Gate:
             if length_sq == 0:
                 return None
             fraction = -(x0 * dx + y0 * dy) / length_sq
-            if not 0 <= fraction <= 1:
+            # Strictly inside: a foot on a position is a closest approach only if the track goes away after it, which
+            # the test of the position between the segments makes once the next position is in (a later, nearer
+            # position would otherwise be too late: the gate is taken as flown at the first one)
+            if not 0 < fraction < 1:
                 return None
             if math.hypot(x0 + fraction * dx, y0 + fraction * dy) > radius:
                 return None
@@ -202,6 +207,7 @@ class Gate:
         # The position between the segments, if the track comes nearer up to it and goes away after it.
         approaching = (middle[0] - first[0]) * middle[0] + (middle[1] - first[1]) * middle[1] <= 0
         receding = (last[0] - middle[0]) * middle[0] + (last[1] - middle[1]) * middle[1] >= 0
+        receding = receding and distances[2] > distances[1]
         if distances[1] <= radius and approaching and receding:
             return round_seconds(middle[2])
         return foot_time(middle, last)

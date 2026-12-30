@@ -162,6 +162,8 @@ export function isTurnpointHunt(taskSubtype: string | null | undefined): boolean
   return TURNPOINT_HUNT_SUBTYPES.includes(taskSubtype ?? '');
 }
 
+export const LIMITED_FUEL_TURNPOINT_HUNT_SUBTYPE = 'limited_fuel_turnpoint_hunt';
+
 interface HuntSplit {
   onSequence: Waypoint[];
   offSequence: Waypoint[];
@@ -169,13 +171,20 @@ interface HuntSplit {
 }
 
 /**
- * A hunt pilot's effective route holds every point that can score: the declared sequence, then (2.B2) the points it
- * leaves out, and without a declared sequence the compulsory points in time order with the targets after them. Only
- * the declared sequence is a route the pilot plans to fly. The rest is a list of points, without legs or times
- * (their times in the route are placeholders), so it is drawn as points. Null when there is nothing off the sequence
- * (2.A6, or a 2.B2 sequence naming every point) or the payload is not a hunt's.
+ * A 2.B2 pilot's effective route holds every point that can score: the declared sequence, then the points it leaves
+ * out, and without a declared sequence the compulsory points in time order with the targets after them. Only the
+ * declared sequence is a route the pilot plans to fly. The rest is a list of points, without legs or times (their
+ * times in the route are placeholders), so it is drawn as points. Null for any other task (2.A6 is flown in its
+ * declared sequence, and its route is drawn whole), when nothing is off the sequence, or for a payload that is not a
+ * hunt's.
  */
-export function splitHuntRouteAtDeclaredSequence(payload: Record<string, any> | undefined): HuntSplit | null {
+export function splitHuntRouteAtDeclaredSequence(
+  payload: Record<string, any> | undefined,
+  taskSubtype: string | null | undefined,
+): HuntSplit | null {
+  if (taskSubtype !== LIMITED_FUEL_TURNPOINT_HUNT_SUBTYPE) {
+    return null;
+  }
   if (!payload || !Array.isArray(payload.free_target_names) || !Array.isArray(payload.effective_waypoints)) {
     return null;
   }
@@ -232,7 +241,7 @@ export function getRenderedRoute(
     return route;
   }
 
-  const huntSplit = splitHuntRouteAtDeclaredSequence(payload);
+  const huntSplit = splitHuntRouteAtDeclaredSequence(payload, taskSubtype);
   if (huntSplit) {
     return { ...route, waypoints: huntSplit.onSequence };
   }
@@ -301,7 +310,7 @@ export function getRenderedCatalogueTargets(
   }
 
   // A hunt's points off the declared sequence (all of them without one) are drawn as points, not as a route
-  const huntSplit = splitHuntRouteAtDeclaredSequence(payload);
+  const huntSplit = splitHuntRouteAtDeclaredSequence(payload, taskSubtype);
   if (huntSplit) {
     return huntSplit.offSequence.map((waypoint) => ({
       name: waypoint.name,

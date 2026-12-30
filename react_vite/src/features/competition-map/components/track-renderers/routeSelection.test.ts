@@ -397,14 +397,23 @@ describe('a turnpoint hunt (2.A6, 2.B2)', () => {
   it('keeps the whole route when the sequence names every point (2.A6)', () => {
     const effective = [cp1, tp1, cp2, tp2, cp3];
     const contestants = { 4: makeContestant(4, huntPayload(['CP1', 'TP 1', 'CP2', 'TP 2', 'CP3'], effective)) };
-    expect(splitHuntRouteAtDeclaredSequence(contestants[4].compiled_effective_route_payload)).toBeNull();
+    expect(splitHuntRouteAtDeclaredSequence(contestants[4].compiled_effective_route_payload, 'turnpoint_hunt')).toBeNull();
+    expect(getRenderedRoute(route, [], contestants, 4, false, false, 'turnpoint_hunt').waypoints).toBe(effective);
+    expect(getRenderedCatalogueTargets([], route, contestants, 4, false, false, 'turnpoint_hunt')).toEqual([]);
+  });
+
+  it('keeps the route of a 2.A6 pilot without a declared sequence (only 2.B2 is split)', () => {
+    const effective = [cp1, cp2, cp3];
+    const contestants = { 4: makeContestant(4, huntPayload(undefined, effective)) };
+    expect(splitHuntRouteAtDeclaredSequence(contestants[4].compiled_effective_route_payload, 'turnpoint_hunt')).toBeNull();
     expect(getRenderedRoute(route, [], contestants, 4, false, false, 'turnpoint_hunt').waypoints).toBe(effective);
     expect(getRenderedCatalogueTargets([], route, contestants, 4, false, false, 'turnpoint_hunt')).toEqual([]);
   });
 
   it('leaves other tasks alone: a route without hunt targets is not split', () => {
-    expect(splitHuntRouteAtDeclaredSequence({ effective_waypoints: [cp1, cp2] })).toBeNull();
-    expect(splitHuntRouteAtDeclaredSequence(undefined)).toBeNull();
+    expect(splitHuntRouteAtDeclaredSequence({ effective_waypoints: [cp1, cp2] }, B2)).toBeNull();
+    expect(splitHuntRouteAtDeclaredSequence(undefined, B2)).toBeNull();
+    expect(splitHuntRouteAtDeclaredSequence(huntPayload([], [cp1, tp1]), null)).toBeNull();
   });
 
   it('draws the compulsory points and the targets with no pilot selected', () => {
